@@ -78,12 +78,17 @@ Authorization: Bearer <accessToken>
 | GET | `/api/v1/accounts/{accountId}/debts` | List debts. Query: `state`, `sourceType`, `participantId`, `from`, `to`, `page`, `size`, `sort`. |
 | GET | `/api/v1/accounts/{accountId}/debts/{debtId}` | Get debt. |
 | PATCH | `/api/v1/accounts/{accountId}/debts/{debtId}/cancel` | Cancel manual debt if owner or admin. Derived debt cancellation is blocked in this MVP. |
+| POST | `/api/v1/accounts/{accountId}/debts` (EF-05 fields) | Optional `repaymentMode` (`STANDARD` default, or `INTEREST_ONLY`), `periodicInterestRate` (fraction, 1 % = `0.01`), `interestPeriod` (`MONTHLY`), `originatedOn`, `initialPrincipalDate`, `initialPrincipalDatePrecision`. `INTEREST_ONLY`: no installments, rate required, `totalAmount` = initial principal (creates the `INITIAL_PRINCIPAL` movement, no expense/income/cash). `startDate` is the operational start of the history, not the disbursement date. `DebtResponse` adds `repaymentMode`, `periodicInterestRate`, `interestPeriod`, `originatedOn`, `interest` and `capital` (both null for `STANDARD`). |
+| GET | `/api/v1/accounts/{accountId}/debts/{debtId}/interest-projection` | EF-05, read-only, `INTEREST_ONLY` only. Query: `extraCapital` (optional, > 0 and <= balance). Returns `currentBalance`, `periodicInterestRate`, `expectedInterest` and, with `extraCapital`, `extraCapital`, `balanceAfter`, `expectedInterestAfter`, `monthlySaving`. |
+| GET | `/api/v1/accounts/{accountId}/debts/{debtId}/capital-movements` | EF-05. List capital movements (initial principal first, includes cancelled). |
+| POST | `/api/v1/accounts/{accountId}/debts/{debtId}/capital-movements` | EF-05. Register an `ADDITIONAL_DISBURSEMENT` (`amount`, `movementDate?`, `datePrecision?` default `UNKNOWN`, `cashEffect?` only `NONE`, `notes?`, `idempotencyKey` REQUIRED, 8-100 chars; missing/blank -> `400 VALIDATION_ERROR` with `details[].field = "idempotencyKey"`). `INTEREST_ONLY` + ACTIVE debts only. Responds `201 {movement, debt}`; an idempotent retry (same key and content on the same debt) responds `200` with the existing movement and the current debt, a reused key with different content `409 CAPITAL_MOVEMENT_IDEMPOTENCY_CONFLICT`; total and remaining grow by the amount; no income/expense/cash is created. |
+| POST | `/api/v1/accounts/{accountId}/debts/{debtId}/capital-movements/{movementId}/cancel` | EF-05. Cancel an additional disbursement (204) only while `remainingAmount >= amount`. The initial principal cannot be cancelled. |
 
 ## Debt Payments
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/v1/accounts/{accountId}/debts/{debtId}/payments` | Register payment (`capitalAmount` + optional `interestAmount`) and update debt/budget impacts. Only `capitalAmount` reduces the debt remaining balance; `interestAmount` is recorded for reporting only and defaults to `0`. Optional `createExpense=true` creates a conceptual expense (amount = `capitalAmount + interestAmount`) with `sourceType=DEBT_PAYMENT`. |
+| POST | `/api/v1/accounts/{accountId}/debts/{debtId}/payments` | Register payment (`capitalAmount` + optional `interestAmount`) and update debt/budget impacts. Responses add the derived `paymentKind` (`INTEREST_ONLY` capital 0, `CAPITAL_ONLY` interest 0, `MIXED`). Only `capitalAmount` reduces the debt remaining balance; `interestAmount` is recorded for reporting only and defaults to `0`. Optional `createExpense=true` creates a conceptual expense (amount = `capitalAmount + interestAmount`) with `sourceType=DEBT_PAYMENT`. |
 | GET | `/api/v1/accounts/{accountId}/debts/{debtId}/payments` | List payments. Query: `from`, `to`, `paymentType`, `status`, `page`, `size`, `sort`. |
 | GET | `/api/v1/accounts/{accountId}/debts/{debtId}/payments/{paymentId}` | Get payment detail. |
 

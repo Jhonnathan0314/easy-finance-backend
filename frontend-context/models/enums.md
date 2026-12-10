@@ -146,3 +146,25 @@ Use these exact string values.
 `PENDING`, `PARTIALLY_PAID`, `SETTLED`, `NO_ACTIVE_OBLIGATION`, `REQUIRES_REVIEW`. Returned as `ExpenseResponse.financialState` (null for SIMPLE) and accepted
 (repeatable) as `GET /expenses?financialState=`. It is different from `paymentState` (registered, always PENDING for installment purchases), `status` (record) and
 the debt `state`. See `docs/domain/installment-financial-state.md` for the rules.
+
+## Debt Repayment Mode (EF-05)
+
+- `STANDARD` (default)
+- `INTEREST_ONLY`
+
+## Debt Interest Period (EF-05)
+
+- `MONTHLY`
+
+## Debt Payment Kind (EF-05, derived in responses)
+
+- `INTEREST_ONLY` (capital 0)
+- `CAPITAL_ONLY` (interest 0)
+- `MIXED`
+
+## Capital Movement (EF-05)
+
+- Type: `INITIAL_PRINCIPAL`, `ADDITIONAL_DISBURSEMENT`
+- Status: `ACTIVE`, `CANCELLED`
+- Date precision: `EXACT`, `APPROXIMATE`, `UNKNOWN`
+- Cash effect: `NONE` (only value accepted today), `CASH_INFLOW` (rejected: `CAPITAL_MOVEMENT_CASH_INFLOW_NOT_SUPPORTED`)

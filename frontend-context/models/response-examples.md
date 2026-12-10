@@ -253,3 +253,19 @@ Error `422` (payment with an active associated expense):
     "pendingCapital": 600000.00, "interestPaid": 10000.00, "consistent": true } }
 ```
 SIMPLE expenses return `"financialState": null, "installmentDebt": null`. A purchase without debt returns `"financialState": "REQUIRES_REVIEW", "installmentDebt": null`.
+
+## INTEREST_ONLY debt (EF-05)
+
+```json
+{
+  "id": 7, "accountId": 1, "participantId": 10, "originExpenseId": null, "sourceType": "MANUAL", "name": "Préstamo sintético",
+  "totalAmount": 50000000.00, "scheduledTotalAmount": 50000000.00, "totalCurrency": "COP", "remainingAmount": 50000000.00, "remainingCurrency": "COP",
+  "installmentCount": null, "installmentAmount": null, "installmentCurrency": null, "startDate": "2024-11-23", "endDate": null, "state": "ACTIVE",
+  "repaymentMode": "INTEREST_ONLY", "periodicInterestRate": 0.010000, "interestPeriod": "MONTHLY", "originatedOn": null,
+  "interest": { "expectedInterestPerPeriod": 500000.00, "nominalAnnualRate": 0.120000, "effectiveAnnualRate": 0.126825, "interestPaidTotal": 6100000.00, "interestPaymentsCount": 15, "lastInterestPaymentDate": "2026-12-01" },
+  "capital": { "initialPrincipal": 30000000.00, "additionalDisbursementsTotal": 20000000.00, "totalDisbursed": 50000000.00, "capitalAmortized": 0.00, "pendingCapital": 50000000.00, "consistent": true }
+}
+```
+
+Projection: `GET .../debts/7/interest-projection?extraCapital=10000000` ->
+`{ "currentBalance": 50000000.00, "periodicInterestRate": 0.010000, "expectedInterest": 500000.00, "extraCapital": 10000000.00, "balanceAfter": 40000000.00, "expectedInterestAfter": 400000.00, "monthlySaving": 100000.00 }`.

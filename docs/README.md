@@ -23,6 +23,7 @@ This documentation describes the current backend MVP and the conventions used to
 - [Domain Model](domain/domain-model.md)
 - [Business Rules](domain/business-rules.md)
 - [Debt and Budget Rules](domain/debt-budget-rules.md)
+- [INTEREST_ONLY Debts and Capital Movements (EF-05)](domain/interest-only-debts.md)
 
 ### Data
 

@@ -252,3 +252,19 @@ Mutual debts are outside the MVP and must not participate in this flow.
 ## Pending Decisions
 
 - Whether capital payments should reduce future budget impacts automatically.
+
+## EF-05: INTEREST_ONLY mode and capital movements
+
+Debts have a `repaymentMode`: `STANDARD` (default; everything above applies unchanged) or `INTEREST_ONLY`
+(open loan with a periodic interest rate, no term nor installments, voluntary capital payments). In `INTEREST_ONLY` the debt is
+MANUAL, `scheduledTotalAmount = totalAmount`, and `totalAmount` equals the sum of its ACTIVE capital movements
+(`INITIAL_PRINCIPAL` + `ADDITIONAL_DISBURSEMENT`), kept in sync under the debt lock. The payment rules of this document do not change
+(only `capitalAmount` reduces the balance; interest never does; capital cannot exceed the balance; no payments after `PAID`).
+Registering a debt, an initial principal or an additional disbursement never creates expenses, incomes, cash movements or budget
+impacts. Interest-only debts have no budget impacts of their own (they are MANUAL). The expected interest is informative.
+Final invariants (verified by tests): total disbursed (sum of ACTIVE movements) = `totalAmount`; pending = `totalAmount` - amortized capital
+= `remainingAmount`; interest never amortizes capital; CANCELLED movements never add. An operation that finds them broken is rejected
+without writing (`DEBT_CAPITAL_INCONSISTENT`). Cancelling an `INTEREST_ONLY` debt that still has ACTIVE payments is rejected
+(`DEBT_INTEREST_ONLY_CANCEL_WITH_ACTIVE_PAYMENTS`); `STANDARD` debts keep the historical cancellation behaviour.
+Disbursements require an `idempotencyKey` (missing -> `400 VALIDATION_ERROR`). Analytics balances (`remainingAmount`, `totalDebtRemaining`) and active/paid counts are CURRENT values, not closing balances of the queried period (section 16 of the document below).
+Full description: [interest-only-debts.md](interest-only-debts.md).

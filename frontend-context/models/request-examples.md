@@ -171,3 +171,15 @@ Older files without the debt-payment columns remain accepted. In the current tem
 supports `SI`/`NO`, `Deuda` is selected from active account debts, and `TipoPagoDeuda` supports
 `INSTALLMENT`/`CAPITAL_PAYMENT`; preview validates these fields, and confirm creates simple
 expenses and registers debt payments for rows with `AplicaPagoDeuda = SI`.
+
+## Create INTEREST_ONLY debt and register a disbursement (EF-05)
+
+```json
+POST /api/v1/accounts/1/debts
+{ "name": "Préstamo sintético", "totalAmount": 30000000, "startDate": "2024-11-23", "repaymentMode": "INTEREST_ONLY",
+  "periodicInterestRate": 0.01, "interestPeriod": "MONTHLY", "initialPrincipalDatePrecision": "UNKNOWN" }
+
+POST /api/v1/accounts/1/debts/7/capital-movements
+{ "movementType": "ADDITIONAL_DISBURSEMENT", "amount": 20000000, "movementDate": "2025-12-01", "datePrecision": "APPROXIMATE", "notes": "diciembre 2025",
+  "idempotencyKey": "6f1c2b9e-3c1d-4a53-9a0e-7d2f1b8c4e11" }   // REQUIRED (8-100 chars; without it: 400 VALIDATION_ERROR on idempotencyKey). One UUID per user intent; reuse the same key when retrying
+```

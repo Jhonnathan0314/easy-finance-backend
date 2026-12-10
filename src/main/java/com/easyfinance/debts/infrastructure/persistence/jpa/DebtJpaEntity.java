@@ -77,6 +77,18 @@ public class DebtJpaEntity extends AuditableJpaEntity {
     @Column(name = "notes", length = 1000)
     private String notes;
 
+    @Column(name = "repayment_mode", nullable = false, length = 30)
+    private String repaymentMode = "STANDARD";
+
+    @Column(name = "periodic_interest_rate", precision = 9, scale = 6)
+    private BigDecimal periodicInterestRate;
+
+    @Column(name = "interest_period", length = 10)
+    private String interestPeriod;
+
+    @Column(name = "originated_on")
+    private LocalDate originatedOn;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public Long getAccountId() { return accountId; }
@@ -115,4 +127,12 @@ public class DebtJpaEntity extends AuditableJpaEntity {
     public void setState(DebtStateJpa state) { this.state = state; }
     public String getNotes() { return notes; }
     public void setNotes(String notes) { this.notes = notes; }
+    public String getRepaymentMode() { return repaymentMode; }
+    public void setRepaymentMode(String repaymentMode) { this.repaymentMode = repaymentMode; }
+    public BigDecimal getPeriodicInterestRate() { return periodicInterestRate; }
+    public void setPeriodicInterestRate(BigDecimal periodicInterestRate) { this.periodicInterestRate = periodicInterestRate; }
+    public String getInterestPeriod() { return interestPeriod; }
+    public void setInterestPeriod(String interestPeriod) { this.interestPeriod = interestPeriod; }
+    public LocalDate getOriginatedOn() { return originatedOn; }
+    public void setOriginatedOn(LocalDate originatedOn) { this.originatedOn = originatedOn; }
 }

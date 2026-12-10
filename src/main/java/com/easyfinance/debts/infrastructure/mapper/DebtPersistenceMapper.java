@@ -1,6 +1,8 @@
 package com.easyfinance.debts.infrastructure.mapper;
 
 import com.easyfinance.debts.domain.model.Debt;
+import com.easyfinance.debts.domain.model.DebtInterestPeriod;
+import com.easyfinance.debts.domain.model.DebtRepaymentMode;
 import com.easyfinance.debts.domain.model.DebtSourceType;
 import com.easyfinance.debts.domain.model.DebtState;
 import com.easyfinance.debts.infrastructure.persistence.jpa.DebtJpaEntity;
@@ -30,7 +32,11 @@ public class DebtPersistenceMapper {
                 DebtState.valueOf(entity.getState().name()),
                 entity.getNotes(),
                 entity.getCreatedAt(),
-                entity.getUpdatedAt()
+                entity.getUpdatedAt(),
+                DebtRepaymentMode.valueOf(entity.getRepaymentMode()),
+                entity.getPeriodicInterestRate(),
+                entity.getInterestPeriod() == null ? null : DebtInterestPeriod.valueOf(entity.getInterestPeriod()),
+                entity.getOriginatedOn()
         );
     }
 
@@ -60,5 +66,9 @@ public class DebtPersistenceMapper {
         entity.setEndDate(debt.endDate());
         entity.setState(DebtStateJpa.valueOf(debt.state().name()));
         entity.setNotes(debt.notes());
+        entity.setRepaymentMode(debt.repaymentMode().name());
+        entity.setPeriodicInterestRate(debt.periodicInterestRate());
+        entity.setInterestPeriod(debt.interestPeriod() == null ? null : debt.interestPeriod().name());
+        entity.setOriginatedOn(debt.originatedOn());
     }
 }
