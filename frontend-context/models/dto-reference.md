@@ -77,7 +77,9 @@ interface CreateExpenseRequest { categoryId: number; participantId?: number | nu
 interface UpdateExpenseRequest { categoryId: number; participantId?: number | null; paymentMethodId: number; description: string; amount: number; expenseDate: string; paymentState: "PENDING" | "PARTIAL" | "PAID"; }
 interface DuplicateExpenseRequest { expenseDate: string; amount?: number | null; description?: string | null; paymentState?: "PENDING" | "PARTIAL" | "PAID" | null; }
 interface CreateInstallmentExpenseRequest { categoryId: number; participantId?: number | null; paymentMethodId: number; description: string; totalAmount: number; expenseDate: string; installmentCount: number; installmentAmount: number; firstInstallmentDate: string; debtName?: string | null; notes?: string | null; }
-interface ExpenseResponse { id: number; accountId: number; categoryId: number; paymentMethodId: number; participantId: number; description: string; amount: number; currency: "COP"; expenseDate: string; paymentState: string; status: string; expenseType: string; sourceType: "MANUAL" | "IMPORT" | "DEBT_PAYMENT"; sourceDebtPaymentId?: number | null; sourceDebtId?: number | null; createdAt: string; updatedAt: string; }
+interface ExpenseResponse { id: number; accountId: number; categoryId: number; paymentMethodId: number; participantId: number; description: string; amount: number; currency: "COP"; expenseDate: string; paymentState: string; status: string; expenseType: string; sourceType: "MANUAL" | "IMPORT" | "DEBT_PAYMENT"; sourceDebtPaymentId?: number | null; sourceDebtId?: number | null; createdAt: string; updatedAt: string; financialState?: InstallmentFinancialState | null; installmentDebt?: InstallmentDebtSummary | null; }
+type InstallmentFinancialState = "PENDING" | "PARTIALLY_PAID" | "SETTLED" | "NO_ACTIVE_OBLIGATION" | "REQUIRES_REVIEW"; // EF-04, derived
+interface InstallmentDebtSummary { debtId: number; debtState: "ACTIVE" | "PAID" | "CANCELLED"; originalCapital: number; amortizedCapital: number; pendingCapital: number; interestPaid: number; consistent: boolean; }
 ```
 
 Validation:

@@ -194,8 +194,11 @@ public class JpaExpenseRepositoryAdapter implements ExpenseRepositoryPort {
     private static Specification<ExpenseJpaEntity> specification(ListExpensesQuery query) {
         return (root, criteriaQuery, builder) -> {
             var predicate = builder.equal(root.get("accountId"), query.accountId());
-            ExpenseStatus status = query.status() == null ? ExpenseStatus.ACTIVE : query.status();
-            predicate = builder.and(predicate, builder.equal(root.get("status"), ExpenseStatusJpa.valueOf(status.name())));
+            // Explicit status wins; includeCancelled=true without status lists ACTIVE and CANCELLED; default stays ACTIVE.
+            if (query.status() != null || !Boolean.TRUE.equals(query.includeCancelled())) {
+                ExpenseStatus status = query.status() == null ? ExpenseStatus.ACTIVE : query.status();
+                predicate = builder.and(predicate, builder.equal(root.get("status"), ExpenseStatusJpa.valueOf(status.name())));
+            }
             if (query.from() != null) {
                 predicate = builder.and(predicate, builder.greaterThanOrEqualTo(root.get("expenseDate"), query.from()));
             }
@@ -219,6 +222,9 @@ public class JpaExpenseRepositoryAdapter implements ExpenseRepositoryPort {
             }
             if (query.search() != null) {
                 predicate = builder.and(predicate, builder.like(builder.lower(root.get("description")), likePattern(query.search()), '\\'));
+            }
+            if (query.financialStates() != null) {
+                predicate = builder.and(predicate, InstallmentFinancialStateSpecification.matchesAny(builder, criteriaQuery, root, query.financialStates()));
             }
             if (query.debtPaymentOrigin() != null) {
                 predicate = query.debtPaymentOrigin()

@@ -17,6 +17,8 @@ import com.easyfinance.expenses.application.command.CreateImportedExpenseCommand
 import com.easyfinance.expenses.application.command.CreateInstallmentExpenseCommand;
 import com.easyfinance.expenses.application.command.DuplicateExpenseCommand;
 import com.easyfinance.expenses.application.command.UpdateExpenseCommand;
+import com.easyfinance.expenses.application.service.InstallmentFinancialStateService;
+import com.easyfinance.expenses.domain.model.InstallmentFinancialAssessment;
 import com.easyfinance.expenses.application.port.in.CancelExpensePort;
 import com.easyfinance.expenses.application.port.in.CreateDebtPaymentExpensePort;
 import com.easyfinance.expenses.application.port.in.CreateInstallmentExpensePort;
@@ -46,6 +48,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 
 @Service
 public class ExpenseManagementUseCase implements
@@ -65,6 +69,7 @@ public class ExpenseManagementUseCase implements
     private final AssignedParticipantValidator assignedParticipantValidator;
     private final CreateInstallmentExpenseDebtPort createInstallmentExpenseDebtPort;
     private final ExpenseRepositoryPort expenseRepository;
+    private final InstallmentFinancialStateService installmentFinancialStateService;
 
     public ExpenseManagementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -72,7 +77,8 @@ public class ExpenseManagementUseCase implements
             CatalogValidationPort catalogValidationPort,
             AssignedParticipantValidator assignedParticipantValidator,
             CreateInstallmentExpenseDebtPort createInstallmentExpenseDebtPort,
-            ExpenseRepositoryPort expenseRepository
+            ExpenseRepositoryPort expenseRepository,
+            InstallmentFinancialStateService installmentFinancialStateService
     ) {
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
@@ -80,6 +86,7 @@ public class ExpenseManagementUseCase implements
         this.assignedParticipantValidator = assignedParticipantValidator;
         this.createInstallmentExpenseDebtPort = createInstallmentExpenseDebtPort;
         this.expenseRepository = expenseRepository;
+        this.installmentFinancialStateService = installmentFinancialStateService;
     }
 
     @Override
@@ -177,7 +184,7 @@ public class ExpenseManagementUseCase implements
         } catch (DomainException ex) {
             throw new BusinessRuleViolationException("INSTALLMENT_EXPENSE_DEBT_CREATION_FAILED", "Installment expense debt could not be created.", ex);
         }
-        return toResponse(savedExpense);
+        return toResponseWithFinancialState(savedExpense);
     }
 
     @Override
@@ -186,7 +193,7 @@ public class ExpenseManagementUseCase implements
         accountAuthorizationService.requireActiveMember(query.accountId(), currentParticipantId());
         PageResponse<Expense> page = expenseRepository.findAll(query);
         return new PageResponse<>(
-                page.content().stream().map(this::toResponse).toList(),
+                toResponses(query.accountId(), page.content()),
                 page.page(),
                 page.size(),
                 page.totalElements(),
@@ -198,7 +205,7 @@ public class ExpenseManagementUseCase implements
     @Transactional(readOnly = true)
     public ExpenseResponse getExpense(Long accountId, Long expenseId) {
         accountAuthorizationService.requireActiveMember(accountId, currentParticipantId());
-        return toResponse(findExpense(accountId, expenseId));
+        return toResponseWithFinancialState(findExpense(accountId, expenseId));
     }
 
     @Override
@@ -353,6 +360,22 @@ public class ExpenseManagementUseCase implements
             throw new BusinessRuleViolationException("INSTALLMENT_FINANCED_TOTAL_INVALID", "Installment total cannot be lower than original expense amount.");
         }
         return Money.cop(financedAmount);
+    }
+
+    /** One grouped debt read for the whole page (no N+1); SIMPLE expenses keep financialState/installmentDebt null. */
+    private List<ExpenseResponse> toResponses(Long accountId, List<Expense> expenses) {
+        Map<Long, InstallmentFinancialAssessment> assessments = installmentFinancialStateService.assess(accountId, expenses);
+        return expenses.stream().map(expense -> withFinancialState(toResponse(expense), assessments.get(expense.id()))).toList();
+    }
+
+    private ExpenseResponse toResponseWithFinancialState(Expense expense) {
+        return toResponses(expense.accountId(), List.of(expense)).get(0);
+    }
+
+    private static ExpenseResponse withFinancialState(ExpenseResponse response, InstallmentFinancialAssessment assessment) {
+        return assessment == null
+                ? response
+                : response.withInstallmentFinancialState(assessment.state().name(), InstallmentFinancialStateService.toSummary(assessment));
     }
 
     private ExpenseResponse toResponse(Expense expense) {

@@ -5,12 +5,14 @@ import com.easyfinance.expenses.application.command.CreateInstallmentExpenseComm
 import com.easyfinance.expenses.application.command.DuplicateExpenseCommand;
 import com.easyfinance.expenses.application.command.UpdateExpenseCommand;
 import com.easyfinance.expenses.application.response.ExpenseResponse;
+import com.easyfinance.expenses.application.response.InstallmentDebtSummaryResponse;
 import com.easyfinance.expenses.application.response.PageResponse;
 import com.easyfinance.expenses.domain.model.ExpensePaymentState;
 import com.easyfinance.expenses.entrypoint.rest.dto.CreateExpenseRequest;
 import com.easyfinance.expenses.entrypoint.rest.dto.CreateInstallmentExpenseRequest;
 import com.easyfinance.expenses.entrypoint.rest.dto.DuplicateExpenseRequest;
 import com.easyfinance.expenses.entrypoint.rest.dto.ExpenseResponseDto;
+import com.easyfinance.expenses.entrypoint.rest.dto.InstallmentDebtSummaryDto;
 import com.easyfinance.expenses.entrypoint.rest.dto.PageResponseDto;
 import com.easyfinance.expenses.entrypoint.rest.dto.UpdateExpenseRequest;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
@@ -102,7 +104,21 @@ public final class ExpenseRestMapper {
                 response.reconciledDebtPaymentId(),
                 response.reconciliationDifferenceTreatment(),
                 response.reconciledAt(),
-                response.reconciledBy()
+                response.reconciledBy(),
+                response.financialState(),
+                toDto(response.installmentDebt())
+        );
+    }
+
+    private static InstallmentDebtSummaryDto toDto(InstallmentDebtSummaryResponse debt) {
+        return debt == null ? null : new InstallmentDebtSummaryDto(
+                debt.debtId(),
+                debt.debtState(),
+                debt.originalCapital(),
+                debt.amortizedCapital(),
+                debt.pendingCapital(),
+                debt.interestPaid(),
+                debt.consistent()
         );
     }
 

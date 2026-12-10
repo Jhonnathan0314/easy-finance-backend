@@ -11,6 +11,7 @@ import com.easyfinance.expenses.application.port.in.GetExpensePort;
 import com.easyfinance.expenses.application.port.in.ListExpensesPort;
 import com.easyfinance.expenses.application.port.in.UpdateExpensePort;
 import com.easyfinance.expenses.application.query.ListExpensesQuery;
+import com.easyfinance.expenses.domain.model.ExpensePaymentState;
 import com.easyfinance.expenses.application.response.ExpenseResponse;
 import com.easyfinance.expenses.application.response.PageResponse;
 import com.easyfinance.expenses.domain.model.ExpenseType;
@@ -264,6 +265,72 @@ class ExpensesControllerTest {
         verify(listExpensesPort).listExpenses(captor.capture());
         assertThat(captor.getValue().categoryIds()).isNull();
         assertThat(captor.getValue().paymentMethodIds()).isNull();
+    }
+
+    @Test
+    void listPassesFinancialStateFilterAndExposesDerivedStateWithoutTouchingPaymentState() throws Exception {
+        var summary = new com.easyfinance.expenses.application.response.InstallmentDebtSummaryResponse(
+                9L, "ACTIVE", new BigDecimal("1200000.00"), new BigDecimal("600000.00"), new BigDecimal("600000.00"), new BigDecimal("15000.00"), true);
+        when(listExpensesPort.listExpenses(any())).thenReturn(new PageResponse<>(
+                List.of(installmentExpense().withInstallmentFinancialState("PARTIALLY_PAID", summary), expense()), 0, 20, 2, 1));
+
+        mockMvc.perform(get("/api/v1/accounts/1/expenses?financialState=PARTIALLY_PAID&financialState=PENDING&paymentState=PENDING"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].paymentState").value("PENDING"))
+                .andExpect(jsonPath("$.content[0].financialState").value("PARTIALLY_PAID"))
+                .andExpect(jsonPath("$.content[0].installmentDebt.debtId").value(9))
+                .andExpect(jsonPath("$.content[0].installmentDebt.debtState").value("ACTIVE"))
+                .andExpect(jsonPath("$.content[0].installmentDebt.originalCapital").value(1200000.00))
+                .andExpect(jsonPath("$.content[0].installmentDebt.amortizedCapital").value(600000.00))
+                .andExpect(jsonPath("$.content[0].installmentDebt.pendingCapital").value(600000.00))
+                .andExpect(jsonPath("$.content[0].installmentDebt.interestPaid").value(15000.00))
+                .andExpect(jsonPath("$.content[0].installmentDebt.consistent").value(true))
+                .andExpect(jsonPath("$.content[1].financialState").isEmpty())
+                .andExpect(jsonPath("$.content[1].installmentDebt").isEmpty());
+
+        ArgumentCaptor<ListExpensesQuery> captor = ArgumentCaptor.forClass(ListExpensesQuery.class);
+        verify(listExpensesPort).listExpenses(captor.capture());
+        assertThat(captor.getValue().financialStates()).containsExactly(
+                com.easyfinance.expenses.domain.model.InstallmentFinancialState.PARTIALLY_PAID,
+                com.easyfinance.expenses.domain.model.InstallmentFinancialState.PENDING);
+        assertThat(captor.getValue().paymentState()).isEqualTo(ExpensePaymentState.PENDING);
+    }
+
+    @Test
+    void listPassesIncludeCancelledAndKeepsHistoricalDefault() throws Exception {
+        when(listExpensesPort.listExpenses(any())).thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
+
+        mockMvc.perform(get("/api/v1/accounts/1/expenses")).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/accounts/1/expenses?includeCancelled=true&financialState=NO_ACTIVE_OBLIGATION")).andExpect(status().isOk());
+
+        ArgumentCaptor<ListExpensesQuery> captor = ArgumentCaptor.forClass(ListExpensesQuery.class);
+        verify(listExpensesPort, org.mockito.Mockito.times(2)).listExpenses(captor.capture());
+        assertThat(captor.getAllValues().get(0).includeCancelled()).isNull();
+        assertThat(captor.getAllValues().get(0).status()).isNull();
+        assertThat(captor.getAllValues().get(1).includeCancelled()).isTrue();
+        assertThat(captor.getAllValues().get(1).status()).isNull();
+    }
+
+    @Test
+    void listRejectsUnknownFinancialState() throws Exception {
+        mockMvc.perform(get("/api/v1/accounts/1/expenses?financialState=PAID"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void installmentRequestIgnoresPaymentStateAndAlwaysReturnsPending() throws Exception {
+        when(createInstallmentExpensePort.createInstallmentExpense(any())).thenReturn(installmentExpense());
+
+        mockMvc.perform(post("/api/v1/accounts/1/expenses/installments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"categoryId":2,"paymentMethodId":3,"description":"Laptop","totalAmount":1200000,"expenseDate":"2026-05-11","installmentCount":6,"installmentAmount":200000,"firstInstallmentDate":"2026-06-01","paymentState":"PAID"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.paymentState").value("PENDING"));
+        // the request/command carry no paymentState: the unknown property is ignored (documented EF-04 regression)
+        assertThat(java.util.Arrays.stream(com.easyfinance.expenses.entrypoint.rest.dto.CreateInstallmentExpenseRequest.class.getRecordComponents()).map(java.lang.reflect.RecordComponent::getName)).doesNotContain("paymentState");
+        assertThat(java.util.Arrays.stream(CreateInstallmentExpenseCommand.class.getRecordComponents()).map(java.lang.reflect.RecordComponent::getName)).doesNotContain("paymentState");
     }
 
     @Test

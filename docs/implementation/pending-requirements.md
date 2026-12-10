@@ -11,7 +11,7 @@ Each item is its own requirement; none was started inside EF-02.
    (`DEBT_PAYMENT_CASHFLOW_TREATMENT_CHANGED`); no general framework, no read API/UI.
 4. **General idempotency of financial operations.**
 5. **Mortgage reconciliation** (duplicate/legacy mortgage payments and expenses).
-6. **Derived financial state of installment purchases** (purchases left PENDING after the debt is paid).
+6. ~~**Derived financial state of installment purchases** (purchases left PENDING after the debt is paid).~~ Resolved by EF-04 (derived `financialState`, no persisted state, no migration); see `docs/domain/installment-financial-state.md`. `paymentState` of installment purchases stays PENDING by design.
 7. **Historical libranza payments** are intentionally still `CASH_OUTFLOW`. Reclassifying them is a later user operation through the
    audited PATCH endpoint, after checking payslips; production ids must never be hardcoded in code or migrations.
 

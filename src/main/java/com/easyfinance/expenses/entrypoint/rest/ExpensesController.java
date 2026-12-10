@@ -11,12 +11,14 @@ import com.easyfinance.expenses.application.query.ListExpensesQuery;
 import com.easyfinance.expenses.domain.model.ExpensePaymentState;
 import com.easyfinance.expenses.domain.model.ExpenseStatus;
 import com.easyfinance.expenses.domain.model.ExpenseType;
+import com.easyfinance.expenses.domain.model.InstallmentFinancialState;
 import com.easyfinance.expenses.entrypoint.rest.dto.CreateExpenseRequest;
 import com.easyfinance.expenses.entrypoint.rest.dto.CreateInstallmentExpenseRequest;
 import com.easyfinance.expenses.entrypoint.rest.dto.DuplicateExpenseRequest;
 import com.easyfinance.expenses.entrypoint.rest.dto.ExpensePaymentStateDto;
 import com.easyfinance.expenses.entrypoint.rest.dto.ExpenseResponseDto;
 import com.easyfinance.expenses.entrypoint.rest.dto.ExpenseStatusDto;
+import com.easyfinance.expenses.entrypoint.rest.dto.InstallmentFinancialStateDto;
 import com.easyfinance.expenses.entrypoint.rest.dto.PageResponseDto;
 import com.easyfinance.expenses.entrypoint.rest.dto.UpdateExpenseRequest;
 import com.easyfinance.expenses.entrypoint.rest.mapper.ExpenseRestMapper;
@@ -92,6 +94,8 @@ public class ExpensesController {
             @RequestParam(required = false) ExpenseType expenseType,
             @RequestParam(required = false) String search,
             @RequestParam(required = false) Boolean debtPaymentOrigin,
+            @RequestParam(required = false) List<InstallmentFinancialStateDto> financialState,
+            @RequestParam(required = false) Boolean includeCancelled,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
             @RequestParam(required = false) String sort
@@ -108,6 +112,8 @@ public class ExpensesController {
                 expenseType,
                 search,
                 debtPaymentOrigin,
+                financialState == null ? null : financialState.stream().map(state -> InstallmentFinancialState.valueOf(state.name())).toList(),
+                includeCancelled,
                 PageQuery.of(page, size),
                 sort
         );

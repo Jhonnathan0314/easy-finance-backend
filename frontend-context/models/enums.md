@@ -141,3 +141,8 @@ Use these exact string values.
 - `IMPORT_DEBT_PAYMENT_EXCEEDS_REMAINING_BALANCE`
 - `IMPORT_DEBT_PAYMENT_TYPE_INVALID`
 - `IMPORT_DEBT_PAYMENT_FLAG_INVALID`
+
+## InstallmentFinancialState (EF-04, derived, read-only)
+`PENDING`, `PARTIALLY_PAID`, `SETTLED`, `NO_ACTIVE_OBLIGATION`, `REQUIRES_REVIEW`. Returned as `ExpenseResponse.financialState` (null for SIMPLE) and accepted
+(repeatable) as `GET /expenses?financialState=`. It is different from `paymentState` (registered, always PENDING for installment purchases), `status` (record) and
+the debt `state`. See `docs/domain/installment-financial-state.md` for the rules.
