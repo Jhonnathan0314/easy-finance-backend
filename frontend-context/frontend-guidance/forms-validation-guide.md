@@ -128,7 +128,7 @@ General:
 
 ### Annual Budget Import (direct, no preview batch persisted)
 
-- first sheet headers: `Año` (required), `Mes`, `NombrePresupuesto`, `Categoria` (required), `NombreSubpresupuesto` (required), `Valor` (required), `Participante`.
+- first sheet headers: `Año` (required), `Mes`, `NombrePresupuesto`, `Categoria` (required), `NombreSubpresupuesto` (required), `Valor` (required), `Estado` (informational, ignored on import), `Participante` (resolved by header name).
 - `Participante` is optional (header `Participante`), but its blank behavior differs from expense/income imports:
   blank/missing means a global (unscoped) sub-budget, while a selected participant scopes execution to that
   participant. It does not fall back to the participant running the import.

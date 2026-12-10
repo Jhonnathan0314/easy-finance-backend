@@ -15,6 +15,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static com.easyfinance.support.SqlConstraintAssertions.violatesConstraint;
 
 @SpringBootTest(classes = EasyFinanceApplication.class)
 @ActiveProfiles("test")
@@ -51,7 +52,8 @@ class BudgetsSchemaIT {
         insertBudget(fixture.accountId(), 2026, 5);
 
         assertThatThrownBy(() -> insertBudget(fixture.accountId(), 2026, 5))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("uq_budgets_account_year_month"));
     }
 
     @Test
@@ -61,7 +63,8 @@ class BudgetsSchemaIT {
         Long budgetId = insertBudget(fixture.accountId(), 2026, 5);
 
         assertThatThrownBy(() -> insertSubBudget(fixture.accountId(), budgetId, other.categoryId()))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_sub_budgets_account_category"));
     }
 
     @Test
@@ -73,7 +76,8 @@ class BudgetsSchemaIT {
         Long otherDebtId = insertDebt(other.accountId(), other.participantId(), other.expenseId());
 
         assertThatThrownBy(() -> insertImpact(fixture.accountId(), budgetId, subBudgetId, otherDebtId, fixture.expenseId(), 2026, 5))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_budget_impacts_account_debt"));
     }
 
     @Test
@@ -85,7 +89,8 @@ class BudgetsSchemaIT {
         insertImpact(fixture.accountId(), budgetId, subBudgetId, debtId, fixture.expenseId(), 2026, 5);
 
         assertThatThrownBy(() -> insertImpact(fixture.accountId(), budgetId, subBudgetId, debtId, fixture.expenseId(), 2026, 5))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("uq_budget_impacts_account_debt_period"));
     }
 
     @Test
@@ -95,7 +100,8 @@ class BudgetsSchemaIT {
         Long debtId = insertDebt(fixture.accountId(), fixture.participantId(), fixture.expenseId());
 
         assertThatThrownBy(() -> insertDerivedSubBudget(fixture.accountId(), budgetId, fixture.categoryId(), debtId, "MANUAL"))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("chk_sub_budgets_source_debt_identity"));
     }
 
     @Test
@@ -104,7 +110,8 @@ class BudgetsSchemaIT {
         Long budgetId = insertBudget(fixture.accountId(), 2026, 5);
 
         assertThatThrownBy(() -> insertDerivedSubBudget(fixture.accountId(), budgetId, fixture.categoryId(), null, "DEBT_DERIVED"))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("chk_sub_budgets_source_debt_identity"));
     }
 
     @Test
@@ -115,7 +122,8 @@ class BudgetsSchemaIT {
         insertDerivedSubBudget(fixture.accountId(), budgetId, fixture.categoryId(), debtId, "DEBT_DERIVED");
 
         assertThatThrownBy(() -> insertDerivedSubBudget(fixture.accountId(), budgetId, fixture.categoryId(), debtId, "DEBT_DERIVED"))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("uq_sub_budgets_account_budget_debt_derived"));
     }
 
     @Test
@@ -126,7 +134,8 @@ class BudgetsSchemaIT {
         Long otherDebtId = insertDebt(other.accountId(), other.participantId(), other.expenseId());
 
         assertThatThrownBy(() -> insertDerivedSubBudget(fixture.accountId(), budgetId, fixture.categoryId(), otherDebtId, "DEBT_DERIVED"))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_sub_budgets_account_debt"));
     }
 
     @Test
@@ -145,7 +154,8 @@ class BudgetsSchemaIT {
         Long budgetId = insertBudget(fixture.accountId(), 2026, 5);
 
         assertThatThrownBy(() -> insertSubBudget(fixture.accountId(), budgetId, fixture.categoryId(), other.participantId()))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_sub_budgets_account_participant"));
     }
 
     private Long insertBudget(Long accountId, int year, int month) {
@@ -226,8 +236,8 @@ class BudgetsSchemaIT {
                 3,
                 100000,
                 "COP",
-                "2026-05-01",
-                "2026-08-01",
+                java.time.LocalDate.parse("2026-05-01"),
+                java.time.LocalDate.parse("2026-08-01"),
                 "ACTIVE"
         );
     }
@@ -273,7 +283,7 @@ class BudgetsSchemaIT {
                 "Laptop",
                 300000,
                 "COP",
-                "2026-05-01",
+                java.time.LocalDate.parse("2026-05-01"),
                 "PENDING",
                 "ACTIVE",
                 "INSTALLMENT"

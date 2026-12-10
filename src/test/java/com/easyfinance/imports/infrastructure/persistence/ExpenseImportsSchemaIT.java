@@ -14,6 +14,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static com.easyfinance.support.SqlConstraintAssertions.violatesConstraint;
 
 @SpringBootTest(classes = EasyFinanceApplication.class)
 @ActiveProfiles("test")
@@ -68,7 +69,8 @@ class ExpenseImportsSchemaIT {
                 batchId,
                 2,
                 true
-        )).isInstanceOf(Exception.class);
+        )).isInstanceOf(Exception.class)
+                .satisfies(violatesConstraint("fk_expense_import_rows_account_batch"));
     }
 
     @Test
@@ -84,27 +86,28 @@ class ExpenseImportsSchemaIT {
                 fixture.participantId(),
                 "MANUAL",
                 "Loan",
-                "1000.00",
-                "1000.00",
+                new java.math.BigDecimal("1000.00"),
+                new java.math.BigDecimal("1000.00"),
                 "COP",
-                "1000.00",
+                new java.math.BigDecimal("1000.00"),
                 "COP",
-                "2026-05-01",
+                java.time.LocalDate.parse("2026-05-01"),
                 "ACTIVE"
         );
         Long paymentId = jdbcTemplate.queryForObject(
                 """
-                INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, currency, payment_date, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, currency, payment_date, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """,
                 Long.class,
                 fixture.accountId(),
                 debtId,
                 fixture.participantId(),
                 "INSTALLMENT",
-                "100.00",
+                new java.math.BigDecimal("100.00"),
+                new java.math.BigDecimal("100.00"),
                 "COP",
-                "2026-05-10",
+                java.time.LocalDate.parse("2026-05-10"),
                 "ACTIVE"
         );
         Long batchId = jdbcTemplate.queryForObject(

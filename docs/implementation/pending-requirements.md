@@ -2,15 +2,9 @@
 
 Each item is its own requirement; none was started inside EF-02.
 
-1. **Test and CI stabilization — next requirement, before any new financial feature.** The CI (`mvn -B clean verify -Pci`) was already red
-   before EF-02. Known causes (identical on the base branch): schema ITs (`DebtsSchemaIT`, `BudgetsSchemaIT`, `ExpensesSchemaIT`,
-   `ExpenseImportConfirmationTransactionIT`, `ExpenseImportsSchemaIT`) with fixtures that insert dates as text and omit
-   `capital_amount`; `AnalyticsControllerSecurityTest` missing the `GetDebtAnalyticsPort` bean; `InstallmentExpenseBudgetHappyPathIT`
-   (expected 300000, was 250000); `ApachePoiBudgetImportTemplateGeneratorTest` ("Participante" vs "Estado"); two `sub_budgets` fixture
-   problems in `AnalyticsQueryAdapterIT` (`budgetSummary…` expects 5 sub-budgets but gets 4, and a `chk_sub_budgets_source_debt_identity`
-   violation). Frontend: `AnalyticsStore` spy lacks `getDebtAnalytics`; `CreditCardClosingApiService`, `BudgetsPage` participant filter,
-   `DashboardPage` custom period and `errorInterceptor` (flaky async) specs. Also: Testcontainers 1.21.3 vs Docker Engine 29 API version.
-   Per-test comparison: see EF-02 comparison report.
+1. **Test and CI stabilization (TEC-01) — implemented and committed locally on `fix/tec-01-test-suite-stabilization`, pending push, review and a first remote CI run.** Backend and
+   frontend suites are green locally with the CI commands; the frontend now has its own GitHub Actions workflow (not yet executed remotely).
+   See `docs/testing/test-environment.md`.
 2. **Full OpenAPI regeneration.** `frontend-context/api/openapi.json` is hand-maintained and stale (payment request still uses `amount`
    instead of `capitalAmount`/`interestAmount`, no `debt-analytics`, no PUT/DELETE payment). EF-02 only added its own fields and the PATCH.
 3. **Functional audit for other modules.** EF-02 introduced `AuditEventPort`/`JdbcAuditEventAdapter` and a single event

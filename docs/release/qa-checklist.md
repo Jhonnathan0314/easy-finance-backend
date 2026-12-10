@@ -263,7 +263,7 @@ Expected result:
 
 Steps:
 
-1. Download the `.xlsx` template with headers `Año`, `Mes`, `NombrePresupuesto`, `Categoria`, `NombreSubpresupuesto`, `Valor`, `Participante`.
+1. Download the `.xlsx` template with headers `Año`, `Mes`, `NombrePresupuesto`, `Categoria`, `NombreSubpresupuesto`, `Valor`, `Estado`, `Participante` (in this order; `Estado` is informational and ignored on import, and `Participante` is resolved by header name so older templates without `Estado` and exports with `Participante` before `Estado` still import). The participant dropdown applies only to `Participante`.
 2. Upload for `POST /imports/budgets/annual/preview` with a `Todos` base row, at least one month-specific override row, one row with `Participante` blank, and one row with an explicit `Participante`.
 3. Include one intentionally invalid row (e.g. `Valor` equal to zero).
 4. Upload the same file to `POST /imports/budgets/annual` (direct create) for a year with no existing monthly budgets.

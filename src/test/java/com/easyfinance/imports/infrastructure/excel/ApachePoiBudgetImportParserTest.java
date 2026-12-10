@@ -65,6 +65,48 @@ class ApachePoiBudgetImportParserTest {
     }
 
     @Test
+    void importsCurrentTemplateWithEstadoBeforeParticipantAndIgnoresEstado() throws Exception {
+        byte[] content = workbook(new String[]{"Año", "Mes", "NombrePresupuesto", "Categoria", "NombreSubpresupuesto", "Valor", "Estado", "Participante"},
+                new Object[]{2026, "Todos", "Presupuesto 2026", "Mercado", "Mercado Casa", 800000, "INACTIVE", "Ana Finance <ana@example.com>"}
+        );
+
+        var rows = parser.parse(command(content));
+
+        assertThat(rows).singleElement().satisfies(row -> {
+            assertThat(row.participantLabel()).isEqualTo("Ana Finance <ana@example.com>");
+            assertThat(row.plannedAmount()).isEqualByComparingTo(new BigDecimal("800000"));
+            assertThat(row.errors()).isEmpty();
+        });
+    }
+
+    @Test
+    void importsLegacyTemplateWithoutEstadoColumn() throws Exception {
+        byte[] content = workbook(new String[]{"Año", "Mes", "NombrePresupuesto", "Categoria", "NombreSubpresupuesto", "Valor", "Participante"},
+                new Object[]{2026, "Marzo", "Presupuesto 2026", "Mercado", "Mercado Casa", 950000, "Ana Finance <ana@example.com>"}
+        );
+
+        var rows = parser.parse(command(content));
+
+        assertThat(rows).singleElement().satisfies(row -> {
+            assertThat(row.participantLabel()).isEqualTo("Ana Finance <ana@example.com>");
+            assertThat(row.monthScope()).isEqualTo(new AnnualBudgetImportMonthScope.SingleMonth(3));
+            assertThat(row.errors()).isEmpty();
+        });
+    }
+
+    @Test
+    void importsExportedLayoutWithParticipantBeforeEstado() throws Exception {
+        byte[] content = workbook(new String[]{"Año", "Mes", "NombrePresupuesto", "Categoria", "NombreSubpresupuesto", "Valor", "Participante", "Estado"},
+                new Object[]{2026, "Todos", "Presupuesto 2026", "Mercado", "Mercado Casa", 800000, "Ana Finance <ana@example.com>", "ACTIVE"}
+        );
+
+        assertThat(parser.parse(command(content))).singleElement().satisfies(row -> {
+            assertThat(row.participantLabel()).isEqualTo("Ana Finance <ana@example.com>");
+            assertThat(row.errors()).isEmpty();
+        });
+    }
+
+    @Test
     void rejectsMissingHeaders() throws Exception {
         byte[] content = workbook(new String[]{"Año", "Mes"}, new Object[]{2026, "Todos"});
 

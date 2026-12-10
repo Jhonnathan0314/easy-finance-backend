@@ -15,6 +15,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static com.easyfinance.support.SqlConstraintAssertions.violatesConstraint;
 
 @SpringBootTest(classes = EasyFinanceApplication.class)
 @ActiveProfiles("test")
@@ -48,7 +49,8 @@ class DebtsSchemaIT {
         Fixture other = createFixture();
 
         assertThatThrownBy(() -> insertDerivedDebt(fixture.accountId(), fixture.participantId(), other.expenseId()))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_debts_account_origin_expense"));
     }
 
     @Test
@@ -57,7 +59,8 @@ class DebtsSchemaIT {
         Long otherParticipantId = createParticipant();
 
         assertThatThrownBy(() -> insertManualDebt(fixture.accountId(), otherParticipantId))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_debts_account_participant"));
     }
 
     @Test
@@ -66,7 +69,8 @@ class DebtsSchemaIT {
         insertDerivedDebt(fixture.accountId(), fixture.participantId(), fixture.expenseId());
 
         assertThatThrownBy(() -> insertDerivedDebt(fixture.accountId(), fixture.participantId(), fixture.expenseId()))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("uq_debts_origin_expense"));
     }
 
     @Test
@@ -88,9 +92,10 @@ class DebtsSchemaIT {
                 "COP",
                 1200000,
                 "COP",
-                "2026-06-01",
+                java.time.LocalDate.parse("2026-06-01"),
                 "ACTIVE"
-        )).isInstanceOf(DataAccessException.class);
+        )).isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("chk_debts_installment_source"));
     }
 
     @Test
@@ -109,7 +114,8 @@ class DebtsSchemaIT {
         Long otherDebtId = insertManualDebtReturningId(other.accountId(), other.participantId());
 
         assertThatThrownBy(() -> insertDebtPayment(fixture.accountId(), otherDebtId, fixture.participantId()))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_debt_payments_account_debt"));
     }
 
     @Test
@@ -119,7 +125,8 @@ class DebtsSchemaIT {
         Long otherParticipantId = createParticipant();
 
         assertThatThrownBy(() -> insertDebtPayment(fixture.accountId(), debtId, otherParticipantId))
-                .isInstanceOf(DataAccessException.class);
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_debt_payments_account_participant"));
     }
 
     @Test
@@ -129,18 +136,20 @@ class DebtsSchemaIT {
 
         assertThatThrownBy(() -> jdbcTemplate.update(
                 """
-                INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, currency, payment_date, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, currency, payment_date, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 fixture.accountId(),
                 debtId,
                 fixture.participantId(),
                 "INSTALLMENT",
                 0,
+                0,
                 "COP",
-                "2026-05-11",
+                java.time.LocalDate.parse("2026-05-11"),
                 "ACTIVE"
-        )).isInstanceOf(DataAccessException.class);
+        )).isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("chk_debt_payments_amount_positive"));
     }
 
     @Test
@@ -161,9 +170,10 @@ class DebtsSchemaIT {
                 "COP",
                 100000,
                 "COP",
-                "2026-05-11",
+                java.time.LocalDate.parse("2026-05-11"),
                 "ACTIVE"
-        )).isInstanceOf(DataAccessException.class);
+        )).isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("chk_debts_scheduled_total_amount_valid"));
     }
 
     private void insertManualDebt(Long accountId, Long participantId) {
@@ -181,7 +191,7 @@ class DebtsSchemaIT {
                 "COP",
                 100000,
                 "COP",
-                "2026-05-11",
+                java.time.LocalDate.parse("2026-05-11"),
                 "ACTIVE"
         );
     }
@@ -202,7 +212,7 @@ class DebtsSchemaIT {
                 "COP",
                 100000,
                 "COP",
-                "2026-05-11",
+                java.time.LocalDate.parse("2026-05-11"),
                 "ACTIVE"
         );
     }
@@ -210,16 +220,17 @@ class DebtsSchemaIT {
     private void insertDebtPayment(Long accountId, Long debtId, Long participantId) {
         jdbcTemplate.update(
                 """
-                INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, currency, payment_date, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, currency, payment_date, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 accountId,
                 debtId,
                 participantId,
                 "INSTALLMENT",
                 50000,
+                50000,
                 "COP",
-                "2026-05-11",
+                java.time.LocalDate.parse("2026-05-11"),
                 "ACTIVE"
         );
     }
@@ -243,8 +254,8 @@ class DebtsSchemaIT {
                 6,
                 200000,
                 "COP",
-                "2026-06-01",
-                "2026-12-01",
+                java.time.LocalDate.parse("2026-06-01"),
+                java.time.LocalDate.parse("2026-12-01"),
                 "ACTIVE"
         );
     }
@@ -295,7 +306,7 @@ class DebtsSchemaIT {
                 "Laptop",
                 1200000,
                 "COP",
-                "2026-05-11",
+                java.time.LocalDate.parse("2026-05-11"),
                 "PENDING",
                 "ACTIVE",
                 "INSTALLMENT"

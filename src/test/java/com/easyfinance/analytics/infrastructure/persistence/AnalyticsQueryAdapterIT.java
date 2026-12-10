@@ -188,7 +188,8 @@ class AnalyticsQueryAdapterIT {
         assertThat(summary.impactsCount()).isEqualTo(1L);
         assertThat(summary.paidImpactsCount()).isZero();
         assertThat(summary.activeImpactsCount()).isEqualTo(1L);
-        assertThat(summary.subBudgetsCount()).isEqualTo(5L);
+        // INACTIVE sub-budgets are not counted (c2ca9e5): Food, Transport, General and the debt-derived one.
+        assertThat(summary.subBudgetsCount()).isEqualTo(4L);
     }
 
     @Test
@@ -229,7 +230,8 @@ class AnalyticsQueryAdapterIT {
         insertManualSubBudget(fixture.accountId(), budgetId, fixture.expenseCategoryId(), "Food", 500, "ACTIVE", "MANUAL");
         insertManualSubBudget(fixture.accountId(), budgetId, transportCategoryId, "Transport", 300, "ACTIVE", "MANUAL");
         insertManualSubBudget(fixture.accountId(), budgetId, healthCategoryId, "Inactive health", 999, "INACTIVE", "MANUAL");
-        insertManualSubBudget(fixture.accountId(), budgetId, healthCategoryId, "Debt derived health", 999, "ACTIVE", "DEBT_DERIVED");
+        Long derivedDebtId = insertDebt(fixture.accountId(), fixture.participantId(), "ACTIVE", "MANUAL", 1000, 1000);
+        jdbcTemplate.update("INSERT INTO sub_budgets (account_id, budget_id, category_id, debt_id, name, planned_amount, planned_currency, spent_amount, spent_currency, status, source_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", fixture.accountId(), budgetId, healthCategoryId, derivedDebtId, "Debt derived health", 999, "COP", 0, "COP", "ACTIVE", "DEBT_DERIVED");
         insertManualSubBudget(fixture.accountId(), budgetId, null, "No category", 999, "ACTIVE", "MANUAL");
         insertManualSubBudget(other.accountId(), otherBudgetId, other.expenseCategoryId(), "Other", 999, "ACTIVE", "MANUAL");
 
