@@ -2,7 +2,10 @@ package com.easyfinance.debts.entrypoint.rest;
 
 import com.easyfinance.debts.application.port.in.CancelDebtPaymentPort;
 import com.easyfinance.debts.application.port.in.GetDebtPaymentPort;
+import com.easyfinance.debts.application.port.in.ReclassifyDebtPaymentCashflowTreatmentPort;
 import com.easyfinance.debts.application.port.in.UpdateDebtPaymentPort;
+import com.easyfinance.debts.application.command.ReclassifyDebtPaymentCashflowTreatmentCommand;
+import com.easyfinance.debts.entrypoint.rest.dto.ReclassifyDebtPaymentCashflowTreatmentRequest;
 import com.easyfinance.debts.entrypoint.rest.dto.UpdateDebtPaymentRequest;
 import com.easyfinance.debts.application.port.in.ListDebtPaymentsPort;
 import com.easyfinance.debts.application.port.in.RegisterDebtPaymentPort;
@@ -21,6 +24,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,14 +45,17 @@ public class DebtPaymentsController {
     private final GetDebtPaymentPort getDebtPaymentPort;
     private final UpdateDebtPaymentPort updateDebtPaymentPort;
     private final CancelDebtPaymentPort cancelDebtPaymentPort;
+    private final ReclassifyDebtPaymentCashflowTreatmentPort reclassifyPort;
 
     public DebtPaymentsController(
             RegisterDebtPaymentPort registerDebtPaymentPort,
             ListDebtPaymentsPort listDebtPaymentsPort,
             GetDebtPaymentPort getDebtPaymentPort,
             UpdateDebtPaymentPort updateDebtPaymentPort,
-            CancelDebtPaymentPort cancelDebtPaymentPort
+            CancelDebtPaymentPort cancelDebtPaymentPort,
+            ReclassifyDebtPaymentCashflowTreatmentPort reclassifyPort
     ) {
+        this.reclassifyPort = reclassifyPort;
         this.updateDebtPaymentPort = updateDebtPaymentPort;
         this.cancelDebtPaymentPort = cancelDebtPaymentPort;
         this.registerDebtPaymentPort = registerDebtPaymentPort;
@@ -104,6 +111,20 @@ public class DebtPaymentsController {
             @Valid @RequestBody UpdateDebtPaymentRequest request
     ) {
         return DebtPaymentRestMapper.toDto(updateDebtPaymentPort.updateDebtPayment(DebtPaymentRestMapper.toCommand(accountId, debtId, paymentId, request)));
+    }
+
+    @PatchMapping("/{paymentId}/cashflow-treatment")
+    public DebtPaymentResponseDto reclassifyCashflowTreatment(
+            @PathVariable Long accountId,
+            @PathVariable Long debtId,
+            @PathVariable Long paymentId,
+            @Valid @RequestBody ReclassifyDebtPaymentCashflowTreatmentRequest request
+    ) {
+        return DebtPaymentRestMapper.toDto(reclassifyPort.reclassifyCashflowTreatment(new ReclassifyDebtPaymentCashflowTreatmentCommand(
+                accountId, debtId, paymentId,
+                com.easyfinance.debts.domain.model.DebtPaymentCashflowTreatment.valueOf(request.cashflowTreatment().name()),
+                request.reason()
+        )));
     }
 
     @DeleteMapping("/{paymentId}")

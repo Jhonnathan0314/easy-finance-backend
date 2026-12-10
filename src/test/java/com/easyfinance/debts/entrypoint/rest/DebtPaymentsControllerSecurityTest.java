@@ -75,6 +75,7 @@ class DebtPaymentsControllerSecurityTest {
         @Bean GetDebtPaymentPort getDebtPaymentPort() { return mock(GetDebtPaymentPort.class); }
         @Bean UpdateDebtPaymentPort updateDebtPaymentPort() { return mock(UpdateDebtPaymentPort.class); }
         @Bean CancelDebtPaymentPort cancelDebtPaymentPort() { return mock(CancelDebtPaymentPort.class); }
+        @Bean com.easyfinance.debts.application.port.in.ReclassifyDebtPaymentCashflowTreatmentPort reclassifyDebtPaymentCashflowTreatmentPort() { return mock(com.easyfinance.debts.application.port.in.ReclassifyDebtPaymentCashflowTreatmentPort.class); }
         @Bean JwtTokenService jwtTokenService() { return mock(JwtTokenService.class); }
         @Bean ObjectMapper objectMapper() { return new ObjectMapper().findAndRegisterModules(); }
     }

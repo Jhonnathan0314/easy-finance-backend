@@ -20,6 +20,7 @@ public final class DebtPayment {
     private final LocalDate paymentDate;
     private final String notes;
     private final DebtPaymentStatus status;
+    private final DebtPaymentCashflowTreatment cashflowTreatment;
     private final Instant createdAt;
     private final Instant updatedAt;
 
@@ -34,6 +35,7 @@ public final class DebtPayment {
             LocalDate paymentDate,
             String notes,
             DebtPaymentStatus status,
+            DebtPaymentCashflowTreatment cashflowTreatment,
             Instant createdAt,
             Instant updatedAt
     ) {
@@ -49,6 +51,7 @@ public final class DebtPayment {
         this.paymentDate = requirePaymentDate(paymentDate);
         this.notes = DebtText.normalizeNotes(notes);
         this.status = requireStatus(status);
+        this.cashflowTreatment = cashflowTreatment == null ? DebtPaymentCashflowTreatment.CASH_OUTFLOW : cashflowTreatment;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
     }
@@ -63,7 +66,21 @@ public final class DebtPayment {
             LocalDate paymentDate,
             String notes
     ) {
-        return new DebtPayment(null, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, DebtPaymentStatus.ACTIVE, null, null);
+        return create(accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, DebtPaymentCashflowTreatment.CASH_OUTFLOW);
+    }
+
+    public static DebtPayment create(
+            Long accountId,
+            Long debtId,
+            Long participantId,
+            DebtPaymentType paymentType,
+            Money capitalAmount,
+            Money interestAmount,
+            LocalDate paymentDate,
+            String notes,
+            DebtPaymentCashflowTreatment cashflowTreatment
+    ) {
+        return new DebtPayment(null, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, DebtPaymentStatus.ACTIVE, cashflowTreatment, null, null);
     }
 
     public static DebtPayment restore(
@@ -80,15 +97,38 @@ public final class DebtPayment {
             Instant createdAt,
             Instant updatedAt
     ) {
-        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, createdAt, updatedAt);
+        return restore(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, DebtPaymentCashflowTreatment.CASH_OUTFLOW, createdAt, updatedAt);
+    }
+
+    public static DebtPayment restore(
+            Long id,
+            Long accountId,
+            Long debtId,
+            Long participantId,
+            DebtPaymentType paymentType,
+            Money capitalAmount,
+            Money interestAmount,
+            LocalDate paymentDate,
+            String notes,
+            DebtPaymentStatus status,
+            DebtPaymentCashflowTreatment cashflowTreatment,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, cashflowTreatment, createdAt, updatedAt);
     }
 
     public DebtPayment update(DebtPaymentType paymentType, Money capitalAmount, Money interestAmount, LocalDate paymentDate, String notes) {
-        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, createdAt, updatedAt);
+        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, cashflowTreatment, createdAt, updatedAt);
+    }
+
+    /** Changes only the cash-flow treatment; every other attribute (amounts, date, status) is preserved. */
+    public DebtPayment reclassifyCashflowTreatment(DebtPaymentCashflowTreatment treatment) {
+        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, treatment, createdAt, updatedAt);
     }
 
     public DebtPayment cancel() {
-        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, DebtPaymentStatus.CANCELLED, createdAt, updatedAt);
+        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, DebtPaymentStatus.CANCELLED, cashflowTreatment, createdAt, updatedAt);
     }
 
     public Long id() { return id; }
@@ -102,6 +142,7 @@ public final class DebtPayment {
     public LocalDate paymentDate() { return paymentDate; }
     public String notes() { return notes; }
     public DebtPaymentStatus status() { return status; }
+    public DebtPaymentCashflowTreatment cashflowTreatment() { return cashflowTreatment; }
     public Instant createdAt() { return createdAt; }
     public Instant updatedAt() { return updatedAt; }
 

@@ -188,7 +188,8 @@ class AnalyticsQueryAdapterIT {
         assertThat(summary.impactsCount()).isEqualTo(1L);
         assertThat(summary.paidImpactsCount()).isZero();
         assertThat(summary.activeImpactsCount()).isEqualTo(1L);
-        assertThat(summary.subBudgetsCount()).isEqualTo(5L);
+        // INACTIVE sub-budgets are not counted (c2ca9e5): Food, Transport, General and the debt-derived one.
+        assertThat(summary.subBudgetsCount()).isEqualTo(4L);
     }
 
     @Test
@@ -229,7 +230,8 @@ class AnalyticsQueryAdapterIT {
         insertManualSubBudget(fixture.accountId(), budgetId, fixture.expenseCategoryId(), "Food", 500, "ACTIVE", "MANUAL");
         insertManualSubBudget(fixture.accountId(), budgetId, transportCategoryId, "Transport", 300, "ACTIVE", "MANUAL");
         insertManualSubBudget(fixture.accountId(), budgetId, healthCategoryId, "Inactive health", 999, "INACTIVE", "MANUAL");
-        insertManualSubBudget(fixture.accountId(), budgetId, healthCategoryId, "Debt derived health", 999, "ACTIVE", "DEBT_DERIVED");
+        Long derivedDebtId = insertDebt(fixture.accountId(), fixture.participantId(), "ACTIVE", "MANUAL", 1000, 1000);
+        jdbcTemplate.update("INSERT INTO sub_budgets (account_id, budget_id, category_id, debt_id, name, planned_amount, planned_currency, spent_amount, spent_currency, status, source_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", fixture.accountId(), budgetId, healthCategoryId, derivedDebtId, "Debt derived health", 999, "COP", 0, "COP", "ACTIVE", "DEBT_DERIVED");
         insertManualSubBudget(fixture.accountId(), budgetId, null, "No category", 999, "ACTIVE", "MANUAL");
         insertManualSubBudget(other.accountId(), otherBudgetId, other.expenseCategoryId(), "Other", 999, "ACTIVE", "MANUAL");
 
@@ -415,6 +417,173 @@ class AnalyticsQueryAdapterIT {
         });
     }
 
+    // ---- EF-02: debt payment cash-flow treatment ----
+
+    private static final LocalDate MAY_FROM = LocalDate.of(2026, 5, 1);
+    private static final LocalDate MAY_TO = LocalDate.of(2026, 5, 31);
+
+    private CashflowSummaryQuery mayQuery(Fixture fixture, Long participantId, Long categoryId, Long paymentMethodId) {
+        return new CashflowSummaryQuery(fixture.accountId(), MAY_FROM, MAY_TO, participantId, categoryId, paymentMethodId);
+    }
+
+    @Test
+    void ef02CaseANormalPaymentIsCashOutflowWithAndWithoutAssociatedExpense() {
+        Fixture withoutExpense = createFixture("ef02-a-no-expense");
+        Fixture withExpense = createFixture("ef02-a-expense");
+        for (Fixture fixture : new Fixture[]{withoutExpense, withExpense}) {
+            insertIncome(fixture.accountId(), fixture.incomeCategoryId(), fixture.participantId(), 6_000_000, "2026-05-10");
+            insertExpense(fixture.accountId(), fixture.expenseCategoryId(), fixture.paymentMethodId(), fixture.participantId(), 500_000, "2026-05-11");
+        }
+        Long debtA = insertDebt(withoutExpense.accountId(), withoutExpense.participantId(), "ACTIVE", "MANUAL", 50_000_000, 48_800_000);
+        insertDebtPayment(withoutExpense.accountId(), debtA, withoutExpense.participantId(), 1_200_000, "2026-05-12", "CASH_OUTFLOW");
+        Long debtB = insertDebt(withExpense.accountId(), withExpense.participantId(), "ACTIVE", "MANUAL", 50_000_000, 48_800_000);
+        Long paymentB = insertDebtPaymentReturningId(withExpense.accountId(), debtB, withExpense.participantId(), 1_200_000, "2026-05-12");
+        insertExpense(withExpense.accountId(), withExpense.expenseCategoryId(), withExpense.paymentMethodId(), withExpense.participantId(),
+                1_200_000, "2026-05-12", "PAID", "ACTIVE", "SIMPLE", "DEBT_PAYMENT", paymentB);
+
+        var cashA = analyticsQueryPort.getCashflowSummary(mayQuery(withoutExpense, null, null, null));
+        var cashB = analyticsQueryPort.getCashflowSummary(mayQuery(withExpense, null, null, null));
+        var monthlyA = analyticsQueryPort.getMonthlySummary(withoutExpense.accountId(), 2026, 5, MAY_FROM, MAY_TO);
+        var monthlyB = analyticsQueryPort.getMonthlySummary(withExpense.accountId(), 2026, 5, MAY_FROM, MAY_TO);
+
+        assertThat(cashA.netCashflow()).isEqualByComparingTo("4300000.00");
+        assertThat(cashB.netCashflow()).isEqualByComparingTo("4300000.00");
+        assertThat(cashA.totalDebtPaymentOutflow()).isEqualByComparingTo("1200000.00");
+        assertThat(cashA.totalDebtPaymentAlreadyWithheld()).isEqualByComparingTo("0.00");
+        assertThat(monthlyA.netCashBalance()).isEqualByComparingTo("4300000.00");
+        assertThat(monthlyB.netCashBalance()).isEqualByComparingTo("4300000.00");
+        // netBalance keeps its legacy (conceptual) meaning: income - every active expense, so it still depends on createExpense.
+        assertThat(monthlyA.netBalance()).isEqualByComparingTo("5500000.00");
+        assertThat(monthlyB.netBalance()).isEqualByComparingTo("4300000.00");
+    }
+
+    @Test
+    void ef02CaseBAlreadyWithheldPaymentIsNotSubtractedFromNetIncome() {
+        Fixture fixture = createFixture("ef02-b");
+        insertIncome(fixture.accountId(), fixture.incomeCategoryId(), fixture.participantId(), 4_800_000, "2026-05-10");
+        insertExpense(fixture.accountId(), fixture.expenseCategoryId(), fixture.paymentMethodId(), fixture.participantId(), 500_000, "2026-05-11");
+        Long debtId = insertDebt(fixture.accountId(), fixture.participantId(), "ACTIVE", "MANUAL", 50_000_000, 48_800_000);
+        insertDebtPayment(fixture.accountId(), debtId, fixture.participantId(), 1_200_000, "2026-05-12", "ALREADY_WITHHELD");
+
+        var cash = analyticsQueryPort.getCashflowSummary(mayQuery(fixture, null, null, null));
+        var monthly = analyticsQueryPort.getMonthlySummary(fixture.accountId(), 2026, 5, MAY_FROM, MAY_TO);
+
+        assertThat(cash.netCashflow()).isEqualByComparingTo("4300000.00");
+        assertThat(cash.totalDebtPaymentOutflow()).isEqualByComparingTo("0.00");
+        assertThat(cash.totalDebtPaymentAlreadyWithheld()).isEqualByComparingTo("1200000.00");
+        assertThat(cash.totalOutflow()).isEqualByComparingTo("500000.00");
+        assertThat(monthly.netCashBalance()).isEqualByComparingTo("4300000.00");
+        assertThat(monthly.netBalance()).isEqualByComparingTo("4300000.00");
+        // Debt indicators keep counting the payment.
+        assertThat(monthly.totalDebtPaidInMonth()).isEqualByComparingTo("1200000.00");
+    }
+
+    @Test
+    void ef02CaseDLegacyPaymentsWithoutTreatmentKeepCashOutflowBehavior() {
+        Fixture fixture = createFixture("ef02-d");
+        insertIncome(fixture.accountId(), fixture.incomeCategoryId(), fixture.participantId(), 1_000, "2026-05-10");
+        Long debtId = insertDebt(fixture.accountId(), fixture.participantId(), "ACTIVE", "MANUAL", 500, 400);
+        // Same statement the application used before EF-02: the column is not mentioned, so the default applies.
+        insertDebtPayment(fixture.accountId(), debtId, fixture.participantId(), 100, "2026-05-11");
+
+        String stored = jdbcTemplate.queryForObject(
+                "SELECT cashflow_treatment FROM debt_payments WHERE account_id = ?", String.class, fixture.accountId());
+        var cash = analyticsQueryPort.getCashflowSummary(mayQuery(fixture, null, null, null));
+
+        assertThat(stored).isEqualTo("CASH_OUTFLOW");
+        assertThat(cash.totalDebtPaymentOutflow()).isEqualByComparingTo("100.00");
+        assertThat(cash.totalDebtPaymentAlreadyWithheld()).isEqualByComparingTo("0.00");
+        assertThat(cash.netCashflow()).isEqualByComparingTo("900.00");
+    }
+
+    @Test
+    void ef02DatabaseRejectsUnknownTreatments() {
+        Fixture fixture = createFixture("ef02-check");
+        Long debtId = insertDebt(fixture.accountId(), fixture.participantId(), "ACTIVE", "MANUAL", 500, 400);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                insertDebtPayment(fixture.accountId(), debtId, fixture.participantId(), 100, "2026-05-11", "SOMETHING_ELSE"))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void ef02CaseGAllCashflowQueriesAgreeAndRespectFilters() {
+        Fixture fixture = createFixture("ef02-g");
+        Long secondParticipant = addAccountParticipant(fixture.accountId());
+        insertIncome(fixture.accountId(), fixture.incomeCategoryId(), fixture.participantId(), 1_000, "2026-05-10");
+        insertIncome(fixture.accountId(), fixture.incomeCategoryId(), secondParticipant, 500, "2026-05-10");
+        insertExpense(fixture.accountId(), fixture.expenseCategoryId(), fixture.paymentMethodId(), fixture.participantId(), 80, "2026-05-12");
+        Long manualDebt = insertDebt(fixture.accountId(), fixture.participantId(), "ACTIVE", "MANUAL", 10_000, 9_000);
+        insertDebtPayment(fixture.accountId(), manualDebt, fixture.participantId(), 100, "2026-05-11", "CASH_OUTFLOW");
+        insertDebtPayment(fixture.accountId(), manualDebt, fixture.participantId(), 200, "2026-05-11", "ALREADY_WITHHELD");
+        insertDebtPayment(fixture.accountId(), manualDebt, secondParticipant, 300, "2026-05-20", "ALREADY_WITHHELD");
+        insertDebtPayment(fixture.accountId(), manualDebt, secondParticipant, 50, "2026-05-21", "CASH_OUTFLOW");
+        // Installment debt whose origin expense carries the category / payment method used by the filters.
+        Long installmentDebt = insertInstallmentDebt(fixture, "ACTIVE", 900, 600);
+        insertDebtPayment(fixture.accountId(), installmentDebt, fixture.participantId(), 25, "2026-05-22", "CASH_OUTFLOW");
+        insertDebtPayment(fixture.accountId(), installmentDebt, fixture.participantId(), 75, "2026-05-23", "ALREADY_WITHHELD");
+
+        var all = analyticsQueryPort.getCashflowSummary(mayQuery(fixture, null, null, null));
+        var first = analyticsQueryPort.getCashflowSummary(mayQuery(fixture, fixture.participantId(), null, null));
+        var second = analyticsQueryPort.getCashflowSummary(mayQuery(fixture, secondParticipant, null, null));
+        var byCategory = analyticsQueryPort.getCashflowSummary(mayQuery(fixture, null, fixture.expenseCategoryId(), null));
+        var byMethod = analyticsQueryPort.getCashflowSummary(mayQuery(fixture, null, null, fixture.paymentMethodId()));
+
+        assertThat(all.totalDebtPaymentOutflow()).isEqualByComparingTo("175.00");
+        assertThat(all.totalDebtPaymentAlreadyWithheld()).isEqualByComparingTo("575.00");
+        assertThat(first.totalDebtPaymentOutflow()).isEqualByComparingTo("125.00");
+        assertThat(first.totalDebtPaymentAlreadyWithheld()).isEqualByComparingTo("275.00");
+        assertThat(second.totalDebtPaymentOutflow()).isEqualByComparingTo("50.00");
+        assertThat(second.totalDebtPaymentAlreadyWithheld()).isEqualByComparingTo("300.00");
+        assertThat(byCategory.totalDebtPaymentOutflow()).isEqualByComparingTo("25.00");
+        assertThat(byCategory.totalDebtPaymentAlreadyWithheld()).isEqualByComparingTo("75.00");
+        assertThat(byMethod.totalDebtPaymentOutflow()).isEqualByComparingTo("25.00");
+        assertThat(byMethod.totalDebtPaymentAlreadyWithheld()).isEqualByComparingTo("75.00");
+
+        // monthly-summary, cashflow-summary and the grouped cashflow describe the same concept and must agree.
+        var monthly = analyticsQueryPort.getMonthlySummary(fixture.accountId(), 2026, 5, MAY_FROM, MAY_TO);
+        var byDay = analyticsQueryPort.getCashflow(fixture.accountId(), MAY_FROM, MAY_TO, CashflowGroupBy.DAY, null);
+        var byMonth = analyticsQueryPort.getCashflow(fixture.accountId(), MAY_FROM, MAY_TO, CashflowGroupBy.MONTH, null);
+        var byDayFirst = analyticsQueryPort.getCashflow(fixture.accountId(), MAY_FROM, MAY_TO, CashflowGroupBy.DAY, fixture.participantId());
+        assertThat(all.netCashflow()).isEqualByComparingTo("1245.00");
+        assertThat(monthly.netCashBalance()).isEqualByComparingTo(all.netCashflow());
+        assertThat(byDay.stream().map(item -> item.netCashflow()).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add))
+                .isEqualByComparingTo(all.netCashflow());
+        assertThat(byMonth).singleElement().satisfies(item -> {
+            assertThat(item.netCashflow()).isEqualByComparingTo(all.netCashflow());
+            assertThat(item.debtPaymentOutflow()).isEqualByComparingTo("175.00");
+        });
+        assertThat(byDayFirst.stream().map(item -> item.debtPaymentOutflow()).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add))
+                .isEqualByComparingTo(first.totalDebtPaymentOutflow());
+
+        // Rule 5: debt indicators still include both treatments.
+        assertThat(monthly.totalDebtPaidInMonth()).isEqualByComparingTo("750.00");
+        var debtSummary = analyticsQueryPort.getDebtSummary(fixture.accountId());
+        assertThat(debtSummary.totalPaidAmount()).isEqualByComparingTo("750.00");
+        var debtAnalytics = analyticsQueryPort.getDebtAnalytics(new com.easyfinance.analytics.application.query.DebtAnalyticsQuery(
+                fixture.accountId(), MAY_FROM, MAY_TO, CashflowGroupBy.MONTH,
+                com.easyfinance.analytics.application.query.DebtAnalyticsState.ALL, null, null, null));
+        assertThat(debtAnalytics.summary().totalPaid()).isEqualByComparingTo("750.00");
+    }
+
+    private Long addAccountParticipant(Long accountId) {
+        Long userId = jdbcTemplate.queryForObject(
+                "INSERT INTO users (email, password_hash, full_name, status) VALUES (?, ?, ?, ?) RETURNING id",
+                Long.class, "analytics-second-" + System.nanoTime() + "@example.com", "hash", "Second User", "ACTIVE");
+        Long participantId = jdbcTemplate.queryForObject(
+                "INSERT INTO participants (user_id, display_name, status) VALUES (?, ?, ?) RETURNING id",
+                Long.class, userId, "Second User", "ACTIVE");
+        jdbcTemplate.update(
+                "INSERT INTO account_participants (account_id, participant_id, role, status) VALUES (?, ?, ?, ?)",
+                accountId, participantId, "ACCOUNT_MEMBER", "ACTIVE");
+        return participantId;
+    }
+
+    private void insertDebtPayment(Long accountId, Long debtId, Long participantId, int amount, String date, String cashflowTreatment) {
+        jdbcTemplate.update(
+                "INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, currency, payment_date, status, cashflow_treatment) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                accountId, debtId, participantId, "INSTALLMENT", amount, amount, "COP", LocalDate.parse(date), "ACTIVE", cashflowTreatment);
+    }
+
     private void seedMonthlyData(Fixture fixture, int income, int expense, int debtRemaining, int paidAmount) {
         insertIncome(fixture.accountId(), fixture.incomeCategoryId(), fixture.participantId(), income, "2026-05-10");
         insertExpense(fixture.accountId(), fixture.expenseCategoryId(), fixture.paymentMethodId(), fixture.participantId(), expense, "2026-05-11");
@@ -422,7 +591,7 @@ class AnalyticsQueryAdapterIT {
         insertDebtPayment(fixture.accountId(), debtId, fixture.participantId(), paidAmount, "2026-05-12");
         Long budgetId = insertBudget(fixture.accountId(), 2026, 5);
         Long subBudgetId = insertDerivedSubBudget(fixture.accountId(), budgetId, debtId, 100);
-        insertBudgetImpact(fixture.accountId(), budgetId, subBudgetId, debtId, 2026, 5, 100, paidAmount);
+        insertBudgetImpact(fixture.accountId(), budgetId, subBudgetId, debtId, 2026, 5, Math.max(100, paidAmount), paidAmount);
     }
 
     private Fixture createFixture(String suffix) {
@@ -493,7 +662,7 @@ class AnalyticsQueryAdapterIT {
                 "Income",
                 amount,
                 "COP",
-                date,
+                LocalDate.parse(date),
                 status
         );
     }
@@ -514,7 +683,7 @@ class AnalyticsQueryAdapterIT {
                 "Expense",
                 amount,
                 "COP",
-                date,
+                LocalDate.parse(date),
                 paymentState,
                 status,
                 expenseType
@@ -533,7 +702,7 @@ class AnalyticsQueryAdapterIT {
                 "Expense",
                 amount,
                 "COP",
-                date,
+                LocalDate.parse(date),
                 paymentState,
                 status,
                 expenseType,
@@ -571,7 +740,7 @@ class AnalyticsQueryAdapterIT {
                 "COP",
                 remainingAmount,
                 "COP",
-                "2026-05-01",
+                LocalDate.parse("2026-05-01"),
                 state
         );
     }
@@ -587,7 +756,7 @@ class AnalyticsQueryAdapterIT {
                 "Installment origin",
                 totalAmount,
                 "COP",
-                "2026-05-01",
+                LocalDate.parse("2026-05-01"),
                 "PENDING",
                 "ACTIVE",
                 "INSTALLMENT"
@@ -608,36 +777,38 @@ class AnalyticsQueryAdapterIT {
                 3,
                 totalAmount / 3,
                 "COP",
-                "2026-05-01",
+                LocalDate.parse("2026-05-01"),
                 state
         );
     }
 
     private void insertDebtPayment(Long accountId, Long debtId, Long participantId, int amount, String date) {
         jdbcTemplate.update(
-                "INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, currency, payment_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, currency, payment_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 accountId,
                 debtId,
                 participantId,
                 "INSTALLMENT",
                 amount,
+                amount,
                 "COP",
-                date,
+                LocalDate.parse(date),
                 "ACTIVE"
         );
     }
 
     private Long insertDebtPaymentReturningId(Long accountId, Long debtId, Long participantId, int amount, String date) {
         return jdbcTemplate.queryForObject(
-                "INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, currency, payment_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                "INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, currency, payment_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
                 Long.class,
                 accountId,
                 debtId,
                 participantId,
                 "INSTALLMENT",
                 amount,
+                amount,
                 "COP",
-                date,
+                LocalDate.parse(date),
                 "ACTIVE"
         );
     }

@@ -257,12 +257,17 @@ Columns:
 - `payment_date DATE NOT NULL`
 - `notes VARCHAR(1000) NULL`
 - `status VARCHAR(20) NOT NULL`
+- `cashflow_treatment VARCHAR(30) NOT NULL DEFAULT 'CASH_OUTFLOW'` - how the payment counts in cash analytics
+  (`CASH_OUTFLOW`: subtracted as a cash outflow; `ALREADY_WITHHELD`: the amount was withheld before the registered income
+  arrived, so it is not subtracted again). It never changes capital/interest or debt indicators.
 - audit fields
 
 Constraints:
 
 - `amount > 0`
 - `capital_amount > 0`
+- `chk_debt_payments_cashflow_treatment`: `cashflow_treatment IN ('CASH_OUTFLOW','ALREADY_WITHHELD')`
+- `cashflow_treatment` was added by `V26__debt_payment_cashflow_treatment.sql`; every pre-existing row is `CASH_OUTFLOW` (never reclassified automatically)
 - `interest_amount >= 0`
 - allowed payment types: `INSTALLMENT`, `CAPITAL_PAYMENT`
 - allowed statuses: `ACTIVE`, `CANCELLED`

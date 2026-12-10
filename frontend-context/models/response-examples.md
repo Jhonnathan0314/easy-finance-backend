@@ -162,6 +162,7 @@ For manual sub-budgets, `spentAmount` is calculated dynamically from active simp
   "totalIncome": 5000000.00,
   "totalExpenses": 1245000.00,
   "netBalance": 3755000.00,
+  "netCashBalance": 3755000.00,
   "totalDebtRemaining": 1100000.00,
   "totalDebtPaidInMonth": 100000.00,
   "activeDebtsCount": 1,
@@ -213,4 +214,33 @@ For manual sub-budgets, `spentAmount` is calculated dynamically from active simp
     }
   ]
 }
+```
+
+## Reclassify debt payment cash-flow treatment (EF-02)
+
+`PATCH /api/v1/accounts/1/debts/5/payments/50/cashflow-treatment`
+
+Request:
+
+```json
+{ "cashflowTreatment": "ALREADY_WITHHELD", "reason": "Pago descontado directamente de nómina" }
+```
+
+Response `200`:
+
+```json
+{
+  "id": 50, "accountId": 1, "debtId": 5, "participantId": 10, "paymentType": "INSTALLMENT",
+  "amount": 500000.00, "capitalAmount": 300000.00, "interestAmount": 200000.00, "currency": "COP",
+  "paymentDate": "2026-05-15", "notes": "Cuota quincenal", "status": "ACTIVE",
+  "createdAt": "2026-05-15T14:00:00Z", "updatedAt": "2026-05-20T20:00:00Z",
+  "hasAssociatedExpense": false, "cashflowTreatment": "ALREADY_WITHHELD"
+}
+```
+
+Error `422` (payment with an active associated expense):
+
+```json
+{ "status": 422, "error": "UNPROCESSABLE_ENTITY", "code": "DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED",
+  "message": "A payment with an active associated expense cannot be marked as already withheld.", "correlationId": "c-123", "details": [] }
 ```

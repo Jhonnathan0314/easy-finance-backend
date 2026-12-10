@@ -18,6 +18,7 @@ import com.easyfinance.debts.application.response.PageResponse;
 import com.easyfinance.debts.application.response.RegisterDebtPaymentResponse;
 import com.easyfinance.debts.domain.model.Debt;
 import com.easyfinance.debts.domain.model.DebtPayment;
+import com.easyfinance.debts.domain.model.DebtPaymentCashflowTreatment;
 import com.easyfinance.debts.domain.model.DebtState;
 import com.easyfinance.expenses.application.command.CreateDebtPaymentExpenseCommand;
 import com.easyfinance.expenses.application.port.in.CreateDebtPaymentExpensePort;
@@ -71,6 +72,7 @@ public class DebtPaymentManagementUseCase implements
     public RegisterDebtPaymentResponse registerDebtPayment(RegisterDebtPaymentCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        validateCashflowTreatmentCompatibility(command);
         Long assignedParticipantId = assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         Debt debt = debtRepository.findByAccountIdAndIdForUpdate(command.accountId(), command.debtId())
                 .orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
@@ -82,7 +84,8 @@ public class DebtPaymentManagementUseCase implements
                 command.capitalAmount(),
                 command.interestAmount(),
                 command.paymentDate(),
-                command.notes()
+                command.notes(),
+                command.resolvedCashflowTreatment()
         );
         Debt updatedDebt = debt.applyPayment(payment.capitalAmount());
         DebtPayment savedPayment = paymentRepository.save(payment);
@@ -152,6 +155,19 @@ public class DebtPaymentManagementUseCase implements
         return currentUser().participantId();
     }
 
+    /**
+     * A payment already withheld from the registered income has no cash movement of its own, so an associated
+     * expense (which represents a cash outflow) is contradictory. Validated before anything is persisted.
+     */
+    private static void validateCashflowTreatmentCompatibility(RegisterDebtPaymentCommand command) {
+        if (command.resolvedCashflowTreatment() == DebtPaymentCashflowTreatment.ALREADY_WITHHELD && command.shouldCreateExpense()) {
+            throw new BusinessRuleViolationException(
+                    "DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED",
+                    "An associated expense cannot be created for a debt payment that was already withheld from the registered income."
+            );
+        }
+    }
+
     private static void validateAssociatedExpenseRequest(RegisterDebtPaymentCommand command) {
         if (command.categoryId() == null) {
             throw new BusinessRuleViolationException("DEBT_PAYMENT_EXPENSE_CATEGORY_REQUIRED", "Category is required when creating an associated expense.");
@@ -180,7 +196,8 @@ public class DebtPaymentManagementUseCase implements
                 payment.status().name(),
                 payment.createdAt(),
                 payment.updatedAt(),
-                payment.id() != null && debtPaymentExpenseQueryPort.hasActiveExpenseForDebtPayment(payment.accountId(), payment.id())
+                payment.id() != null && debtPaymentExpenseQueryPort.hasActiveExpenseForDebtPayment(payment.accountId(), payment.id()),
+                payment.cashflowTreatment().name()
         );
     }
 

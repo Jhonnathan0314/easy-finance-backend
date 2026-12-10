@@ -81,6 +81,7 @@ class AnalyticsControllerTest {
                 new BigDecimal("1000.00"),
                 new BigDecimal("200.00"),
                 new BigDecimal("800.00"),
+                new BigDecimal("750.00"),
                 BigDecimal.ZERO,
                 BigDecimal.ZERO,
                 0L,
@@ -93,7 +94,8 @@ class AnalyticsControllerTest {
 
         mockMvc.perform(get("/api/v1/accounts/1/analytics/monthly-summary?year=2026&month=5"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.netBalance").value(800.00));
+                .andExpect(jsonPath("$.netBalance").value(800.00))
+                .andExpect(jsonPath("$.netCashBalance").value(750.00));
     }
 
     @Test
@@ -203,6 +205,7 @@ class AnalyticsControllerTest {
                 new BigDecimal("150.00"),
                 new BigDecimal("350.00"),
                 new BigDecimal("650.00"),
+                new BigDecimal("90.00"),
                 Instant.now()
         ));
 
@@ -211,7 +214,8 @@ class AnalyticsControllerTest {
                 .andExpect(jsonPath("$.totalIncome").value(1000.00))
                 .andExpect(jsonPath("$.totalSimpleExpenseOutflow").value(200.00))
                 .andExpect(jsonPath("$.totalDebtPaymentOutflow").value(150.00))
-                .andExpect(jsonPath("$.netCashflow").value(650.00));
+                .andExpect(jsonPath("$.netCashflow").value(650.00))
+                .andExpect(jsonPath("$.totalDebtPaymentAlreadyWithheld").value(90.00));
     }
 
     @Test

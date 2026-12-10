@@ -111,3 +111,59 @@
 - Confirm is transactional: if one valid row fails, no partial expenses or partial row updates remain.
 - Income and annual-budget imports also support optional `Participante` in their templates/previews. For budgets, blank participant means a global sub-budget, while a selected participant creates participant-scoped execution.
 - Debt import creates manual debts only (`INSTALLMENT_EXPENSE` debts can only be derived from an installment expense, never imported directly). It follows the same direct validate-then-create pattern as income/categories/payment methods/annual budgets (no persisted batch); if any row is invalid, nothing is created. `ACCOUNT_MEMBER` or `ACCOUNT_ADMIN` can import, matching who can create a manual debt via `POST /debts`. The optional `SaldoPendiente` column sets `initialRemainingBalance` per row.
+
+## Debt payment cash-flow treatment (EF-02)
+
+`RegisterDebtPaymentRequest.cashflowTreatment` (optional, default `CASH_OUTFLOW`):
+
+- `CASH_OUTFLOW` (default, legacy behavior): the payment is a cash outflow in cashflow analytics.
+- `ALREADY_WITHHELD`: the amount was already withheld before the registered income arrived (e.g. a payroll-deducted
+  libranza). The payment reduces capital and records interest normally, stays in debt / debt-service indicators and in
+  budget execution, but is **not** subtracted again from net income in cash analytics.
+- It is independent of `createExpense`, except that `ALREADY_WITHHELD` + `createExpense=true` is rejected with HTTP 422
+  `DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED` and nothing is persisted.
+- It is never inferred from participant, bank, debt name or `createExpense`.
+- It cannot be changed through `PUT` (update keeps it); cancellation keeps it and restores the debt as before.
+
+Analytics:
+
+- `GET /analytics/cashflow-summary` adds `totalDebtPaymentAlreadyWithheld`; `totalDebtPaymentOutflow`, `totalOutflow` and
+  `netCashflow` only count `CASH_OUTFLOW` payments.
+- `GET /analytics/monthly-summary` adds `netCashBalance` = income - cash simple outflow - `CASH_OUTFLOW` debt payments
+  (same definition as `netCashflow`; it is NOT a real bank balance). `netBalance` keeps its meaning
+  (income - all active expenses) and `totalDebtPaidInMonth` still includes withheld payments.
+
+### Net indicators: `netBalance` vs `netCashBalance` vs `netCashflow`
+
+| Indicator | Endpoint | Definition |
+|---|---|---|
+| `netBalance` | monthly-summary | Income - **all** active expenses (conceptual; includes installment purchases and expenses linked to debt payments). Unchanged. |
+| `netCashBalance` | monthly-summary | Income - paid simple expenses - `CASH_OUTFLOW` debt payments. |
+| `netCashflow` | cashflow-summary / cashflow | Same definition as `netCashBalance`, for any date range / grouping. |
+
+**Cash indicators are approximations, not bank balances.** The system does not record the effective payment date of credit-card
+statements nor bank account balances; cash movements are dated by the expense/income/payment date registered. Do not label
+`netCashBalance` / `netCashflow` as "saldo bancario" or "dinero disponible" in the UI.
+
+### Reclassifying the cash-flow treatment of an existing payment (EF-02)
+
+`PATCH /api/v1/accounts/{accountId}/debts/{debtId}/payments/{paymentId}/cashflow-treatment`
+
+```json
+{ "cashflowTreatment": "ALREADY_WITHHELD", "reason": "Pago descontado directamente de nómina" }
+```
+
+- Response `200`: the payment (`DebtPaymentResponse`) with the resulting `cashflowTreatment`.
+- Works in both directions. Same permissions as editing a debt payment (active account member); non-members get 404.
+- Only `cashflowTreatment` (and the technical modification metadata) changes. Capital, interest, amount, date, payment status,
+  debt balance/state, budget impacts and associated expenses are untouched; no financial movement is created.
+- Allowed for ACTIVE payments of ACTIVE or PAID debts; rejected for cancelled payments (`DEBT_PAYMENT_NOT_ACTIVE`) and cancelled debts (`DEBT_CANCELLED`).
+- `ALREADY_WITHHELD` is rejected while the payment has an **active** associated expense (`DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED`).
+- `reason` is required: trimmed, 5 to 500 characters (`DEBT_PAYMENT_CASHFLOW_REASON_INVALID`).
+- Requesting the current treatment returns 200 with no change and no audit event.
+- Concurrency: serialized with the debt row lock used by register/update/cancel.
+- Every effective change writes the functional audit event `DEBT_PAYMENT_CASHFLOW_TREATMENT_CHANGED` in the same transaction.
+- The traditional `PUT` still cannot change the treatment; it preserves it.
+- Cash analytics (`cashflow-summary`, `cashflow`, `monthly-summary.netCashBalance`) change immediately; debt and budget indicators do not.
+
+Example: payment 50, previously `CASH_OUTFLOW`, with income 6,000,000, expenses 500,000 and payment 1,200,000 → `netCashflow` goes from 4,300,000 to 5,500,000 and `totalDebtPaymentAlreadyWithheld` becomes 1,200,000.

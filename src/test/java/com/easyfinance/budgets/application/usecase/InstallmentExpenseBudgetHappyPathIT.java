@@ -77,6 +77,7 @@ class InstallmentExpenseBudgetHappyPathIT {
         BigDecimal expenseAmount = jdbcTemplate.queryForObject("SELECT amount FROM expenses WHERE account_id = ? AND id = ?", BigDecimal.class, fixture.accountId(), expenseId);
         Long debtId = jdbcTemplate.queryForObject("SELECT id FROM debts WHERE account_id = ? AND name = ?", Long.class, fixture.accountId(), "Budget happy path debt");
         BigDecimal debtTotal = jdbcTemplate.queryForObject("SELECT total_amount FROM debts WHERE account_id = ? AND id = ?", BigDecimal.class, fixture.accountId(), debtId);
+        BigDecimal scheduledTotal = jdbcTemplate.queryForObject("SELECT scheduled_total_amount FROM debts WHERE account_id = ? AND id = ?", BigDecimal.class, fixture.accountId(), debtId);
         BigDecimal remainingBalance = jdbcTemplate.queryForObject("SELECT remaining_amount FROM debts WHERE account_id = ? AND id = ?", BigDecimal.class, fixture.accountId(), debtId);
         Long budgetCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM budgets WHERE account_id = ?", Long.class, fixture.accountId());
         Long subBudgetCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sub_budgets WHERE account_id = ? AND source_type = 'DEBT_DERIVED'", Long.class, fixture.accountId());
@@ -112,8 +113,10 @@ class InstallmentExpenseBudgetHappyPathIT {
         assertThat(expenseId).isPositive();
         assertThat(expenseAmount).isEqualByComparingTo("250000.00");
         assertThat(debtId).isPositive();
-        assertThat(debtTotal).isEqualByComparingTo("300000.00");
-        assertThat(remainingBalance).isEqualByComparingTo("300000.00");
+        // totalAmount is the financed principal (the purchase amount); the cuotas (3 x 100000) are the programmed total.
+        assertThat(debtTotal).isEqualByComparingTo("250000.00");
+        assertThat(scheduledTotal).isEqualByComparingTo("300000.00");
+        assertThat(remainingBalance).isEqualByComparingTo("250000.00");
         assertThat(budgetCount).isEqualTo(3);
         assertThat(subBudgetCount).isEqualTo(3);
         assertThat(impactCount).isEqualTo(3);

@@ -285,7 +285,7 @@ class ExpenseImportConfirmationTransactionIT {
                     accountId,
                     batchId,
                     i + 1,
-                    "2026-05-12",
+                    java.time.LocalDate.parse("2026-05-12"),
                     "Imported rollback " + i,
                     new BigDecimal("100.00"),
                     "COP",
@@ -350,7 +350,7 @@ class ExpenseImportConfirmationTransactionIT {
                 "COP",
                 remainingAmount,
                 "COP",
-                "2026-05-01",
+                java.time.LocalDate.parse("2026-05-01"),
                 debtState
         );
         Long batchId = jdbcTemplate.queryForObject(
@@ -376,7 +376,7 @@ class ExpenseImportConfirmationTransactionIT {
                 accountId,
                 batchId,
                 2,
-                "2026-05-12",
+                java.time.LocalDate.parse("2026-05-12"),
                 "Imported debt payment",
                 new BigDecimal("100.00"),
                 "COP",

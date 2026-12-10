@@ -34,7 +34,6 @@ public class ApachePoiBudgetImportTemplateGenerator implements AnnualBudgetImpor
     private static final String MONTH_RANGE = "MesesPresupuesto";
     private static final String PARTICIPANT_RANGE = "ParticipantesPresupuesto";
     private static final String[] MONTHS = {"Todos", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"};
-    private static final String[] HEADERS = {"Año", "Mes", "NombrePresupuesto", "Categoria", "NombreSubpresupuesto", "Valor", "Estado"};
 
     @Override
     public byte[] generate(AnnualBudgetImportTemplateData data) {
@@ -113,14 +112,11 @@ public class ApachePoiBudgetImportTemplateGenerator implements AnnualBudgetImpor
     private static void createBudgetSheet(Workbook workbook, Sheet sheet) {
         CellStyle headerStyle = headerStyle(workbook);
         Row header = sheet.createRow(0);
-        for (int i = 0; i < HEADERS.length; i++) {
+        for (int i = 0; i < AnnualBudgetTemplateColumns.ORDERED.size(); i++) {
             Cell cell = header.createCell(i);
-            cell.setCellValue(HEADERS[i]);
+            cell.setCellValue(AnnualBudgetTemplateColumns.ORDERED.get(i));
             cell.setCellStyle(headerStyle);
         }
-        Cell participantHeader = header.createCell(HEADERS.length);
-        participantHeader.setCellValue("Participante");
-        participantHeader.setCellStyle(headerStyle);
 
         addMonthValidation(sheet);
         addCategoryValidation(sheet);
@@ -133,13 +129,14 @@ public class ApachePoiBudgetImportTemplateGenerator implements AnnualBudgetImpor
         sheet.setColumnWidth(3, 36 * 256);
         sheet.setColumnWidth(4, 36 * 256);
         sheet.setColumnWidth(5, 16 * 256);
-        sheet.setColumnWidth(6, 40 * 256);
+        sheet.setColumnWidth(AnnualBudgetTemplateColumns.indexOf(AnnualBudgetTemplateColumns.STATUS), 14 * 256);
+        sheet.setColumnWidth(AnnualBudgetTemplateColumns.indexOf(AnnualBudgetTemplateColumns.PARTICIPANT), 40 * 256);
     }
 
     private static void addMonthValidation(Sheet sheet) {
         DataValidationHelper helper = sheet.getDataValidationHelper();
         DataValidationConstraint constraint = helper.createFormulaListConstraint(MONTH_RANGE);
-        DataValidation validation = helper.createValidation(constraint, new CellRangeAddressList(1, MAX_DATA_ROWS, 1, 1));
+        DataValidation validation = helper.createValidation(constraint, new CellRangeAddressList(1, MAX_DATA_ROWS, monthColumn(), monthColumn()));
         validation.setShowErrorBox(true);
         validation.createErrorBox("Mes invalido", "Use Todos o un mes valido en español.");
         sheet.addValidationData(validation);
@@ -148,7 +145,7 @@ public class ApachePoiBudgetImportTemplateGenerator implements AnnualBudgetImpor
     private static void addCategoryValidation(Sheet sheet) {
         DataValidationHelper helper = sheet.getDataValidationHelper();
         DataValidationConstraint constraint = helper.createFormulaListConstraint(CATEGORY_RANGE);
-        DataValidation validation = helper.createValidation(constraint, new CellRangeAddressList(1, MAX_DATA_ROWS, 3, 3));
+        DataValidation validation = helper.createValidation(constraint, new CellRangeAddressList(1, MAX_DATA_ROWS, categoryColumn(), categoryColumn()));
         validation.setShowErrorBox(true);
         validation.createErrorBox("Categoria invalida", "Use una categoria EXPENSE activa.");
         sheet.addValidationData(validation);
@@ -157,10 +154,22 @@ public class ApachePoiBudgetImportTemplateGenerator implements AnnualBudgetImpor
     private static void addParticipantValidation(Sheet sheet) {
         DataValidationHelper helper = sheet.getDataValidationHelper();
         DataValidationConstraint constraint = helper.createFormulaListConstraint(PARTICIPANT_RANGE);
-        DataValidation validation = helper.createValidation(constraint, new CellRangeAddressList(1, MAX_DATA_ROWS, 6, 6));
+        DataValidation validation = helper.createValidation(constraint, new CellRangeAddressList(1, MAX_DATA_ROWS, participantColumn(), participantColumn()));
         validation.setShowErrorBox(true);
         validation.createErrorBox("Participante invalido", "Use un participante activo de la cuenta o deje vacio para global.");
         sheet.addValidationData(validation);
+    }
+
+    private static int monthColumn() {
+        return AnnualBudgetTemplateColumns.indexOf(AnnualBudgetTemplateColumns.MONTH);
+    }
+
+    private static int categoryColumn() {
+        return AnnualBudgetTemplateColumns.indexOf(AnnualBudgetTemplateColumns.CATEGORY);
+    }
+
+    private static int participantColumn() {
+        return AnnualBudgetTemplateColumns.indexOf(AnnualBudgetTemplateColumns.PARTICIPANT);
     }
 
     private static CellStyle headerStyle(Workbook workbook) {

@@ -5,7 +5,9 @@ import com.easyfinance.budgets.application.command.ApplyDebtPaymentImpactCommand
 import com.easyfinance.budgets.application.command.CreateDebtBudgetImpactsCommand;
 import com.easyfinance.budgets.application.port.in.BudgetDebtImpactPort;
 import com.easyfinance.debts.application.command.RegisterDebtPaymentCommand;
+import com.easyfinance.debts.application.port.in.CancelDebtPaymentPort;
 import com.easyfinance.debts.application.port.in.RegisterDebtPaymentPort;
+import com.easyfinance.debts.domain.model.DebtPaymentCashflowTreatment;
 import com.easyfinance.debts.application.port.out.DebtRepositoryPort;
 import com.easyfinance.debts.application.query.ListDebtsQuery;
 import com.easyfinance.debts.application.response.PageResponse;
@@ -58,6 +60,9 @@ class DebtPaymentTransactionIT {
 
     @Autowired
     private RegisterDebtPaymentPort registerDebtPaymentPort;
+
+    @Autowired
+    private CancelDebtPaymentPort cancelDebtPaymentPort;
 
     @Autowired
     private TestCurrentUserProvider currentUserProvider;
@@ -207,6 +212,56 @@ class DebtPaymentTransactionIT {
         assertThat(state).isEqualTo("ACTIVE");
     }
 
+    @Test
+    void ef02AlreadyWithheldPaymentWithExpenseIsRejectedWithoutPartialPersistence() {
+        Fixture fixture = createFixture(new BigDecimal("1000.00"));
+        currentUserProvider.setParticipantId(fixture.participantId());
+        Long categoryId = jdbcTemplate.queryForObject("INSERT INTO categories (account_id, name, normalized_name, type, status) VALUES (?, ?, ?, ?, ?) RETURNING id", Long.class, fixture.accountId(), "C " + System.nanoTime(), "c-" + System.nanoTime(), "EXPENSE", "ACTIVE");
+        Long methodId = jdbcTemplate.queryForObject("INSERT INTO payment_methods (account_id, name, normalized_name, type, status) VALUES (?, ?, ?, ?, ?) RETURNING id", Long.class, fixture.accountId(), "M " + System.nanoTime(), "m-" + System.nanoTime(), "CASH", "ACTIVE");
+
+        assertThatThrownBy(() -> registerDebtPaymentPort.registerDebtPayment(new RegisterDebtPaymentCommand(
+                fixture.accountId(), fixture.debtId(), DebtPaymentType.INSTALLMENT,
+                Money.cop(new BigDecimal("300.00")), Money.cop(new BigDecimal("100.00")), LocalDate.of(2026, 5, 11), "Libranza",
+                true, categoryId, methodId, "Pago", DebtPaymentCashflowTreatment.ALREADY_WITHHELD)))
+                .isInstanceOfSatisfying(DomainException.class,
+                        ex -> assertThat(ex.code()).isEqualTo("DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED"));
+
+        assertThat(count("debt_payments", fixture)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM expenses WHERE account_id = ?", Long.class, fixture.accountId())).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT remaining_amount FROM debts WHERE id = ?", BigDecimal.class, fixture.debtId())).isEqualByComparingTo("1000.00");
+    }
+
+    @Test
+    void ef02AlreadyWithheldPaymentUpdatesDebtThenCancellationRestoresItWithoutExpenses() {
+        Fixture fixture = createFixture(new BigDecimal("1000.00"));
+        currentUserProvider.setParticipantId(fixture.participantId());
+
+        var response = registerDebtPaymentPort.registerDebtPayment(new RegisterDebtPaymentCommand(
+                fixture.accountId(), fixture.debtId(), DebtPaymentType.INSTALLMENT,
+                Money.cop(new BigDecimal("300.00")), Money.cop(new BigDecimal("100.00")), LocalDate.of(2026, 5, 11), "Descuento quincena",
+                false, null, null, null, DebtPaymentCashflowTreatment.ALREADY_WITHHELD));
+
+        Long paymentId = response.payment().id();
+        assertThat(response.payment().cashflowTreatment()).isEqualTo("ALREADY_WITHHELD");
+        assertThat(jdbcTemplate.queryForObject("SELECT cashflow_treatment FROM debt_payments WHERE id = ?", String.class, paymentId)).isEqualTo("ALREADY_WITHHELD");
+        assertThat(jdbcTemplate.queryForObject("SELECT capital_amount FROM debt_payments WHERE id = ?", BigDecimal.class, paymentId)).isEqualByComparingTo("300.00");
+        assertThat(jdbcTemplate.queryForObject("SELECT interest_amount FROM debt_payments WHERE id = ?", BigDecimal.class, paymentId)).isEqualByComparingTo("100.00");
+        assertThat(jdbcTemplate.queryForObject("SELECT remaining_amount FROM debts WHERE id = ?", BigDecimal.class, fixture.debtId())).isEqualByComparingTo("700.00");
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM expenses WHERE account_id = ?", Long.class, fixture.accountId())).isZero();
+
+        cancelDebtPaymentPort.cancelDebtPayment(fixture.accountId(), fixture.debtId(), paymentId);
+
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM debt_payments WHERE id = ?", String.class, paymentId)).isEqualTo("CANCELLED");
+        assertThat(jdbcTemplate.queryForObject("SELECT cashflow_treatment FROM debt_payments WHERE id = ?", String.class, paymentId)).isEqualTo("ALREADY_WITHHELD");
+        assertThat(jdbcTemplate.queryForObject("SELECT remaining_amount FROM debts WHERE id = ?", BigDecimal.class, fixture.debtId())).isEqualByComparingTo("1000.00");
+        assertThat(jdbcTemplate.queryForObject("SELECT state FROM debts WHERE id = ?", String.class, fixture.debtId())).isEqualTo("ACTIVE");
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM expenses WHERE account_id = ?", Long.class, fixture.accountId())).isZero();
+    }
+
+    private Long count(String table, Fixture fixture) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE account_id = ? AND debt_id = ?", Long.class, fixture.accountId(), fixture.debtId());
+    }
+
     private Fixture createFixture(BigDecimal debtAmount) {
         Long participantId = createParticipant();
         Long accountId = jdbcTemplate.queryForObject(
@@ -237,7 +292,7 @@ class DebtPaymentTransactionIT {
                 "COP",
                 debtAmount,
                 "COP",
-                "2026-05-11",
+                LocalDate.parse("2026-05-11"),
                 "ACTIVE"
         );
         return new Fixture(accountId, participantId, debtId);
@@ -262,7 +317,7 @@ class DebtPaymentTransactionIT {
                 "Laptop",
                 debtAmount,
                 "COP",
-                "2026-05-11",
+                LocalDate.parse("2026-05-11"),
                 "PENDING",
                 "ACTIVE",
                 "INSTALLMENT"
@@ -286,8 +341,8 @@ class DebtPaymentTransactionIT {
                 1,
                 debtAmount,
                 "COP",
-                "2026-05-11",
-                "2026-06-11",
+                LocalDate.parse("2026-05-11"),
+                LocalDate.parse("2026-06-11"),
                 "ACTIVE"
         );
         return new Fixture(accountId, participantId, debtId);

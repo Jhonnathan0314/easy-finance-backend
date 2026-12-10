@@ -100,7 +100,7 @@ public class ApachePoiBudgetImportParser implements AnnualBudgetImportParserPort
         String categoryName = requiredText(row.getCell(columns.get("Categoria")), "Categoria", errors);
         String subBudgetName = requiredText(row.getCell(columns.get("NombreSubpresupuesto")), "NombreSubpresupuesto", errors);
         BigDecimal value = readPositiveDecimal(row.getCell(columns.get("Valor")), errors);
-        String participantLabel = optionalText(columns.containsKey("Participante") ? row.getCell(columns.get("Participante")) : null);
+        String participantLabel = optionalText(columns.containsKey(AnnualBudgetTemplateColumns.PARTICIPANT) ? row.getCell(columns.get(AnnualBudgetTemplateColumns.PARTICIPANT)) : null);
 
         if (subBudgetName != null && subBudgetName.length() > 150) {
             errors.add("NombreSubpresupuesto supera el máximo permitido");

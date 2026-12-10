@@ -25,6 +25,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static com.easyfinance.support.SqlConstraintAssertions.violatesConstraint;
 
 @SpringBootTest(classes = EasyFinanceApplication.class)
 @ActiveProfiles("test")
@@ -63,11 +64,12 @@ class ExpensesSchemaIT {
                 "Lunch",
                 0,
                 "COP",
-                "2026-05-09",
+                java.time.LocalDate.parse("2026-05-09"),
                 "PAID",
                 "ACTIVE",
                 "SIMPLE"
-        )).isInstanceOf(DataAccessException.class);
+        )).isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("chk_expenses_amount_positive"));
     }
 
     @Test
@@ -86,11 +88,12 @@ class ExpensesSchemaIT {
                 "Lunch",
                 12000,
                 "USD",
-                "2026-05-09",
+                java.time.LocalDate.parse("2026-05-09"),
                 "PAID",
                 "ACTIVE",
                 "SIMPLE"
-        )).isInstanceOf(DataAccessException.class);
+        )).isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("chk_expenses_currency"));
     }
 
     @Test
@@ -115,7 +118,8 @@ class ExpensesSchemaIT {
                 other.categoryId(),
                 fixture.paymentMethodId(),
                 fixture.participantId()
-        )).isInstanceOf(DataAccessException.class);
+        )).isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_expenses_account_category"));
     }
 
     @Test
@@ -128,7 +132,8 @@ class ExpensesSchemaIT {
                 fixture.categoryId(),
                 other.paymentMethodId(),
                 fixture.participantId()
-        )).isInstanceOf(DataAccessException.class);
+        )).isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_expenses_account_payment_method"));
     }
 
     @Test
@@ -141,7 +146,8 @@ class ExpensesSchemaIT {
                 fixture.categoryId(),
                 fixture.paymentMethodId(),
                 otherParticipantId
-        )).isInstanceOf(DataAccessException.class);
+        )).isInstanceOf(DataAccessException.class)
+                .satisfies(violatesConstraint("fk_expenses_account_participant"));
     }
 
     @Test
@@ -455,7 +461,7 @@ class ExpensesSchemaIT {
                 description,
                 12000,
                 "COP",
-                "2026-05-09",
+                java.time.LocalDate.parse("2026-05-09"),
                 paymentState,
                 status,
                 expenseType

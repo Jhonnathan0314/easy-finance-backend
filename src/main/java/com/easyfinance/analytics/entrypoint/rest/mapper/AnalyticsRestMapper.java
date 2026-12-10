@@ -46,6 +46,7 @@ public final class AnalyticsRestMapper {
                 response.totalIncome(),
                 response.totalExpenses(),
                 response.netBalance(),
+                response.netCashBalance(),
                 response.totalDebtRemaining(),
                 response.totalDebtPaidInMonth(),
                 response.activeDebtsCount(),
@@ -127,6 +128,7 @@ public final class AnalyticsRestMapper {
                 response.totalDebtPaymentOutflow(),
                 response.totalOutflow(),
                 response.netCashflow(),
+                response.totalDebtPaymentAlreadyWithheld(),
                 response.generatedAt()
         );
     }

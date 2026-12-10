@@ -56,6 +56,10 @@ public class DebtPaymentJpaEntity extends AuditableJpaEntity {
     @Column(name = "status", nullable = false, length = 20)
     private DebtPaymentStatusJpa status;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "cashflow_treatment", nullable = false, length = 30)
+    private DebtPaymentCashflowTreatmentJpa cashflowTreatment = DebtPaymentCashflowTreatmentJpa.CASH_OUTFLOW;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public Long getAccountId() { return accountId; }
@@ -80,4 +84,6 @@ public class DebtPaymentJpaEntity extends AuditableJpaEntity {
     public void setNotes(String notes) { this.notes = notes; }
     public DebtPaymentStatusJpa getStatus() { return status; }
     public void setStatus(DebtPaymentStatusJpa status) { this.status = status; }
+    public DebtPaymentCashflowTreatmentJpa getCashflowTreatment() { return cashflowTreatment; }
+    public void setCashflowTreatment(DebtPaymentCashflowTreatmentJpa cashflowTreatment) { this.cashflowTreatment = cashflowTreatment; }
 }

@@ -217,3 +217,8 @@ Lower priority:
 - Minimum coverage threshold.
 - Whether architecture tests will use ArchUnit.
 - Whether API contract tests are required for frontend integration.
+
+## Test environment and CI (TEC-01)
+
+See `test-environment.md` for the Docker/Testcontainers configuration, how to run the CI profile locally, and the rules
+integration-test fixtures must follow (typed JDBC parameters, mandatory columns, named-constraint assertions).

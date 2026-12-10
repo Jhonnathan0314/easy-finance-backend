@@ -325,7 +325,7 @@ Payment-method import is direct and does not persist preview batches:
 
 Annual-budget import is direct and does not persist preview batches:
 - template sheet `PresupuestoAnual` with columns:
-  - `Año`, `Mes`, `NombrePresupuesto`, `Categoria`, `NombreSubpresupuesto`, `Valor`, `Participante`
+  - `Año`, `Mes`, `NombrePresupuesto`, `Categoria`, `NombreSubpresupuesto`, `Valor`, `Estado`, `Participante` (current template order; `Estado` is ignored on import; columns are resolved by header name, so legacy templates and exports keep importing)
 - hidden `Valores` sheet with supported month values, active account categories of type `EXPENSE`, and active participants
 - `Mes` accepts:
   - empty/blank (`Todos`)

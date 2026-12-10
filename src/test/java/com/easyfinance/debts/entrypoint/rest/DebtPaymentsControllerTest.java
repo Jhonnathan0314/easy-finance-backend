@@ -27,6 +27,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -34,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DebtPaymentsControllerTest {
 
     private final RegisterDebtPaymentPort registerDebtPaymentPort = mock(RegisterDebtPaymentPort.class);
+    private final com.easyfinance.debts.application.port.in.ReclassifyDebtPaymentCashflowTreatmentPort reclassifyPort = mock(com.easyfinance.debts.application.port.in.ReclassifyDebtPaymentCashflowTreatmentPort.class);
     private final ListDebtPaymentsPort listDebtPaymentsPort = mock(ListDebtPaymentsPort.class);
     private final GetDebtPaymentPort getDebtPaymentPort = mock(GetDebtPaymentPort.class);
     private final UpdateDebtPaymentPort updateDebtPaymentPort = mock(UpdateDebtPaymentPort.class);
@@ -43,7 +45,7 @@ class DebtPaymentsControllerTest {
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new DebtPaymentsController(registerDebtPaymentPort, listDebtPaymentsPort, getDebtPaymentPort, updateDebtPaymentPort, cancelDebtPaymentPort))
+                .standaloneSetup(new DebtPaymentsController(registerDebtPaymentPort, listDebtPaymentsPort, getDebtPaymentPort, updateDebtPaymentPort, cancelDebtPaymentPort, reclassifyPort))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -61,6 +63,52 @@ class DebtPaymentsControllerTest {
                 .andExpect(jsonPath("$.payment.amount").value(50000))
                 .andExpect(jsonPath("$.debt.remainingAmount").value(50000));
         verify(registerDebtPaymentPort).registerDebtPayment(any());
+    }
+
+    @Test
+    void patchCashflowTreatmentDelegatesWithTheRequestedTreatmentAndReason() throws Exception {
+        when(reclassifyPort.reclassifyCashflowTreatment(any())).thenReturn(new DebtPaymentResponse(
+                50L, 1L, 5L, 10L, "INSTALLMENT", new BigDecimal("50000"), new BigDecimal("50000"), BigDecimal.ZERO, "COP",
+                LocalDate.of(2026, 5, 11), "First", "ACTIVE", Instant.now(), Instant.now(), false, "ALREADY_WITHHELD"));
+
+        mockMvc.perform(patch("/api/v1/accounts/1/debts/5/payments/50/cashflow-treatment")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cashflowTreatment\":\"ALREADY_WITHHELD\",\"reason\":\"Pago descontado directamente de nómina\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cashflowTreatment").value("ALREADY_WITHHELD"))
+                .andExpect(jsonPath("$.capitalAmount").value(50000));
+
+        org.mockito.ArgumentCaptor<com.easyfinance.debts.application.command.ReclassifyDebtPaymentCashflowTreatmentCommand> captor =
+                org.mockito.ArgumentCaptor.forClass(com.easyfinance.debts.application.command.ReclassifyDebtPaymentCashflowTreatmentCommand.class);
+        verify(reclassifyPort).reclassifyCashflowTreatment(captor.capture());
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().accountId()).isEqualTo(1L);
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().debtId()).isEqualTo(5L);
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().paymentId()).isEqualTo(50L);
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().cashflowTreatment()).isEqualTo(com.easyfinance.debts.domain.model.DebtPaymentCashflowTreatment.ALREADY_WITHHELD);
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().reason()).isEqualTo("Pago descontado directamente de nómina");
+    }
+
+    @Test
+    void patchCashflowTreatmentRejectsMissingOrUnknownTreatment() throws Exception {
+        mockMvc.perform(patch("/api/v1/accounts/1/debts/5/payments/50/cashflow-treatment")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Sin tratamiento\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(patch("/api/v1/accounts/1/debts/5/payments/50/cashflow-treatment")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"cashflowTreatment\":\"WHATEVER\",\"reason\":\"Valor inválido\"}"))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verifyNoInteractions(reclassifyPort);
+    }
+
+    @Test
+    void patchCashflowTreatmentMapsBusinessRuleViolationsTo422() throws Exception {
+        when(reclassifyPort.reclassifyCashflowTreatment(any())).thenThrow(new com.easyfinance.shared.domain.BusinessRuleViolationException(
+                "DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED", "A payment with an active associated expense cannot be marked as already withheld."));
+
+        mockMvc.perform(patch("/api/v1/accounts/1/debts/5/payments/50/cashflow-treatment")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cashflowTreatment\":\"ALREADY_WITHHELD\",\"reason\":\"Con gasto asociado\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED"));
     }
 
     @Test

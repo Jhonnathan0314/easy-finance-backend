@@ -4,6 +4,7 @@ import com.easyfinance.analytics.application.port.in.GetBudgetSummaryPort;
 import com.easyfinance.analytics.application.port.in.GetBudgetVsExpensesByCategoryPort;
 import com.easyfinance.analytics.application.port.in.GetCashflowPort;
 import com.easyfinance.analytics.application.port.in.GetCashflowSummaryPort;
+import com.easyfinance.analytics.application.port.in.GetDebtAnalyticsPort;
 import com.easyfinance.analytics.application.port.in.GetDebtSummaryPort;
 import com.easyfinance.analytics.application.port.in.GetExpenseSummaryPort;
 import com.easyfinance.analytics.application.port.in.GetExpensesByCategoryPort;
@@ -85,6 +86,7 @@ class AnalyticsControllerSecurityTest {
         @Bean GetExpensesByPaymentMethodPort getExpensesByPaymentMethodPort() { return mock(GetExpensesByPaymentMethodPort.class); }
         @Bean GetExpensesByPaymentMethodTypePort getExpensesByPaymentMethodTypePort() { return mock(GetExpensesByPaymentMethodTypePort.class); }
         @Bean GetIncomesByCategoryPort getIncomesByCategoryPort() { return mock(GetIncomesByCategoryPort.class); }
+        @Bean GetDebtAnalyticsPort getDebtAnalyticsPort() { return mock(GetDebtAnalyticsPort.class); }
         @Bean GetDebtSummaryPort getDebtSummaryPort() { return mock(GetDebtSummaryPort.class); }
         @Bean GetBudgetSummaryPort getBudgetSummaryPort() { return mock(GetBudgetSummaryPort.class); }
         @Bean GetBudgetVsExpensesByCategoryPort getBudgetVsExpensesByCategoryPort() { return mock(GetBudgetVsExpensesByCategoryPort.class); }

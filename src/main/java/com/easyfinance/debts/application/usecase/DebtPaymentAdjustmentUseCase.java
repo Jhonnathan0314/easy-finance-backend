@@ -160,7 +160,9 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
                 payment.notes(),
                 payment.status().name(),
                 payment.createdAt(),
-                payment.updatedAt()
+                payment.updatedAt(),
+                false,
+                payment.cashflowTreatment().name()
         );
     }
 
