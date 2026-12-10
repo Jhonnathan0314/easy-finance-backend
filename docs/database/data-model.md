@@ -467,6 +467,17 @@ Main tables requiring audit fields:
 - Use `CHECK` constraints for states and positive amounts.
 - Avoid PostgreSQL enum types in the MVP to keep migrations easier.
 
+## EF-06 — Receivables (V30–V32)
+
+Additive, independent of `debts`. Third parties are `counterparties` (not participants). Single ledger `receivable_movements`
+(`OPENING_BALANCE`, `DISBURSEMENT`, `COLLECTION`; capital and interest separate, partial dates via `date_precision`, explicit immutable `cash_effect`;
+`ALREADY_RECORDED_ELSEWHERE` carries `cash_reference_kind/id/text`: an Easy Finance expense/income id checked by the application (no FK) or an
+unverified external text). `receivables` stores aggregates (`opening/disbursed/recovered/interest/outstanding`, `ledger_revision`) guarded by CHECKs and by
+an application consistency guard. `receivable_terms` holds versioned informational terms (`version_number` = registration order, `logical_position` =
+logical order, corrections inherit the position). `receivable_idempotency_keys` is the transactional idempotency registry. All compound CHECKs are
+`(expr) IS TRUE` (NULL-safe); triggers make content immutable and enforce same-transaction replacements/corrections. No existing table changes; no
+expenses/incomes/budget impacts are ever created by this module (cash integration is EF-09).
+
 ## Outside the MVP
 
 No mutual debt tables.

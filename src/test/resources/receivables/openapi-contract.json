@@ -1,0 +1,161 @@
+{
+  "paths" : {
+    "/api/v1/accounts/{accountId}/counterparties" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/counterparties/{id}" : [ "get", "patch" ],
+    "/api/v1/accounts/{accountId}/counterparties/{id}/deactivate" : [ "post" ],
+    "/api/v1/accounts/{accountId}/counterparties/{id}/reactivate" : [ "post" ],
+    "/api/v1/accounts/{accountId}/receivables" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/receivables/summary" : [ "get" ],
+    "/api/v1/accounts/{accountId}/receivables/{id}" : [ "get", "patch" ],
+    "/api/v1/accounts/{accountId}/receivables/{id}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/receivables/{id}/movements" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/receivables/{id}/movements/preview" : [ "post" ],
+    "/api/v1/accounts/{accountId}/receivables/{id}/movements/{mid}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/receivables/{id}/movements/{mid}/replace" : [ "post" ],
+    "/api/v1/accounts/{accountId}/receivables/{id}/movements/{mid}/replace/preview" : [ "post" ],
+    "/api/v1/accounts/{accountId}/receivables/{id}/terms" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/receivables/{id}/terms/{versionId}/void" : [ "post" ]
+  },
+  "schemas" : {
+    "AmountBucket" : {
+      "properties" : [ "amounts", "movementsCount" ],
+      "required" : [ ]
+    },
+    "AmountsView" : {
+      "properties" : [ "disbursedPrincipalRegistered", "interestCollectedRegistered", "openingPrincipal", "outstandingPrincipal", "priorRecoveryInferred", "recoveredPrincipalRegistered", "reportedOriginalPrincipal" ],
+      "required" : [ ]
+    },
+    "CashEffectAmounts" : {
+      "properties" : [ "cashEffect", "disbursementsRegistered", "interestCollectedRegistered", "principalRecoveredRegistered" ],
+      "required" : [ ]
+    },
+    "CounterpartyPatchRequest" : {
+      "properties" : [ "name", "notes", "relationship" ],
+      "required" : [ ]
+    },
+    "CounterpartyRequest" : {
+      "properties" : [ "idempotencyKey", "name", "notes", "relationship" ],
+      "required" : [ "idempotencyKey", "name" ]
+    },
+    "CounterpartyResult" : {
+      "properties" : [ "counterparty", "replayed" ],
+      "required" : [ ]
+    },
+    "CounterpartyTotals" : {
+      "properties" : [ "counterpartyId", "disbursedPrincipalRegistered", "interestCollectedRegistered", "name", "openingPrincipal", "outstandingPrincipal", "recoveredPrincipalRegistered" ],
+      "required" : [ ]
+    },
+    "CounterpartyView" : {
+      "properties" : [ "createdAt", "id", "name", "notes", "relationship", "status", "updatedAt" ],
+      "required" : [ ]
+    },
+    "CountsByState" : {
+      "properties" : [ "active", "cancelled", "paid" ],
+      "required" : [ ]
+    },
+    "CreateReceivableRequest" : {
+      "properties" : [ "counterpartyId", "description", "idempotencyKey", "initialTerms", "name", "notes", "origin", "originatedDate", "originatedPrecision", "ownerParticipantId", "priorRecoveryEvidence", "reportedOriginalPrincipal" ],
+      "required" : [ "counterpartyId", "idempotencyKey", "name", "origin", "originatedPrecision", "ownerParticipantId" ]
+    },
+    "CurrentBlock" : {
+      "properties" : [ "byCounterparty", "generatedAt", "label", "notLiquidity", "totals" ],
+      "required" : [ ]
+    },
+    "CurrentTotals" : {
+      "properties" : [ "disbursedPrincipalRegistered", "interestCollectedRegistered", "openingPrincipal", "outstandingPrincipal", "receivablesCount", "recoveredPrincipalRegistered" ],
+      "required" : [ ]
+    },
+    "KeyRequest" : {
+      "properties" : [ "idempotencyKey" ],
+      "required" : [ "idempotencyKey" ]
+    },
+    "MovementAmounts" : {
+      "properties" : [ "disbursementsRegistered", "interestCollectedRegistered", "principalRecoveredRegistered" ],
+      "required" : [ ]
+    },
+    "MovementBody" : {
+      "properties" : [ "capitalAmount", "cashEffect", "cashNoneReason", "cashReferenceId", "cashReferenceKind", "cashReferenceText", "date", "datePrecision", "interestAmount", "notes", "participantId", "paymentMethodId", "type" ],
+      "required" : [ "datePrecision", "type" ]
+    },
+    "MovementResult" : {
+      "properties" : [ "movement", "receivable", "replaced", "replayed", "warnings" ],
+      "required" : [ ]
+    },
+    "MovementView" : {
+      "properties" : [ "cancelKind", "cancelReason", "cancelledAt", "capitalAmount", "cashEffect", "cashIncludedInGeneralCashflow", "cashNoneReason", "cashReferenceId", "cashReferenceKind", "cashReferenceText", "createdAt", "date", "id", "interestAmount", "notes", "participantId", "paymentMethodId", "receivableId", "replacesMovementId", "status", "type" ],
+      "required" : [ ]
+    },
+    "PageResultReceivableView" : {
+      "properties" : [ "items", "page", "size", "totalElements", "totalPages" ],
+      "required" : [ ]
+    },
+    "PartialDateView" : {
+      "properties" : [ "date", "precision" ],
+      "required" : [ ]
+    },
+    "PeriodBlock" : {
+      "properties" : [ "confirmedTotals", "from", "includedInGeneralCashflow", "months", "partialOverlapWithRange", "to", "undated", "yearOnlyWithinRange" ],
+      "required" : [ ]
+    },
+    "PeriodRow" : {
+      "properties" : [ "amounts", "approximate", "byCashEffect", "period" ],
+      "required" : [ ]
+    },
+    "PreviewRequest" : {
+      "properties" : [ "movement", "reason" ],
+      "required" : [ "movement" ]
+    },
+    "PreviewResult" : {
+      "properties" : [ "cashEffectNotice", "generatedAt", "ledgerRevision", "previewHash", "resultingOutstandingPrincipal", "resultingState", "valid", "warnings" ],
+      "required" : [ ]
+    },
+    "PriorRecoveryView" : {
+      "properties" : [ "amount", "evidence", "informational", "label" ],
+      "required" : [ ]
+    },
+    "ReasonRequest" : {
+      "properties" : [ "idempotencyKey", "reason" ],
+      "required" : [ "idempotencyKey", "reason" ]
+    },
+    "ReceivableResult" : {
+      "properties" : [ "receivable", "replayed" ],
+      "required" : [ ]
+    },
+    "ReceivableView" : {
+      "properties" : [ "amounts", "cancelReason", "cancelledAt", "counterpartyId", "counterpartyName", "createdAt", "currentTerms", "description", "generatedAt", "id", "ledgerRevision", "name", "notes", "originalTerms", "originated", "ownerParticipantId", "state", "updatedAt" ],
+      "required" : [ ]
+    },
+    "RegisterMovementRequest" : {
+      "properties" : [ "idempotencyKey", "movement", "previewHash" ],
+      "required" : [ "idempotencyKey", "movement" ]
+    },
+    "RegisterTermsRequest" : {
+      "properties" : [ "idempotencyKey", "terms" ],
+      "required" : [ "idempotencyKey", "terms" ]
+    },
+    "ReplaceMovementRequest" : {
+      "properties" : [ "idempotencyKey", "movement", "previewHash", "reason" ],
+      "required" : [ "idempotencyKey", "movement", "reason" ]
+    },
+    "SummaryResponse" : {
+      "properties" : [ "current", "periodMovements" ],
+      "required" : [ ]
+    },
+    "TermsBody" : {
+      "properties" : [ "agreedInstallmentCount", "effectiveDate", "effectivePrecision", "installmentAmount", "interestPolicy", "notes", "periodicity", "reason", "replacesVersionId", "scheduleKind", "scope", "statedPeriodicRate" ],
+      "required" : [ "effectivePrecision", "interestPolicy", "reason", "scheduleKind", "scope" ]
+    },
+    "TermsResult" : {
+      "properties" : [ "replayed", "terms", "voided" ],
+      "required" : [ ]
+    },
+    "TermsView" : {
+      "properties" : [ "agreedInstallmentCount", "createdAt", "effective", "id", "installmentAmount", "interestPolicy", "logicalPosition", "notes", "periodicity", "reason", "receivableId", "replacesVersionId", "scheduleKind", "scope", "statedPeriodicRate", "status", "versionNumber", "voidReason", "voidedAt" ],
+      "required" : [ ]
+    },
+    "UpdateReceivableRequest" : {
+      "properties" : [ "clearReportedOriginalPrincipal", "description", "name", "notes", "priorRecoveryEvidence", "reportedOriginalPrincipal" ],
+      "required" : [ ]
+    }
+  }
+}
