@@ -225,9 +225,9 @@ class DebtInterestOnlyConsistencyIT extends InterestOnlyITSupport {
         String debtRow = row("debts", debt.id());
         assertThatThrownBy(() -> disburseKeyed(fx, debt.id(), "20000001", "uno", "front-key-0002")).isInstanceOfSatisfying(ConflictException.class, ex -> assertThat(ex.code()).isEqualTo("CAPITAL_MOVEMENT_IDEMPOTENCY_CONFLICT"));
         assertThatThrownBy(() -> disburseKeyed(fx, debt.id(), "20000000", "dos", "front-key-0002")).isInstanceOf(ConflictException.class);
-        disburse(fx, debt.id(), "20000000", D1, com.easyfinance.debts.domain.model.CapitalMovementDatePrecision.EXACT); // no key: normal behaviour
-        assertThat(row("debts", debt.id())).isNotEqualTo(debtRow); // the keyless request above was a normal new disbursement
-        assertThat(count("debt_capital_movements WHERE debt_id = " + debt.id() + " AND idempotency_key IS NOT NULL")).isEqualTo(1);
+        disburse(fx, debt.id(), "20000000", D1, com.easyfinance.debts.domain.model.CapitalMovementDatePrecision.EXACT); // another intent (own unique key): normal new disbursement
+        assertThat(row("debts", debt.id())).isNotEqualTo(debtRow); // the request above (own key) was a normal new disbursement
+        assertThat(count("debt_capital_movements WHERE debt_id = " + debt.id() + " AND idempotency_key = 'front-key-0002'")).isEqualTo(1);
     }
 
     @Test
@@ -239,7 +239,7 @@ class DebtInterestOnlyConsistencyIT extends InterestOnlyITSupport {
         RegisterCapitalMovementResponse onB = disburseKeyed(fx, b.id(), "5000000", null, "shared-key-01");
         assertThat(onB.replayed()).isFalse();
         disburse(fx, a.id(), "5000000", null, null);
-        disburse(fx, a.id(), "5000000", null, null); // identical keyless requests create two movements
+        disburse(fx, a.id(), "5000000", null, null); // identical content with distinct keys (distinct intents) create two movements
         assertThat(count("debt_capital_movements WHERE debt_id = " + a.id())).isEqualTo(4);
         assertInvariants(a.id());
         assertInvariants(b.id());

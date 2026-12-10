@@ -181,5 +181,5 @@ POST /api/v1/accounts/1/debts
 
 POST /api/v1/accounts/1/debts/7/capital-movements
 { "movementType": "ADDITIONAL_DISBURSEMENT", "amount": 20000000, "movementDate": "2025-12-01", "datePrecision": "APPROXIMATE", "notes": "diciembre 2025",
-  "idempotencyKey": "6f1c2b9e-3c1d-4a53-9a0e-7d2f1b8c4e11" }   // optional; reuse the same key when retrying the same user action
+  "idempotencyKey": "6f1c2b9e-3c1d-4a53-9a0e-7d2f1b8c4e11" }   // REQUIRED (8-100 chars; without it: 400 VALIDATION_ERROR on idempotencyKey). One UUID per user intent; reuse the same key when retrying
 ```

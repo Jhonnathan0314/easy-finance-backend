@@ -31,18 +31,18 @@ For `INTEREST_ONLY` debts `startDate` is the **operational date the history star
 ## 3. Capital movements (`debt_capital_movements`)
 Append-only record of the capital put into the debt: one `INITIAL_PRINCIPAL` (partial unique index: one ACTIVE per debt) and any number of `ADDITIONAL_DISBURSEMENT`.
 
-Fields: `movementType`, `amount > 0` (COP), `movementDate` (nullable), `datePrecision` (`EXACT` requires a date), `cashEffect` (`NONE | CASH_INFLOW`), `status` (`ACTIVE | CANCELLED`), `notes`.
+Fields: `movementType`, `amount > 0` (COP), `movementDate` (nullable), `datePrecision` (`EXACT` requires a date), `cashEffect` (only `NONE` is valid in this phase), `status` (`ACTIVE | CANCELLED`), `notes`.
 
 | Operation | Endpoint | Rules |
 |---|---|---|
 | List | `GET /debts/{debtId}/capital-movements` | Ordered by creation (initial first), includes cancelled. |
-| Register | `POST /debts/{debtId}/capital-movements` body `{movementType: "ADDITIONAL_DISBURSEMENT", amount, movementDate?, datePrecision?, cashEffect?, notes?}` -> `{movement, debt}` | Only `INTEREST_ONLY` and ACTIVE debts (`DEBT_NOT_INTEREST_ONLY`, `CAPITAL_MOVEMENT_DEBT_PAID`, `CAPITAL_MOVEMENT_DEBT_CANCELLED`). Optional `idempotencyKey` (section 10). Under the debt pessimistic lock. `totalAmount += amount` and `remainingAmount += amount` (and `scheduledTotalAmount`) in the same transaction. Audit event `DEBT_CAPITAL_MOVEMENT_REGISTERED` in the same transaction. |
+| Register | `POST /debts/{debtId}/capital-movements` body `{movementType: "ADDITIONAL_DISBURSEMENT", amount, movementDate?, datePrecision?, cashEffect?, notes?, idempotencyKey}` -> `{movement, debt}` | Only `INTEREST_ONLY` and ACTIVE debts (`DEBT_NOT_INTEREST_ONLY`, `CAPITAL_MOVEMENT_DEBT_PAID`, `CAPITAL_MOVEMENT_DEBT_CANCELLED`). `idempotencyKey` is REQUIRED (section 10). Under the debt pessimistic lock. `totalAmount += amount` and `remainingAmount += amount` (and `scheduledTotalAmount`) in the same transaction. Audit event `DEBT_CAPITAL_MOVEMENT_REGISTERED` in the same transaction. |
 | Cancel | `POST /debts/{debtId}/capital-movements/{movementId}/cancel` (204) | Only `ADDITIONAL_DISBURSEMENT`. Allowed only if `remainingAmount >= amount` (equivalently `total - amount >= capital amortized`) (`CAPITAL_MOVEMENT_CANCEL_EXCEEDS_REMAINING_BALANCE`). `total -= amount`, `remaining -= amount`, movement `CANCELLED`. If the pending capital becomes 0 the debt becomes `PAID`. The initial principal is never cancellable (`CAPITAL_MOVEMENT_INITIAL_NOT_CANCELLABLE`). Audit `DEBT_CAPITAL_MOVEMENT_CANCELLED`. |
 
 Authorization: the same as registering payments (active member of an active account for writes; active member for reads). There is no direct edit of `total_amount`.
 
 ### Phase 1 limitation: no cash effect
-Only `cashEffect = NONE` is accepted. `CASH_INFLOW` is rejected with `422 CAPITAL_MOVEMENT_CASH_INFLOW_NOT_SUPPORTED`; no income is ever generated. The database already requires `movement_date` and `date_precision = EXACT` for `CASH_INFLOW` so the future phase (EF-09) can enable it. Until then, a real cash inflow is an income registered by the user if they wish.
+Only `cashEffect = NONE` is accepted. `CASH_INFLOW` is rejected with `422 CAPITAL_MOVEMENT_CASH_INFLOW_NOT_SUPPORTED`; no income is ever generated. The database is stricter on purpose: V29 has `CHECK (cash_effect = 'NONE')`, so even a direct insert of `CASH_INFLOW` is refused (no dormant half-validated path). EF-09 will widen that CHECK (adding the date/precision requirements) together with full cash-inflow support. Until then, a real cash inflow is an income registered by the user if they wish.
 
 ### Invariants (`capital.consistent`)
 - `totalDisbursed = Σ ACTIVE movements = totalAmount`.
@@ -80,17 +80,20 @@ Historical interest already registered as expenses is incorporated with the EF-0
 ## 9. Tables and migrations
 - `V28__debt_interest_only_mode.sql`: `repayment_mode`, `periodic_interest_rate NUMERIC(9,6)`, `interest_period`, `originated_on`, with the CHECK constraints (valid mode; rate NULL or `0 < rate <= 1`; period NULL or `MONTHLY`; `INTEREST_ONLY` requires MANUAL, no installments, rate and period).
 - `V29__debt_capital_movements.sql`: `debt_capital_movements` (composite FK to `debts(account_id, id)` `ON DELETE RESTRICT`, CHECKs, partial unique index for the initial principal, index `(account_id, debt_id, status)`).
-- V29 also carries `debt_capital_movements.idempotency_key VARCHAR(100) NULL` (CHECK 8-100 chars) and the partial unique index `uq_debt_capital_movements_idempotency_key (account_id, debt_id, idempotency_key) WHERE idempotency_key IS NOT NULL`.
+- V29 also carries `debt_capital_movements.idempotency_key VARCHAR(100) NULL` (CHECK 8-100 chars; the API requires it for every additional disbursement, the column is nullable only because the INITIAL_PRINCIPAL is generated internally in the debt-creation transaction and has no client retry to protect) and the partial unique index `uq_debt_capital_movements_idempotency_key (account_id, debt_id, idempotency_key) WHERE idempotency_key IS NOT NULL`.
 - V28/V29 have not been published nor applied in production, so they were corrected in place (default renamed to `STANDARD`; idempotency added). V1-V27 are untouched (checksums verified on a restored production copy).
 - Rollback: see section 13. The previous version starts on V29 but is NOT blindly safe once INTEREST_ONLY debts exist.
 
-## 10. Idempotent registration of disbursements
-`POST /debts/{debtId}/capital-movements` accepts an optional `idempotencyKey` (string, 8-100 chars, trimmed; shorter/longer -> 400 `VALIDATION_ERROR`). The frontend always sends one (one UUID per user intent, reused on retries).
-- Same key + same content (type, amount, date, precision, cash effect, notes) on the same debt -> **200** with the EXISTING movement and the CURRENT debt. Nothing is created and no second audit event is written. The replay is checked before the debt state, so it still answers after the debt changed (even if it is now PAID/CANCELLED; the movement is returned with its current status).
-- Same key + different content -> **409** `CAPITAL_MOVEMENT_IDEMPOTENCY_CONFLICT`.
-- Without a key: previous behaviour (two identical requests create two movements). The initial principal created with the debt carries no key.
-- Same key on another debt (or account) is independent. The response DTO of a movement exposes `idempotencyKey` (null when none).
-- Concurrency: the lookup runs under the debt row lock, so two simultaneous requests with the same key are serialized: one creates (201), the other replays (200). The unique partial index is the last line of defence. Verified with real threads (10 rounds, always one movement).
+## 10. Idempotent registration of disbursements (mandatory key)
+`POST /debts/{debtId}/capital-movements` REQUIRES `idempotencyKey` (string, 8-100 chars after trimming). The frontend sends one UUID per user intent and reuses it on retries.
+- **Key missing, `null`, blank or out of range -> `HTTP 400`, `code = "VALIDATION_ERROR"`, `details[].field = "idempotencyKey"`** (the same shape as any other invalid field, e.g. `amount`). It is rejected by bean validation before the use case runs: no movement, no debt change and no audit event are written. The use case repeats the check as defence in depth (`CAPITAL_MOVEMENT_IDEMPOTENCY_KEY_REQUIRED`, only reachable by programmatic callers).
+- Same key + same content (type, amount, date, precision, cash effect, notes) on the same debt -> **200** with the EXISTING movement and the CURRENT debt. Nothing is created and no second audit event is written. The replay is checked before the debt state, so it still answers after the debt changed (payment, even if it is now PAID or CANCELLED; the movement is returned with its current status). This covers the lost-response case: the first request committed, the client did not see the answer, the retry returns the same movement.
+- Same key + different content -> **409** `CAPITAL_MOVEMENT_IDEMPOTENCY_CONFLICT`, nothing written.
+- A first request that failed and rolled back (for example a failing audit insert) leaves nothing behind, so a retry with the same key creates the movement exactly once.
+- Same key on another debt (or account) is independent. The response DTO of a movement exposes `idempotencyKey`.
+- The **initial principal** generated with the debt keeps `idempotency_key = NULL` (the column stays nullable): it is created internally in the same transaction as the debt, there is no client request to retry for it (a retry of the debt creation is a different feature), and it is protected by the partial unique index "one ACTIVE initial per debt".
+- Concurrency: the lookup runs under the debt row lock, so simultaneous requests with the same key are serialized: one creates (201), the others replay (200). The unique partial index is the last line of defence. Verified with 8 real threads on the same key (one movement, one audit event, correct total) and with 8 distinct keys (all apply) in `DebtCapitalMovementIdempotencyIT`, plus the 10-round race in `DebtInterestOnlyConsistencyIT`.
+- Behaviour change: before this revision the key was optional and two keyless identical requests created two movements. EF-05 is not deployed, so no client depends on that.
 
 ## 11. Invariants (INTEREST_ONLY debts), lock order and atomicity
 Invariants, asserted from SQL in tests (`DebtInterestOnlyConsistencyIT`, `DebtInterestOnlyConcurrencyIT`):
@@ -134,3 +137,31 @@ The 5 = 1 test-only current-user lookup + account + membership + one debts page 
 
 ## 15. Interest semantics (tested)
 `expectedInterestPerPeriod` always uses the CURRENT pending balance and is recalculated after a disbursement, a capital payment and the reversal of a capital payment (50M -> 500.000; after 10M capital 400.000; after cancelling that payment 500.000 again). Reading (get, list, projection) never generates accruals, expenses, incomes, payments or movements: row counts and the cash/analytics signature are identical before and after. It neither validates nor invalidates historical payments: a 300.000 interest payment with a 50M balance is accepted with no warning and counts in `interestPaidTotal`.
+
+## 16. Debt balances in analytics are CURRENT, not historical
+Diagnosis (read from `JpaAnalyticsQueryAdapter`, pinned by `DebtBalancePointInTimeIT`). Every balance or state figure below reads the CURRENT row of `debts` at the moment of the request (the response `generatedAt`, or the request time for `debt-summary`, which has no `generatedAt`). None of them is the balance at the close of the queried period, and the application does not reconstruct it:
+
+| Endpoint | Field | Source | Meaning |
+|---|---|---|---|
+| `GET /analytics/monthly-summary` | `totalDebtRemaining` | `SUM(debts.remaining_amount)` of debts `ACTIVE` now | CURRENT, independent of the queried month |
+| | `activeDebtsCount`, `paidDebtsCount` | `COUNT(*)` of debts with `state` ACTIVE / PAID now | CURRENT state |
+| | `totalDebtPaidInMonth` | ACTIVE payments with `payment_date` in the month (not cancelled debts) | period-based (historical) |
+| `GET /analytics/debt-summary` | `activeDebtsCount`, `paidDebtsCount`, `cancelledDebtsCount`, `totalRemainingBalance`, `totalDebtAmount` | current `debts` rows | CURRENT |
+| | `totalPaidAmount` | all ACTIVE payments, all dates | cumulative |
+| `GET /analytics/debt-analytics` | `summary.remainingAmount`, `debts[].remainingAmount`, `debts[].state`, `summary.active/paid/cancelledDebtsCount`, `originalAmount` (current `total_amount`, includes later disbursements) | `debts` rows selected by state/participant and (for CANCELLED) by payments in range | CURRENT; the `from`/`to` range only filters which payments are summed and which cancelled debts are included |
+| | `capitalPaid`, `interestPaid`, `totalPaid`, `periods[]` | ACTIVE payments with `payment_date` in `from..to` | period-based (historical) |
+
+No endpoint returns a historical (close-of-period) balance. Querying a past month after the balance changed returns today's balance. Other readers of `debts.remaining_amount` (the debt list/detail, the `debts` export and the EF-04 installment financial state) are current by nature. OpenAPI descriptions of `totalDebtRemaining`, `activeDebtsCount`, `paidDebtsCount`, `remainingAmount` state this. No analytics rule was changed.
+
+## 17. Audit counts of the rehearsal (EF-05 + COR-02)
+Creating an INTEREST_ONLY debt writes one `DEBT_CAPITAL_MOVEMENT_REGISTERED` event for the INITIAL_PRINCIPAL (tested: `DebtInterestOnlyIT`, count = 1 after creating the debt), and each additional disbursement writes another. In the rehearsal on the production copy:
+
+| Event | Count | Origin |
+|---|---|---|
+| `DEBT_PAYMENT_EXPENSE_RECONCILED` | 10 | already existing (mortgage, COR-01) |
+| `DEBT_PAYMENT_EXPENSE_RECONCILED` | 15 | new, interest reconciliation of the INTEREST_ONLY debt |
+| **Total reconciliation events** | **25** | |
+| `DEBT_CAPITAL_MOVEMENT_REGISTERED` | 2 | the initial principal + the additional disbursement |
+| **Total audit events after COR-02** | **27** | 25 + 2, assuming no other audited operation ran |
+
+Do not confuse the audit total (27) with the reconciliation total (25): they differ by the 2 capital-movement events.

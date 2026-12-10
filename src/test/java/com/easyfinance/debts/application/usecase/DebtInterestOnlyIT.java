@@ -1,7 +1,6 @@
 package com.easyfinance.debts.application.usecase;
 
 import com.easyfinance.debts.application.command.CreateManualDebtCommand;
-import com.easyfinance.debts.application.command.RegisterCapitalMovementCommand;
 import com.easyfinance.debts.application.query.ListDebtsQuery;
 import com.easyfinance.debts.application.response.DebtCapitalMovementResponse;
 import com.easyfinance.debts.application.response.DebtResponse;
@@ -355,14 +354,14 @@ class DebtInterestOnlyIT extends InterestOnlyITSupport {
         DebtResponse open = createInterestOnly(fx, "1000000");
         Snapshot before = snapshot(fx);
         currentUser.set(fx.partA());
-        assertCode(() -> registerMovementPort.registerCapitalMovement(new RegisterCapitalMovementCommand(fx.accountId(), open.id(),
+        assertCode(() -> registerMovementPort.registerCapitalMovement(keyed(fx.accountId(), open.id(),
                 CapitalMovementType.ADDITIONAL_DISBURSEMENT, cop("500000"), LocalDate.of(2026, 1, 5), CapitalMovementDatePrecision.EXACT, CapitalMovementCashEffect.CASH_INFLOW, null)),
                 "CAPITAL_MOVEMENT_CASH_INFLOW_NOT_SUPPORTED");
-        assertCode(() -> registerMovementPort.registerCapitalMovement(new RegisterCapitalMovementCommand(fx.accountId(), open.id(),
+        assertCode(() -> registerMovementPort.registerCapitalMovement(keyed(fx.accountId(), open.id(),
                 CapitalMovementType.INITIAL_PRINCIPAL, cop("500000"), null, null, null, null)), "CAPITAL_MOVEMENT_TYPE_INVALID");
-        assertCode(() -> registerMovementPort.registerCapitalMovement(new RegisterCapitalMovementCommand(fx.accountId(), open.id(),
+        assertCode(() -> registerMovementPort.registerCapitalMovement(keyed(fx.accountId(), open.id(),
                 CapitalMovementType.ADDITIONAL_DISBURSEMENT, Money0.ZERO, null, null, null, null)), "CAPITAL_MOVEMENT_AMOUNT_INVALID");
-        assertCode(() -> registerMovementPort.registerCapitalMovement(new RegisterCapitalMovementCommand(fx.accountId(), open.id(),
+        assertCode(() -> registerMovementPort.registerCapitalMovement(keyed(fx.accountId(), open.id(),
                 CapitalMovementType.ADDITIONAL_DISBURSEMENT, cop("500000"), null, CapitalMovementDatePrecision.EXACT, null, null)), "CAPITAL_MOVEMENT_DATE_INVALID");
         assertThat(debt(fx, open.id()).totalAmount()).isEqualByComparingTo("1000000");
         assertThat(count("debt_capital_movements WHERE debt_id = " + open.id())).isEqualTo(1);
@@ -430,21 +429,21 @@ class DebtInterestOnlyIT extends InterestOnlyITSupport {
         currentUser.set(fx.otherPart());
         assertThatThrownBy(() -> listMovementsPort.listCapitalMovements(fx.accountId(), debt.id())).isInstanceOf(NotFoundException.class);
         assertThatThrownBy(() -> projectionPort.getInterestProjection(fx.accountId(), debt.id(), null)).isInstanceOf(NotFoundException.class);
-        assertThatThrownBy(() -> registerMovementPort.registerCapitalMovement(new RegisterCapitalMovementCommand(fx.accountId(), debt.id(),
+        assertThatThrownBy(() -> registerMovementPort.registerCapitalMovement(keyed(fx.accountId(), debt.id(),
                 CapitalMovementType.ADDITIONAL_DISBURSEMENT, cop("10"), null, null, null, null))).isInstanceOf(NotFoundException.class);
         assertThatThrownBy(() -> cancelMovementPort.cancelCapitalMovement(fx.accountId(), debt.id(), movementId)).isInstanceOf(NotFoundException.class);
 
         // the debt does not exist in the other account even for its own member
         assertThatThrownBy(() -> listMovementsPort.listCapitalMovements(fx.otherAccountId(), debt.id())).isInstanceOf(NotFoundException.class);
         assertThatThrownBy(() -> projectionPort.getInterestProjection(fx.otherAccountId(), debt.id(), null)).isInstanceOf(NotFoundException.class);
-        assertThatThrownBy(() -> registerMovementPort.registerCapitalMovement(new RegisterCapitalMovementCommand(fx.otherAccountId(), debt.id(),
+        assertThatThrownBy(() -> registerMovementPort.registerCapitalMovement(keyed(fx.otherAccountId(), debt.id(),
                 CapitalMovementType.ADDITIONAL_DISBURSEMENT, cop("10"), null, null, null, null))).isInstanceOf(NotFoundException.class);
         assertThat(debt(fx, debt.id()).totalAmount()).isEqualByComparingTo("30000000");
 
         // another member of the same account has the same permissions as for payments
         currentUser.set(fx.partB());
         assertThat(listMovementsPort.listCapitalMovements(fx.accountId(), debt.id())).hasSize(1);
-        assertThat(registerMovementPort.registerCapitalMovement(new RegisterCapitalMovementCommand(fx.accountId(), debt.id(),
+        assertThat(registerMovementPort.registerCapitalMovement(keyed(fx.accountId(), debt.id(),
                 CapitalMovementType.ADDITIONAL_DISBURSEMENT, cop("10"), null, null, null, null)).debt().totalAmount()).isEqualByComparingTo("30000010");
     }
 
@@ -454,7 +453,7 @@ class DebtInterestOnlyIT extends InterestOnlyITSupport {
         DebtResponse debt = createInterestOnly(fx, "30000000");
         jdbc.update("UPDATE accounts SET status = 'INACTIVE' WHERE id = ?", fx.accountId());
         currentUser.set(fx.partA());
-        assertThatThrownBy(() -> registerMovementPort.registerCapitalMovement(new RegisterCapitalMovementCommand(fx.accountId(), debt.id(),
+        assertThatThrownBy(() -> registerMovementPort.registerCapitalMovement(keyed(fx.accountId(), debt.id(),
                 CapitalMovementType.ADDITIONAL_DISBURSEMENT, cop("10"), null, null, null, null))).isInstanceOf(ForbiddenOperationException.class);
         assertThat(count("debt_capital_movements WHERE debt_id = " + debt.id())).isEqualTo(1);
     }

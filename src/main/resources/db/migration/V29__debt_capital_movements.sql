@@ -1,5 +1,9 @@
 -- EF-05: capital movements (initial principal and additional disbursements) of INTEREST_ONLY debts. Additive, no backfill.
--- idempotency_key (optional, 8-100 chars validated by the API) protects POST /capital-movements from duplicates.
+-- idempotency_key protects POST /capital-movements from duplicates. The API REQUIRES it (8-100 chars) for every additional
+-- disbursement; the column stays nullable ONLY because the INITIAL_PRINCIPAL movement is generated internally in the same
+-- transaction as the debt (there is no client retry to protect) and carries NULL. The partial unique index ignores NULLs.
+-- cash_effect is restricted to 'NONE' in this phase: capital movements never touch cash. EF-09 will extend this CHECK
+-- (and add the date/precision requirements) together with full support for cash inflows.
 CREATE TABLE debt_capital_movements (
     id BIGSERIAL PRIMARY KEY,
     account_id BIGINT NOT NULL,
@@ -23,11 +27,10 @@ CREATE TABLE debt_capital_movements (
     CONSTRAINT chk_debt_capital_movements_amount CHECK (amount > 0),
     CONSTRAINT chk_debt_capital_movements_currency CHECK (currency = 'COP'),
     CONSTRAINT chk_debt_capital_movements_precision CHECK (date_precision IN ('EXACT', 'APPROXIMATE', 'UNKNOWN')),
-    CONSTRAINT chk_debt_capital_movements_cash_effect CHECK (cash_effect IN ('NONE', 'CASH_INFLOW')),
+    CONSTRAINT chk_debt_capital_movements_cash_effect CHECK (cash_effect = 'NONE'),
     CONSTRAINT chk_debt_capital_movements_status CHECK (status IN ('ACTIVE', 'CANCELLED')),
     CONSTRAINT chk_debt_capital_movements_exact_date CHECK (date_precision <> 'EXACT' OR movement_date IS NOT NULL),
-    CONSTRAINT chk_debt_capital_movements_idempotency_key CHECK (idempotency_key IS NULL OR char_length(idempotency_key) BETWEEN 8 AND 100),
-    CONSTRAINT chk_debt_capital_movements_cash_inflow CHECK (cash_effect <> 'CASH_INFLOW' OR (movement_date IS NOT NULL AND date_precision = 'EXACT'))
+    CONSTRAINT chk_debt_capital_movements_idempotency_key CHECK (idempotency_key IS NULL OR char_length(idempotency_key) BETWEEN 8 AND 100)
 );
 
 CREATE UNIQUE INDEX uq_debt_capital_movements_active_initial

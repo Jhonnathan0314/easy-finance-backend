@@ -85,15 +85,19 @@ class V28V29InterestOnlyMigrationIT {
         assertThatThrownBy(() -> jdbc.queryForObject(MOVEMENT_INSERT, Long.class, acc, ok, "ADDITIONAL_DISBURSEMENT", 10, null, "UNKNOWN", "WIRE", "ACTIVE")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.queryForObject(MOVEMENT_INSERT, Long.class, acc, ok, "ADDITIONAL_DISBURSEMENT", 10, null, "UNKNOWN", "NONE", "DELETED")).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.queryForObject(MOVEMENT_INSERT, Long.class, acc, ok, "ADDITIONAL_DISBURSEMENT", 10, null, "EXACT", "NONE", "ACTIVE")).isInstanceOf(DataIntegrityViolationException.class);       // EXACT needs a date
-        assertThatThrownBy(() -> jdbc.queryForObject(MOVEMENT_INSERT, Long.class, acc, ok, "ADDITIONAL_DISBURSEMENT", 10, null, "UNKNOWN", "CASH_INFLOW", "ACTIVE")).isInstanceOf(DataIntegrityViolationException.class); // CASH_INFLOW needs date
-        assertThatThrownBy(() -> jdbc.queryForObject(MOVEMENT_INSERT, Long.class, acc, ok, "ADDITIONAL_DISBURSEMENT", 10, d, "APPROXIMATE", "CASH_INFLOW", "ACTIVE")).isInstanceOf(DataIntegrityViolationException.class); // ... and EXACT
-        assertThat(jdbc.queryForObject(MOVEMENT_INSERT, Long.class, acc, ok, "ADDITIONAL_DISBURSEMENT", 10, d, "EXACT", "CASH_INFLOW", "ACTIVE")).isPositive();
+        // EF-05 phase 1: the database only accepts cash_effect = 'NONE' (EF-09 will widen the CHECK); CASH_INFLOW is a CHECK violation in every shape
+        for (Object[] args : new Object[][]{{null, "UNKNOWN"}, {d, "APPROXIMATE"}, {d, "EXACT"}}) {
+            assertThatThrownBy(() -> jdbc.queryForObject(MOVEMENT_INSERT, Long.class, acc, ok, "ADDITIONAL_DISBURSEMENT", 10, args[0], args[1], "CASH_INFLOW", "ACTIVE"))
+                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("chk_debt_capital_movements_cash_effect");
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pg_constraint WHERE conname = 'chk_debt_capital_movements_cash_inflow'", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject(MOVEMENT_INSERT, Long.class, acc, ok, "ADDITIONAL_DISBURSEMENT", 10, d, "EXACT", "NONE", "ACTIVE")).isPositive(); // NONE is accepted
         long other = jdbc.queryForObject("SELECT id FROM debts WHERE account_id = ?", Long.class, acc2);
         assertThatThrownBy(() -> jdbc.queryForObject(MOVEMENT_INSERT, Long.class, acc, other, "ADDITIONAL_DISBURSEMENT", 10, null, "UNKNOWN", "NONE", "ACTIVE")).isInstanceOf(DataIntegrityViolationException.class); // cross-account FK
         assertThatThrownBy(() -> jdbc.update("DELETE FROM debts WHERE id = ?", ok)).isInstanceOf(DataIntegrityViolationException.class);                                                // RESTRICT
         assertThat(extra).isPositive();
 
-        // ---- V29 idempotency key: optional, 8-100 chars, unique per (account, debt) when present
+        // ---- V29 idempotency key: nullable column (only the internally generated initial movement has none; the API requires it), 8-100 chars, unique per (account, debt) when present
         String keyedInsert = "INSERT INTO debt_capital_movements (account_id, debt_id, movement_type, amount, idempotency_key) VALUES (?,?,'ADDITIONAL_DISBURSEMENT',10,?) RETURNING id";
         assertThat(jdbc.queryForObject(keyedInsert, Long.class, acc, ok, "key-00001")).isPositive();
         assertThatThrownBy(() -> jdbc.queryForObject(keyedInsert, Long.class, acc, ok, "key-00001")).isInstanceOf(DataIntegrityViolationException.class); // duplicate key on the same debt

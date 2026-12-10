@@ -266,4 +266,5 @@ Final invariants (verified by tests): total disbursed (sum of ACTIVE movements) 
 = `remainingAmount`; interest never amortizes capital; CANCELLED movements never add. An operation that finds them broken is rejected
 without writing (`DEBT_CAPITAL_INCONSISTENT`). Cancelling an `INTEREST_ONLY` debt that still has ACTIVE payments is rejected
 (`DEBT_INTEREST_ONLY_CANCEL_WITH_ACTIVE_PAYMENTS`); `STANDARD` debts keep the historical cancellation behaviour.
+Disbursements require an `idempotencyKey` (missing -> `400 VALIDATION_ERROR`). Analytics balances (`remainingAmount`, `totalDebtRemaining`) and active/paid counts are CURRENT values, not closing balances of the queried period (section 16 of the document below).
 Full description: [interest-only-debts.md](interest-only-debts.md).

@@ -69,21 +69,24 @@ public class DebtCapitalMovementUseCase implements RegisterCapitalMovementPort, 
         if (command.movementType() != CapitalMovementType.ADDITIONAL_DISBURSEMENT) {
             throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_TYPE_INVALID", "Only ADDITIONAL_DISBURSEMENT movements can be registered.");
         }
+        String idempotencyKey = command.idempotencyKey() == null ? null : command.idempotencyKey().trim();
+        if (idempotencyKey == null || idempotencyKey.length() < 8 || idempotencyKey.length() > 100) {
+            // Defence in depth: the REST layer already answers 400 VALIDATION_ERROR; nothing is written.
+            throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_IDEMPOTENCY_KEY_REQUIRED", "An idempotency key of 8 to 100 characters is required.");
+        }
         Debt debt = lockDebt(command.accountId(), command.debtId());
         debt.ensureInterestOnly();
         DebtCapitalMovement movement = DebtCapitalMovement.additionalDisbursement(
                 command.accountId(), command.debtId(), command.amount(), command.movementDate(),
-                command.datePrecision(), command.cashEffect(), command.notes(), command.idempotencyKey()
+                command.datePrecision(), command.cashEffect(), command.notes(), idempotencyKey
         );
-        if (command.idempotencyKey() != null) {
-            // Under the debt lock: concurrent requests with the same key are serialized, so the second one always sees the first.
-            var existing = movementRepository.findByAccountIdAndDebtIdAndIdempotencyKey(command.accountId(), command.debtId(), command.idempotencyKey());
-            if (existing.isPresent()) {
-                if (!existing.get().hasSameContentAs(movement)) {
-                    throw new ConflictException("CAPITAL_MOVEMENT_IDEMPOTENCY_CONFLICT", "The idempotency key was already used with a different capital movement.");
-                }
-                return new RegisterCapitalMovementResponse(DebtCapitalMovementRecorder.toResponse(existing.get()), debtResponseAssembler.toResponse(debt), true);
+        // Under the debt lock: concurrent requests with the same key are serialized, so the second one always sees the first.
+        var existing = movementRepository.findByAccountIdAndDebtIdAndIdempotencyKey(command.accountId(), command.debtId(), idempotencyKey);
+        if (existing.isPresent()) {
+            if (!existing.get().hasSameContentAs(movement)) {
+                throw new ConflictException("CAPITAL_MOVEMENT_IDEMPOTENCY_CONFLICT", "The idempotency key was already used with a different capital movement.");
             }
+            return new RegisterCapitalMovementResponse(DebtCapitalMovementRecorder.toResponse(existing.get()), debtResponseAssembler.toResponse(debt), true);
         }
         consistencyGuard.requireConsistent(debt);
         Debt updated = debt.increaseCapital(movement.amount());

@@ -190,7 +190,18 @@ abstract class InterestOnlyITSupport {
     RegisterCapitalMovementResponse disburse(Fx fx, long debtId, String amount, LocalDate date, CapitalMovementDatePrecision precision) {
         currentUser.set(fx.partA());
         return registerMovementPort.registerCapitalMovement(new RegisterCapitalMovementCommand(fx.accountId(), debtId,
-                CapitalMovementType.ADDITIONAL_DISBURSEMENT, cop(amount), date, precision, CapitalMovementCashEffect.NONE, null));
+                CapitalMovementType.ADDITIONAL_DISBURSEMENT, cop(amount), date, precision, CapitalMovementCashEffect.NONE, null, uniqueKey()));
+    }
+
+    /** The idempotency key is mandatory: every test request gets its own unique one unless the test is about retries. */
+    static String uniqueKey() {
+        return "it-" + java.util.UUID.randomUUID();
+    }
+
+    /** Command with a fresh unique idempotency key (the key is required). */
+    static RegisterCapitalMovementCommand keyed(Long accountId, Long debtId, CapitalMovementType type, Money amount, LocalDate date,
+                                                CapitalMovementDatePrecision precision, CapitalMovementCashEffect cashEffect, String notes) {
+        return new RegisterCapitalMovementCommand(accountId, debtId, type, amount, date, precision, cashEffect, notes, uniqueKey());
     }
 
     RegisterCapitalMovementResponse disburseKeyed(Fx fx, long debtId, String amount, String notes, String idempotencyKey) {
@@ -297,6 +308,36 @@ abstract class InterestOnlyITSupport {
             List<Object> results = new ArrayList<>();
             for (Future<Object> future : futures) {
                 results.add(future.get(30, TimeUnit.SECONDS));
+            }
+            return results;
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    /** Runs every task on its own real thread released at the same instant; domain rejections are returned as results. */
+    List<Object> raceAll(List<Callable<Object>> tasks) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(tasks.size());
+        try {
+            CountDownLatch ready = new CountDownLatch(tasks.size());
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Object>> futures = new ArrayList<>();
+            for (Callable<Object> task : tasks) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    start.await(5, TimeUnit.SECONDS);
+                    try {
+                        return task.call();
+                    } catch (DomainException ex) {
+                        return ex;
+                    }
+                }));
+            }
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            List<Object> results = new ArrayList<>();
+            for (Future<Object> future : futures) {
+                results.add(future.get(60, TimeUnit.SECONDS));
             }
             return results;
         } finally {

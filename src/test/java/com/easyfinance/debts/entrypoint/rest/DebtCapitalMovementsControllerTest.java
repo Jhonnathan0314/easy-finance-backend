@@ -73,7 +73,7 @@ class DebtCapitalMovementsControllerTest {
         mockMvc.perform(post("/api/v1/accounts/1/debts/5/capital-movements")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"movementType":"ADDITIONAL_DISBURSEMENT","amount":20000000,"movementDate":"2025-12-01","datePrecision":"APPROXIMATE","notes":"diciembre"}
+                                {"movementType":"ADDITIONAL_DISBURSEMENT","amount":20000000,"movementDate":"2025-12-01","datePrecision":"APPROXIMATE","notes":"diciembre","idempotencyKey":"0b6f5c1e-3d7a-4c11-9a52-7e3f1d2a4b60"}
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.movement.movementType").value("ADDITIONAL_DISBURSEMENT"))
@@ -94,12 +94,12 @@ class DebtCapitalMovementsControllerTest {
     void validatesTheMovementRequest() throws Exception {
         mockMvc.perform(post("/api/v1/accounts/1/debts/5/capital-movements")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"movementType\":\"ADDITIONAL_DISBURSEMENT\",\"amount\":0}"))
+                        .content("{\"movementType\":\"ADDITIONAL_DISBURSEMENT\",\"amount\":0,\"idempotencyKey\":\"key-12345678\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
         mockMvc.perform(post("/api/v1/accounts/1/debts/5/capital-movements")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"movementType\":\"BOGUS\",\"amount\":10}"))
+                        .content("{\"movementType\":\"BOGUS\",\"amount\":10,\"idempotencyKey\":\"key-12345678\"}"))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("CAPITAL_MOVEMENT_TYPE_INVALID"));
     }
@@ -137,6 +137,25 @@ class DebtCapitalMovementsControllerTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
         }
+    }
+
+    @Test
+    void theIdempotencyKeyIsRequiredAndAMissingOrBlankOneIsA400ValidationErrorThatWritesNothing() throws Exception {
+        String[] bodies = {
+                "{\"movementType\":\"ADDITIONAL_DISBURSEMENT\",\"amount\":10}",
+                "{\"movementType\":\"ADDITIONAL_DISBURSEMENT\",\"amount\":10,\"idempotencyKey\":null}",
+                "{\"movementType\":\"ADDITIONAL_DISBURSEMENT\",\"amount\":10,\"idempotencyKey\":\"\"}",
+                "{\"movementType\":\"ADDITIONAL_DISBURSEMENT\",\"amount\":10,\"idempotencyKey\":\"         \"}",
+                "{\"movementType\":\"ADDITIONAL_DISBURSEMENT\",\"amount\":10,\"idempotencyKey\":\"  abc     \"}" // 10 chars but only 3 once trimmed
+        };
+        for (String body : bodies) {
+            mockMvc.perform(post("/api/v1/accounts/1/debts/5/capital-movements").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.details[0].field").value("idempotencyKey"));
+        }
+        org.mockito.Mockito.verifyNoInteractions(registerPort); // rejected before any use case: nothing is written
     }
 
     @Test

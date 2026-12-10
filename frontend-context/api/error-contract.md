@@ -200,7 +200,7 @@ The backend messages stay in English; the frontend translates **by `code`**. `Bu
 Other codes that can appear on the same endpoints (pre-existing): `DEBT_NOT_FOUND` (404), `ACCOUNT_NOT_FOUND` (404, also for non-members),
 `ACCOUNT_NOT_ACTIVE` (403), `DEBT_ALREADY_CANCELLED` / `DEBT_NOT_ACTIVE` (422, cancelling a movement on a cancelled / non-active debt),
 `DEBT_ALREADY_PAID`, `DEBT_CANCELLED`, `DEBT_PAYMENT_EXCEEDS_REMAINING_BALANCE` (payments), `VALIDATION_ERROR` (400: `amount <= 0`,
-`idempotencyKey` shorter than 8 or longer than 100 chars, notes too long).
+`idempotencyKey` **missing, null, blank**, shorter than 8 or longer than 100 chars (after trimming), notes too long). A missing key answers exactly `HTTP 400` with `code = "VALIDATION_ERROR"`, `message = "Request validation failed."` and `details = [{ "field": "idempotencyKey", "message": "must not be blank" }]` (extra entries for the same field may appear, e.g. the size/pattern messages for a blank value); nothing is written (no movement, no audit event).
 
 `POST …/capital-movements` success statuses: **201** created, **200** idempotent replay (same key and content: existing movement and
 current debt, nothing created, no second audit event).

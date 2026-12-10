@@ -65,7 +65,7 @@ public final class DebtRestMapper {
                 parse(CapitalMovementDatePrecision.class, request.datePrecision(), "CAPITAL_MOVEMENT_DATE_PRECISION_INVALID", CapitalMovementDatePrecision.UNKNOWN),
                 parse(CapitalMovementCashEffect.class, request.cashEffect(), "CAPITAL_MOVEMENT_CASH_EFFECT_INVALID", CapitalMovementCashEffect.NONE),
                 request.notes(),
-                request.idempotencyKey() == null || request.idempotencyKey().isBlank() ? null : request.idempotencyKey().trim()
+                request.idempotencyKey() == null ? null : request.idempotencyKey().trim()
         );
     }
 

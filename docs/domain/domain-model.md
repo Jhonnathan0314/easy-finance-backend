@@ -107,6 +107,8 @@ Main concepts:
 - `BudgetSummary`
 - `BudgetVsExpensesByCategory`
 
+Debt figures in analytics (`totalDebtRemaining`, `activeDebtsCount`, `paidDebtsCount`, `remainingAmount`, `totalRemainingBalance`) are CURRENT point-in-time values at the generation of the response, not the balance at the close of the queried period; payment sums (`totalDebtPaidInMonth`, `capitalPaid`, `interestPaid`) are period-based. See [interest-only-debts.md](interest-only-debts.md) section 16.
+
 ### Audit
 
 Planned bounded context for functional audit events. Not implemented today: there is no `AuditEvent` domain

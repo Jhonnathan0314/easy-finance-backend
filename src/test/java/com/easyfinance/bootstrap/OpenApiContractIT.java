@@ -117,7 +117,19 @@ class OpenApiContractIT {
         JsonNode key = schemas.path("RegisterCapitalMovementRequest").path("properties").path("idempotencyKey");
         assertThat(key.path("minLength").asInt()).isEqualTo(8);
         assertThat(key.path("maxLength").asInt()).isEqualTo(100);
-        assertThat(schemas.path("RegisterCapitalMovementRequest").path("required").toString()).doesNotContain("idempotencyKey");
+        assertThat(schemas.path("RegisterCapitalMovementRequest").path("required").toString()).contains("idempotencyKey");
+        // Regresión: los nombres de campo de las respuestas de analítica no pueden cambiar (p. ej. generatedAt truncado).
+        for (String[] field : new String[][]{{"MonthlySummaryResponseDto", "generatedAt"}, {"DebtSummaryResponseDto", "installmentExpenseDebtsCount"}, {"DebtAnalyticsResponseDto", "generatedAt"}}) {
+            assertThat(schemas.path(field[0]).path("properties").path(field[1]).isMissingNode()).as(field[0] + "." + field[1]).isFalse();
+        }
+        for (String[] field : new String[][]{{"MonthlySummaryResponseDto", "totalDebtRemaining"}, {"MonthlySummaryResponseDto", "activeDebtsCount"}, {"MonthlySummaryResponseDto", "paidDebtsCount"},
+                {"DebtSummaryResponseDto", "totalRemainingBalance"}, {"DebtSummaryResponseDto", "activeDebtsCount"}}) {
+            assertThat(schemas.path(field[0]).path("properties").path(field[1]).path("description").asText()).as(field[0] + "." + field[1]).containsAnyOf("CURRENT", "NOW");
+        }
+        for (String name : new String[]{"remainingAmount", "state"}) {
+            assertThat(schemas.path("Debt").path("properties").path(name).path("description").asText()).as("Debt." + name).contains("CURRENT");
+        }
+        assertThat(schemas.path("Summary").path("properties").path("remainingAmount").path("description").asText()).contains("CURRENT").contains("NOT the balance at the close");
         assertThat(schemas.path("DebtCapitalMovementDto").path("properties").has("idempotencyKey")).isTrue();
         assertThat(schemas.path("CreateManualDebtRequest").path("properties").path("repaymentMode").toString()).contains("STANDARD").contains("INTEREST_ONLY").doesNotContain("SCHEDULED_INSTALLMENTS");
         assertThat(schemas.path("DebtResponseDto").path("properties").path("repaymentMode").toString()).contains("STANDARD").doesNotContain("SCHEDULED_INSTALLMENTS");
