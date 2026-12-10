@@ -39,7 +39,7 @@ Rules:
 
 Transactional behavior:
 
-1. Create the expense with `expenseType = INSTALLMENT` (initial `paymentState = PENDING` unless the caller sets another valid state).
+1. Create the expense with `expenseType = INSTALLMENT` (`paymentState` is always `PENDING`; the installment request does not accept it. The financial situation is derived, see `installment-financial-state.md`).
 2. Create exactly one derived debt linked to the expense.
 3. Generate monthly budget impacts for the debt installments.
 4. Persist functional audit events (planned; not implemented today, this step is currently a no-op).

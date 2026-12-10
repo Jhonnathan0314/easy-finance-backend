@@ -244,3 +244,12 @@ Error `422` (payment with an active associated expense):
 { "status": 422, "error": "UNPROCESSABLE_ENTITY", "code": "DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED",
   "message": "A payment with an active associated expense cannot be marked as already withheld.", "correlationId": "c-123", "details": [] }
 ```
+
+## Installment purchase with derived financial state (EF-04)
+```json
+{ "id": 6, "expenseType": "INSTALLMENT", "paymentState": "PENDING", "status": "ACTIVE", "amount": 1000000.00,
+  "financialState": "PARTIALLY_PAID",
+  "installmentDebt": { "debtId": 9, "debtState": "ACTIVE", "originalCapital": 1000000.00, "amortizedCapital": 400000.00,
+    "pendingCapital": 600000.00, "interestPaid": 10000.00, "consistent": true } }
+```
+SIMPLE expenses return `"financialState": null, "installmentDebt": null`. A purchase without debt returns `"financialState": "REQUIRES_REVIEW", "installmentDebt": null`.

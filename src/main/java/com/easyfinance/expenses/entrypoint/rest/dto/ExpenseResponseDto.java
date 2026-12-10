@@ -25,6 +25,8 @@ public record ExpenseResponseDto(
         Long reconciledDebtPaymentId,
         String reconciliationDifferenceTreatment,
         Instant reconciledAt,
-        Long reconciledBy
+        Long reconciledBy,
+        String financialState,
+        InstallmentDebtSummaryDto installmentDebt
 ) {
 }

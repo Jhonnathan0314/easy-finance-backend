@@ -19,7 +19,11 @@ import org.apache.poi.ss.usermodel.DataValidationHelper;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 
+import com.easyfinance.expenses.application.service.InstallmentFinancialStateService;
+import com.easyfinance.expenses.domain.model.ExpenseStatus;
+
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -31,9 +35,10 @@ public class ExportService {
     private final EntityManager em;
     private final AccountAuthorizationService auth;
     private final CurrentUserProvider currentUser;
+    private final InstallmentFinancialStateService installmentFinancialStateService;
 
-    public ExportService(EntityManager em, AccountAuthorizationService auth, CurrentUserProvider currentUser) {
-        this.em = em; this.auth = auth; this.currentUser = currentUser;
+    public ExportService(EntityManager em, AccountAuthorizationService auth, CurrentUserProvider currentUser, InstallmentFinancialStateService installmentFinancialStateService) {
+        this.em = em; this.auth = auth; this.currentUser = currentUser; this.installmentFinancialStateService = installmentFinancialStateService;
     }
 
     public ExportFile export(Long accountId, String module, Integer year, Integer month) {
@@ -134,15 +139,36 @@ public class ExportService {
         String sql;
         switch(m) {
             case "incomes" -> sql="select x.income_date,x.description,c.name,x.amount,p.display_name,x.status from incomes x join categories c on c.id=x.category_id join participants p on p.id=x.participant_id where x.account_id=:a" + period.replace("x_date","x.income_date") + " order by x.income_date,x.id";
-            case "expenses" -> sql="select x.expense_date,x.description,x.amount,c.name,pm.name,x.payment_state,'NO',null,null,null,p.display_name,x.status from expenses x join categories c on c.id=x.category_id join payment_methods pm on pm.id=x.payment_method_id join participants p on p.id=x.participant_id where x.account_id=:a" + period.replace("x_date","x.expense_date") + " order by x.expense_date,x.id";
+            case "expenses" -> sql="select x.expense_date,x.description,x.amount,c.name,pm.name,x.payment_state,'NO',null,null,null,p.display_name,x.status,x.id,x.expense_type from expenses x join categories c on c.id=x.category_id join payment_methods pm on pm.id=x.payment_method_id join participants p on p.id=x.participant_id where x.account_id=:a" + period.replace("x_date","x.expense_date") + " order by x.expense_date,x.id";
             case "debts" -> sql="select x.name,x.description,x.total_amount,x.remaining_amount,x.installment_count,x.installment_amount,x.start_date,x.end_date,p.display_name,x.notes,x.state from debts x join participants p on p.id=x.participant_id where x.account_id=:a order by x.start_date,x.id";
             case "categories" -> sql="select name,type,description,status from categories where account_id=:a order by name";
             case "payment-methods" -> sql="select name,type,description,status from payment_methods where account_id=:a order by name";
             case "budgets" -> sql="select b.year,b.month,b.name,c.name,s.name,s.planned_amount,p.display_name,s.status from budgets b join sub_budgets s on s.budget_id=b.id left join categories c on c.id=s.category_id left join participants p on p.id=s.participant_id where b.account_id=:a" + (y==null?"":" and b.year=:y") + (mo==null?"":" and b.month=:m") + " order by b.year,b.month,s.id";
             default -> throw new IllegalArgumentException();
         }
-        var q=em.createNativeQuery(sql).setParameter("a",a); if(y!=null)q.setParameter("y",y); if(mo!=null)q.setParameter("m",mo); return q.getResultList();
+        var q=em.createNativeQuery(sql).setParameter("a",a); if(y!=null)q.setParameter("y",y); if(mo!=null)q.setParameter("m",mo);
+        List<Object[]> result = q.getResultList();
+        return m.equals("expenses") ? withInstallmentFinancialState(a, result) : result;
     }
-    private String[] headers(String m) { return switch(m) { case "incomes" -> new String[]{"Fecha (yyyy-MM-dd)","Descripcion","Categoria","Monto","Participante","Estado"}; case "expenses" -> new String[]{"Fecha","DescripciÃ³n","Monto","CategorÃ­a","MedioPago","EstadoPago","AplicaPagoDeuda","Deuda","TipoPagoDeuda","NotasPagoDeuda","Participante","Estado"}; case "debts" -> new String[]{"Nombre","Descripcion","Capital","SaldoPendiente","NumeroCuotas","ValorCuota","FechaInicio","FechaVencimiento","Participante","Notas","Estado"}; case "categories","payment-methods" -> new String[]{"Nombre","Tipo","Descripcion","Estado"}; case "budgets" -> new String[]{"Año","Mes","NombrePresupuesto","Categoria","NombreSubpresupuesto","Valor","Participante","Estado"}; default -> new String[0]; }; }
+
+    /**
+     * EF-04: appends the informative derived financial state (last column). Empty for SIMPLE expenses. It is only
+     * information: the importer never reads it, and the historical EstadoPago column keeps the raw recorded state.
+     */
+    private List<Object[]> withInstallmentFinancialState(Long accountId, List<Object[]> rows) {
+        List<InstallmentFinancialStateService.PurchaseRef> installments = rows.stream()
+                .filter(row -> "INSTALLMENT".equals(String.valueOf(row[13])))
+                .map(row -> new InstallmentFinancialStateService.PurchaseRef(((Number) row[12]).longValue(), ExpenseStatus.valueOf(String.valueOf(row[11])), new BigDecimal(String.valueOf(row[2]))))
+                .toList();
+        var assessments = installmentFinancialStateService.assessPurchases(accountId, installments);
+        return rows.stream().map(row -> {
+            Object[] exported = new Object[13];
+            System.arraycopy(row, 0, exported, 0, 12);
+            var assessment = assessments.get(((Number) row[12]).longValue());
+            exported[12] = assessment == null ? null : assessment.state().name();
+            return exported;
+        }).toList();
+    }
+    private String[] headers(String m) { return switch(m) { case "incomes" -> new String[]{"Fecha (yyyy-MM-dd)","Descripcion","Categoria","Monto","Participante","Estado"}; case "expenses" -> new String[]{"Fecha","DescripciÃ³n","Monto","CategorÃ­a","MedioPago","EstadoPago","AplicaPagoDeuda","Deuda","TipoPagoDeuda","NotasPagoDeuda","Participante","Estado","Estado financiero de compra a cuotas"}; case "debts" -> new String[]{"Nombre","Descripcion","Capital","SaldoPendiente","NumeroCuotas","ValorCuota","FechaInicio","FechaVencimiento","Participante","Notas","Estado"}; case "categories","payment-methods" -> new String[]{"Nombre","Tipo","Descripcion","Estado"}; case "budgets" -> new String[]{"Año","Mes","NombrePresupuesto","Categoria","NombreSubpresupuesto","Valor","Participante","Estado"}; default -> new String[0]; }; }
     public record ExportFile(String filename,String contentType,byte[] content) {}
 }

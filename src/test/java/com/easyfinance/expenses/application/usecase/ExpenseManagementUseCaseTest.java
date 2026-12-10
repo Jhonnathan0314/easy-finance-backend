@@ -63,7 +63,8 @@ class ExpenseManagementUseCaseTest {
     private final ExpenseRepositoryPort expenseRepository = mock(ExpenseRepositoryPort.class);
     private final AccountAuthorizationService accountAuthorizationService = new AccountAuthorizationService(accountRepository, accountParticipantRepository);
     private final AssignedParticipantValidator assignedParticipantValidator = new AssignedParticipantValidator(accountParticipantRepository);
-    private final ExpenseManagementUseCase useCase = new ExpenseManagementUseCase(currentUserProvider, accountAuthorizationService, catalogValidationPort, assignedParticipantValidator, createInstallmentExpenseDebtPort, expenseRepository);
+    private final com.easyfinance.expenses.application.port.out.InstallmentDebtFactsPort installmentDebtFactsPort = mock(com.easyfinance.expenses.application.port.out.InstallmentDebtFactsPort.class);
+    private final ExpenseManagementUseCase useCase = new ExpenseManagementUseCase(currentUserProvider, accountAuthorizationService, catalogValidationPort, assignedParticipantValidator, createInstallmentExpenseDebtPort, expenseRepository, new com.easyfinance.expenses.application.service.InstallmentFinancialStateService(installmentDebtFactsPort));
 
     @BeforeEach
     void setUp() {
