@@ -149,3 +149,21 @@ combination by disabling "Crear gasto asociado" when "Este pago ya fue descontad
 }
 ```
 
+
+### Debt payment ↔ expense reconciliation (EF-03)
+
+Endpoints under `…/debts/{debtId}/payments` (`reconciliation-candidates`, `reconciliation-preview`, `duplicate-check`, `reconciled-expense`, `reconciled-expense/unlink`).
+
+| status | code | when |
+|---|---|---|
+| 409 | `RECONCILIATION_PREVIEW_STALE` | the reviewed records changed (amount, date, treatment…); request a new preview and review again |
+| 409 | `RECONCILIATION_LINK_STALE` | unlink of a link that is no longer the reviewed one |
+| 409 | `DEBT_PAYMENT_ALREADY_RECONCILED` / `EXPENSE_ALREADY_RECONCILED` | the payment / expense is already linked to another expense / payment |
+| 409 | `DEBT_PAYMENT_RECONCILIATION_TREATMENT_CONFLICT` | same pair, different treatment: unlink first |
+| 422 | `RECONCILIATION_TREATMENT_REQUIRED` / `_INVALID`, `RECONCILIATION_DIFFERENCES_NOT_ACKNOWLEDGED`, `DEBT_PAYMENT_RECONCILIATION_REASON_INVALID` | invalid decision |
+| 422 | `EXPENSE_RECONCILIATION_*`, `DEBT_PAYMENT_RECONCILIATION_PAYMENT_*`, `DEBT_RECONCILIATION_*` | ineligible expense / payment / debt (also listed as `blockingReasons` in previews and candidates) |
+| 422 | `EXPENSE_RECONCILED_*_NOT_ALLOWED`, `DEBT_PAYMENT_RECONCILED_*_NOT_ALLOWED`, `DEBT_RECONCILED_CANCEL_NOT_ALLOWED` | financial edit / cancel / duplicate blocked while reconciled |
+| 403 | `DEBT_PAYMENT_RECONCILIATION_NOT_ALLOWED` | not allowed to reconcile that expense |
+| 404 | `DEBT_PAYMENT_RECONCILIATION_NOT_FOUND` | the payment has no reconciled expense |
+
+Full list and semantics: `docs/domain/debt-payment-expense-reconciliation.md` (backend).

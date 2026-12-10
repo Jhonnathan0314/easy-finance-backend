@@ -167,3 +167,13 @@ statements nor bank account balances; cash movements are dated by the expense/in
 - Cash analytics (`cashflow-summary`, `cashflow`, `monthly-summary.netCashBalance`) change immediately; debt and budget indicators do not.
 
 Example: payment 50, previously `CASH_OUTFLOW`, with income 6,000,000, expenses 500,000 and payment 1,200,000 → `netCashflow` goes from 4,300,000 to 5,500,000 and `totalDebtPaymentAlreadyWithheld` becomes 1,200,000.
+
+## Debt payment ↔ expense reconciliation (EF-03)
+
+- Reconciling links an existing expense and an existing debt payment that are the same operation. It does not delete or change any record and does not change the debt balance, capital or interest.
+- The server decides eligibility, differences, blocking reasons and impact; candidates are only possible matches, never confirmed duplicates. The ±10 day search is a starting point and can be widened. No amount tolerance.
+- If the amounts differ the user must choose a treatment: `PAYMENT_ONLY` (cash = payment; expense excess is a recording difference) or `PAYMENT_PLUS_EXCESS` (expense > payment only; the excess is also a cash outflow on the expense date). Payment > expense: only `PAYMENT_ONLY`; the whole payment stays in cash and debt service.
+- Cash/conceptual of a reconciled operation use the original expense's participant, category and payment method; debt service keeps the payment's.
+- While reconciled: financial edit/cancel/duplicate of the expense, financial edit/cancel of the payment, cancelling the debt and reclassifying to `ALREADY_WITHHELD` are blocked; notes/descriptions are editable. Unlink first to change them.
+- Analytics add an informational `reconciliation` block (five non-negative, not necessarily additive fields); `netBalance` may rise because the duplicated expense stops counting and is not the bank balance.
+- Duplicate warnings when registering a payment are informative and never block it.

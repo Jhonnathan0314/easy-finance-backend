@@ -14,3 +14,11 @@ Each item is its own requirement; none was started inside EF-02.
 6. **Derived financial state of installment purchases** (purchases left PENDING after the debt is paid).
 7. **Historical libranza payments** are intentionally still `CASH_OUTFLOW`. Reclassifying them is a later user operation through the
    audited PATCH endpoint, after checking payslips; production ids must never be hardcoded in code or migrations.
+
+## Independent pending items after EF-03 (not started)
+- Budget execution of the March mortgage.
+- Reconciliation of derived debts (with budget impacts).
+- Historical participant/payment-method differences.
+- Historical payroll-loan payments that may need reclassification (EF-02), not reclassified.
+- No historical reconciliation is authorized (the old mortgage candidates stay unlinked).
+- Technical debt: `easy-finance-frontend/docs/api/openapi.json` is an outdated copy (stale since EF-02), tracked independently.

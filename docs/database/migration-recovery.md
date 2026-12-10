@@ -35,3 +35,20 @@ Never edit an applied migration, delete rows from `flyway_schema_history` or run
 change (new treatment value, different default, constraint change), add `V27+` that alters the column/constraint. Removing the
 feature, if ever required, is also a forward migration (`V27`) executed after exporting the classifications as above.
 Flyway `repair` is only for checksum/failed-migration metadata and must be run deliberately, never as routine recovery.
+
+# V27 `expenses` reconciliation columns (EF-03)
+Additive; historical expenses stay unreconciled. Back up before applying V27 anywhere real (not authorized in this phase).
+
+## Compatibility is not functional safety
+A pre-V27 application *runs* against a V27 schema (it never mentions the new columns; verified in `V27ReconciliationMigrationIT`), but that does not make it safe once reconciliations exist.
+
+### A. Rollback with NO current reconciliations (`SELECT count(*) FROM expenses WHERE reconciled_debt_payment_id IS NOT NULL` = 0)
+The application can be rolled back while keeping V27 (the extra columns are ignored). The EF-02 caveats above still apply.
+
+### B. Rollback WITH current reconciliations
+The older application ignores the links: the duplicated analytics reappear (the reconciled expense and the generated expense both count again) and it can edit, cancel or duplicate reconciled records, silently breaking the economic equivalence. **Before running the older version, prevent writes** (maintenance mode / read-only access) until a safe recovery is defined. Prefer a **forward fix** (a corrected application version or a new migration). Do **not** restore the database automatically and do **not** drop V27 or its columns; unlinking is a deliberate, audited user action (`POST …/unlink`), never a recovery script.
+
+No triggers or maintenance mechanisms were added for this; the strategy is documented and verified only.
+
+## Corrections: forward migrations only
+Never edit an applied migration, delete rows from `flyway_schema_history`, or run ad-hoc DDL on production. Flyway `repair` is only for checksum/failed-migration metadata.

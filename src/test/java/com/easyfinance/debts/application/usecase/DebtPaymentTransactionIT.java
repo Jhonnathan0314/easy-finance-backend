@@ -489,6 +489,11 @@ class DebtPaymentTransactionIT {
         @Override
         public void cancelActiveImpactsForDebt(Long accountId, Long debtId) {
         }
+
+        @Override
+        public boolean hasImpactsForDebt(Long accountId, Long debtId) {
+            return false;
+        }
     }
 
     static class TestCurrentUserProvider implements CurrentUserProvider {

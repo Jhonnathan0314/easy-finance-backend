@@ -1,0 +1,125 @@
+package com.easyfinance.expenses.application.usecase;
+
+import com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort;
+import com.easyfinance.expenses.application.port.out.ExpenseRepositoryPort;
+import com.easyfinance.expenses.application.response.ExpenseReconciliationCandidate;
+import com.easyfinance.expenses.application.response.ExpenseResponse;
+import com.easyfinance.expenses.domain.model.Expense;
+import com.easyfinance.expenses.domain.model.ExpenseReconciliation;
+import com.easyfinance.expenses.domain.model.ReconciliationDifferenceTreatment;
+import com.easyfinance.shared.domain.BusinessRuleViolationException;
+import com.easyfinance.shared.domain.NotFoundException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+
+@Service
+public class ExpenseReconciliationUseCase implements ExpenseReconciliationPort {
+
+    static final int MAX_CANDIDATES = 200;
+
+    private final ExpenseRepositoryPort expenseRepository;
+
+    public ExpenseReconciliationUseCase(ExpenseRepositoryPort expenseRepository) {
+        this.expenseRepository = expenseRepository;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ExpenseReconciliationCandidate> findCandidates(Long accountId, LocalDate from, LocalDate to) {
+        return expenseRepository.findReconciliationCandidates(accountId, from, to, MAX_CANDIDATES).stream()
+                .map(expense -> new ExpenseReconciliationCandidate(toResponse(expense), expense.reconciliationBlockingReason()))
+                .toList();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ExpenseReconciliationCandidate lockForReconciliation(Long accountId, Long expenseId) {
+        Expense expense = expenseRepository.findByAccountIdAndIdForUpdate(accountId, expenseId)
+                .orElseThrow(() -> new NotFoundException("EXPENSE_NOT_FOUND", "Expense was not found."));
+        return new ExpenseReconciliationCandidate(toResponse(expense), expense.reconciliationBlockingReason());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ExpenseReconciliationCandidate inspect(Long accountId, Long expenseId) {
+        Expense expense = expenseRepository.findByAccountIdAndId(accountId, expenseId)
+                .orElseThrow(() -> new NotFoundException("EXPENSE_NOT_FOUND", "Expense was not found."));
+        return new ExpenseReconciliationCandidate(toResponse(expense), expense.reconciliationBlockingReason());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ExpenseResponse> findGeneratedByPayment(Long accountId, Long debtPaymentId) {
+        return expenseRepository.findActiveBySourceDebtPaymentId(accountId, debtPaymentId).map(ExpenseReconciliationUseCase::toResponse);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ExpenseResponse> findByPayment(Long accountId, Long debtPaymentId) {
+        return expenseRepository.findByReconciledDebtPaymentId(accountId, debtPaymentId).map(ExpenseReconciliationUseCase::toResponse);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsForDebt(Long accountId, Long debtId) {
+        return expenseRepository.existsReconciledByDebtId(accountId, debtId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ExpenseResponse reconcile(Long accountId, Long expenseId, Long debtPaymentId, String differenceTreatment, Long reconciledByUserId) {
+        Expense expense = expenseRepository.findByAccountIdAndIdForUpdate(accountId, expenseId)
+                .orElseThrow(() -> new NotFoundException("EXPENSE_NOT_FOUND", "Expense was not found."));
+        ReconciliationDifferenceTreatment treatment;
+        try {
+            treatment = ReconciliationDifferenceTreatment.valueOf(differenceTreatment);
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            throw new BusinessRuleViolationException("RECONCILIATION_TREATMENT_INVALID", "Difference treatment is invalid.");
+        }
+        if (debtPaymentId == null || reconciledByUserId == null) {
+            throw new BusinessRuleViolationException("EXPENSE_RECONCILIATION_REQUIRED", "Reconciliation data is required.");
+        }
+        Expense reconciled = expense.reconcile(new ExpenseReconciliation(debtPaymentId, treatment, Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS), reconciledByUserId));
+        return toResponse(expenseRepository.saveReconciliation(reconciled));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ExpenseResponse unreconcile(Long accountId, Long expenseId) {
+        Expense expense = expenseRepository.findByAccountIdAndIdForUpdate(accountId, expenseId)
+                .orElseThrow(() -> new NotFoundException("EXPENSE_NOT_FOUND", "Expense was not found."));
+        return toResponse(expenseRepository.saveReconciliation(expense.unreconcile()));
+    }
+
+    static ExpenseResponse toResponse(Expense expense) {
+        return new ExpenseResponse(
+                expense.id(),
+                expense.accountId(),
+                expense.categoryId(),
+                expense.paymentMethodId(),
+                expense.participantId(),
+                expense.description(),
+                expense.amount().amount(),
+                expense.amount().currency().name(),
+                expense.expenseDate(),
+                expense.paymentState().name(),
+                expense.status().name(),
+                expense.expenseType().name(),
+                expense.sourceType().name(),
+                expense.sourceDebtPaymentId(),
+                expense.sourceDebtId(),
+                expense.createdAt(),
+                expense.updatedAt(),
+                expense.reconciliation() == null ? null : expense.reconciliation().debtPaymentId(),
+                expense.reconciliation() == null ? null : expense.reconciliation().differenceTreatment().name(),
+                expense.reconciliation() == null ? null : expense.reconciliation().reconciledAt(),
+                expense.reconciliation() == null ? null : expense.reconciliation().reconciledBy()
+        );
+    }
+}

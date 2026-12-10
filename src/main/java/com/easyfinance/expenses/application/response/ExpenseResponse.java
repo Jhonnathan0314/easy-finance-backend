@@ -21,8 +21,59 @@ public record ExpenseResponse(
         Long sourceDebtPaymentId,
         Long sourceDebtId,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Long reconciledDebtPaymentId,
+        String reconciliationDifferenceTreatment,
+        Instant reconciledAt,
+        Long reconciledBy
 ) {
+    public ExpenseResponse(
+            Long id,
+            Long accountId,
+            Long categoryId,
+            Long paymentMethodId,
+            Long participantId,
+            String description,
+            BigDecimal amount,
+            String currency,
+            LocalDate expenseDate,
+            String paymentState,
+            String status,
+            String expenseType,
+            String sourceType,
+            Long sourceDebtPaymentId,
+            Long sourceDebtId,
+            Instant createdAt,
+            Instant updatedAt,
+            Long reconciledDebtPaymentId,
+            String reconciliationDifferenceTreatment,
+            Instant reconciledAt
+    ) {
+        this(id, accountId, categoryId, paymentMethodId, participantId, description, amount, currency, expenseDate, paymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, reconciledDebtPaymentId, reconciliationDifferenceTreatment, reconciledAt, null);
+    }
+
+    public ExpenseResponse(
+            Long id,
+            Long accountId,
+            Long categoryId,
+            Long paymentMethodId,
+            Long participantId,
+            String description,
+            BigDecimal amount,
+            String currency,
+            LocalDate expenseDate,
+            String paymentState,
+            String status,
+            String expenseType,
+            String sourceType,
+            Long sourceDebtPaymentId,
+            Long sourceDebtId,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this(id, accountId, categoryId, paymentMethodId, participantId, description, amount, currency, expenseDate, paymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, null, null, null, null);
+    }
+
     public ExpenseResponse(
             Long id,
             Long accountId,
@@ -39,6 +90,6 @@ public record ExpenseResponse(
             Instant createdAt,
             Instant updatedAt
     ) {
-        this(id, accountId, categoryId, paymentMethodId, participantId, description, amount, currency, expenseDate, paymentState, status, expenseType, "MANUAL", null, null, createdAt, updatedAt);
+        this(id, accountId, categoryId, paymentMethodId, participantId, description, amount, currency, expenseDate, paymentState, status, expenseType, "MANUAL", null, null, createdAt, updatedAt, null, null, null, null);
     }
 }

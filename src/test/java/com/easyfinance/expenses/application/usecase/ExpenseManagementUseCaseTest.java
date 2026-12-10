@@ -356,6 +356,7 @@ class ExpenseManagementUseCaseTest {
         givenMemberAccess(AccountStatus.ACTIVE, 10L);
         givenValidCatalogs();
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 10L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 10L, ExpenseStatus.ACTIVE)));
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         var response = useCase.updateExpense(updateCommand());
@@ -368,6 +369,7 @@ class ExpenseManagementUseCaseTest {
     void updateByAnotherMemberFails() {
         givenMemberAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
 
         assertThatThrownBy(() -> useCase.updateExpense(updateCommand()))
                 .isInstanceOfSatisfying(ForbiddenOperationException.class, ex -> assertThat(ex.code()).isEqualTo("EXPENSE_UPDATE_NOT_ALLOWED"));
@@ -378,6 +380,7 @@ class ExpenseManagementUseCaseTest {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         givenValidCatalogs();
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         var response = useCase.updateExpense(updateCommand());
@@ -392,6 +395,7 @@ class ExpenseManagementUseCaseTest {
         givenAssignedParticipant(30L, AccountParticipantStatus.ACTIVE);
         givenValidCatalogs();
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         var response = useCase.updateExpense(updateCommand(30L));
@@ -404,6 +408,7 @@ class ExpenseManagementUseCaseTest {
         givenMemberAccess(AccountStatus.ACTIVE, 10L);
         givenValidCatalogs();
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 10L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 10L, ExpenseStatus.ACTIVE)));
 
         assertThatThrownBy(() -> useCase.updateExpense(updateCommand(20L)))
                 .isInstanceOfSatisfying(ForbiddenOperationException.class, ex -> assertThat(ex.code()).isEqualTo("ASSIGNED_PARTICIPANT_NOT_ALLOWED"));
@@ -415,6 +420,7 @@ class ExpenseManagementUseCaseTest {
     void updateInstallmentExpenseFails() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(installmentExpense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(installmentExpense(5L, 20L, ExpenseStatus.ACTIVE)));
 
         assertThatThrownBy(() -> useCase.updateExpense(updateCommand()))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("INSTALLMENT_EXPENSE_UPDATE_NOT_ALLOWED"));
@@ -425,6 +431,7 @@ class ExpenseManagementUseCaseTest {
     void updateDebtPaymentExpenseFails() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(debtPaymentExpense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(debtPaymentExpense(5L, 20L, ExpenseStatus.ACTIVE)));
 
         assertThatThrownBy(() -> useCase.updateExpense(updateCommand()))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("EXPENSE_DEBT_PAYMENT_UPDATE_NOT_ALLOWED"));
@@ -435,6 +442,7 @@ class ExpenseManagementUseCaseTest {
     void updateCancelledExpenseFails() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.CANCELLED)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.CANCELLED)));
 
         assertThatThrownBy(() -> useCase.updateExpense(updateCommand()))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("EXPENSE_ALREADY_CANCELLED"));
@@ -444,6 +452,7 @@ class ExpenseManagementUseCaseTest {
     void cancelByAnotherMemberFails() {
         givenMemberAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
 
         assertThatThrownBy(() -> useCase.cancelExpense(1L, 5L))
                 .isInstanceOfSatisfying(ForbiddenOperationException.class, ex -> assertThat(ex.code()).isEqualTo("EXPENSE_CANCEL_NOT_ALLOWED"));
@@ -453,6 +462,7 @@ class ExpenseManagementUseCaseTest {
     void cancelSimpleExpenseByOwnerWorks() {
         givenMemberAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 10L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 10L, ExpenseStatus.ACTIVE)));
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         useCase.cancelExpense(1L, 5L);
@@ -464,6 +474,7 @@ class ExpenseManagementUseCaseTest {
     void cancelInstallmentExpenseFails() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(installmentExpense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(installmentExpense(5L, 20L, ExpenseStatus.ACTIVE)));
 
         assertThatThrownBy(() -> useCase.cancelExpense(1L, 5L))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("INSTALLMENT_EXPENSE_CANCEL_NOT_ALLOWED"));
@@ -474,6 +485,7 @@ class ExpenseManagementUseCaseTest {
     void cancelDebtPaymentExpenseFails() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(debtPaymentExpense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(debtPaymentExpense(5L, 20L, ExpenseStatus.ACTIVE)));
 
         assertThatThrownBy(() -> useCase.cancelExpense(1L, 5L))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("EXPENSE_DEBT_PAYMENT_CANCEL_NOT_ALLOWED"));
@@ -486,6 +498,7 @@ class ExpenseManagementUseCaseTest {
         givenValidCatalogs();
         Expense source = expense(5L, 10L, ExpenseStatus.ACTIVE);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(source));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(source));
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> persistedWithId(invocation.getArgument(0), 9L));
 
         var response = useCase.duplicateExpense(new DuplicateExpenseCommand(
@@ -523,6 +536,7 @@ class ExpenseManagementUseCaseTest {
         givenValidCatalogs();
         Expense source = expense(5L, 10L, ExpenseStatus.ACTIVE);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(source));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(source));
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> persistedWithId(invocation.getArgument(0), 9L));
 
         useCase.duplicateExpense(new DuplicateExpenseCommand(1L, 5L, LocalDate.of(2026, 6, 15), null, "   ", null));
@@ -541,6 +555,7 @@ class ExpenseManagementUseCaseTest {
         givenValidCatalogs();
         Expense source = debtPaymentExpense(5L, 20L, ExpenseStatus.ACTIVE);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(source));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(source));
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> persistedWithId(invocation.getArgument(0), 9L));
 
         var response = useCase.duplicateExpense(duplicateCommand());
@@ -562,12 +577,14 @@ class ExpenseManagementUseCaseTest {
         givenValidCatalogs();
         Expense source = debtPaymentExpense(5L, 20L, ExpenseStatus.ACTIVE);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(source));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(source));
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> persistedWithId(invocation.getArgument(0), 9L));
 
         useCase.duplicateExpense(duplicateCommand());
 
         Expense duplicated = expense(9L, 20L, ExpenseStatus.ACTIVE);
         when(expenseRepository.findByAccountIdAndId(1L, 9L)).thenReturn(Optional.of(duplicated));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 9L)).thenReturn(Optional.of(duplicated));
 
         var updateResponse = useCase.updateExpense(new UpdateExpenseCommand(1L, 9L, null, 2L, 3L, "Dinner", Money.cop(new BigDecimal("15000")), LocalDate.now(), ExpensePaymentState.PAID));
         assertThat(updateResponse.description()).isEqualTo("Dinner");
@@ -580,6 +597,7 @@ class ExpenseManagementUseCaseTest {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         givenValidCatalogs();
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
         when(expenseRepository.save(any(Expense.class))).thenAnswer(invocation -> persistedWithId(invocation.getArgument(0), 9L));
 
         var response = useCase.duplicateExpense(duplicateCommand());
@@ -591,6 +609,7 @@ class ExpenseManagementUseCaseTest {
     void anotherMemberCannotDuplicateExpense() {
         givenMemberAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
 
         assertThatThrownBy(() -> useCase.duplicateExpense(duplicateCommand()))
                 .isInstanceOfSatisfying(ForbiddenOperationException.class, ex -> assertThat(ex.code()).isEqualTo("EXPENSE_DUPLICATE_NOT_ALLOWED"));
@@ -620,6 +639,7 @@ class ExpenseManagementUseCaseTest {
     void cancelledExpenseCannotBeDuplicated() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.CANCELLED)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.CANCELLED)));
 
         assertThatThrownBy(() -> useCase.duplicateExpense(duplicateCommand()))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("EXPENSE_DUPLICATE_NOT_ALLOWED"));
@@ -630,6 +650,7 @@ class ExpenseManagementUseCaseTest {
     void installmentExpenseCannotBeDuplicated() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(installmentExpense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(installmentExpense(5L, 20L, ExpenseStatus.ACTIVE)));
 
         assertThatThrownBy(() -> useCase.duplicateExpense(duplicateCommand()))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("EXPENSE_DUPLICATE_NOT_ALLOWED"));
@@ -641,6 +662,7 @@ class ExpenseManagementUseCaseTest {
     void duplicateExpenseWithInactiveCategoryFails() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
         when(catalogValidationPort.findCategoryForValidation(1L, 2L)).thenReturn(Optional.of(expenseCategory(CatalogStatus.INACTIVE)));
 
         assertThatThrownBy(() -> useCase.duplicateExpense(duplicateCommand()))
@@ -652,6 +674,7 @@ class ExpenseManagementUseCaseTest {
     void duplicateExpenseWithInactivePaymentMethodFails() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
         when(expenseRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
+        when(expenseRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(expense(5L, 20L, ExpenseStatus.ACTIVE)));
         when(catalogValidationPort.findCategoryForValidation(1L, 2L)).thenReturn(Optional.of(expenseCategory(CatalogStatus.ACTIVE)));
         when(catalogValidationPort.findPaymentMethodForValidation(1L, 3L))
                 .thenReturn(Optional.of(new PaymentMethodValidationView(3L, 1L, PaymentMethodType.CASH, CatalogStatus.INACTIVE)));

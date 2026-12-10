@@ -211,3 +211,6 @@ No mutual debt audit events.
 - Whether audit event state snapshots should store full DTOs or minimal business fields.
 - Whether failed operations require separate audit events.
 
+
+## EF-03 events
+`DEBT_PAYMENT_EXPENSE_RECONCILED` and `DEBT_PAYMENT_EXPENSE_RECONCILIATION_REVERTED` (aggregate `DEBT_PAYMENT`): reason, actor, expense/payment/debt ids, treatment, amounts and differences, acknowledgements, preview fingerprint, previous/new state. Written in the same transaction as the change; if the audit write fails everything is rolled back.

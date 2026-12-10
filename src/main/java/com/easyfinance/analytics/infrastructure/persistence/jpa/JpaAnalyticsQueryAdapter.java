@@ -21,6 +21,7 @@ import com.easyfinance.analytics.application.response.DebtAnalyticsDebt;
 import com.easyfinance.analytics.application.response.ExpenseSummaryResponse;
 import com.easyfinance.analytics.application.response.MonthlySummaryResponse;
 import com.easyfinance.analytics.application.response.PaymentMethodAmountItem;
+import com.easyfinance.analytics.application.response.ReconciliationSummary;
 import com.easyfinance.analytics.application.response.PaymentMethodTypeAmountItem;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -54,11 +55,20 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
 
     @Override
     public MonthlySummaryResponse getMonthlySummary(Long accountId, Integer year, Integer month, LocalDate startInclusive, LocalDate endInclusive) {
+        MonthlySummaryResponse base = queryMonthlySummary(accountId, year, month, startInclusive, endInclusive);
+        ReconciliationSummary reconciliation = reconciliationSummary(accountId, startInclusive, endInclusive, null, null, null);
+        return new MonthlySummaryResponse(
+                base.accountId(), base.year(), base.month(), base.totalIncome(), base.totalExpenses(), base.netBalance(),
+                base.netCashBalance(), base.totalDebtRemaining(), base.totalDebtPaidInMonth(), base.activeDebtsCount(),
+                base.paidDebtsCount(), base.budgetExpected(), base.budgetPaid(), base.budgetPending(), reconciliation, base.generatedAt());
+    }
+
+    private MonthlySummaryResponse queryMonthlySummary(Long accountId, Integer year, Integer month, LocalDate startInclusive, LocalDate endInclusive) {
         return jdbcTemplate.queryForObject(
                 """
                 SELECT
                     COALESCE((SELECT SUM(i.amount) FROM incomes i WHERE i.account_id = ? AND i.status = 'ACTIVE' AND i.income_date BETWEEN ? AND ?), 0) AS total_income,
-                    COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.account_id = ? AND e.status = 'ACTIVE' AND e.expense_date BETWEEN ? AND ?), 0) AS total_expenses,
+                    COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.account_id = ? AND e.status = 'ACTIVE' AND e.expense_date BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM expenses rx WHERE rx.account_id = e.account_id AND rx.reconciled_debt_payment_id = e.source_debt_payment_id AND rx.status = 'ACTIVE')), 0) AS total_expenses,
                     COALESCE((SELECT SUM(d.remaining_amount) FROM debts d WHERE d.account_id = ? AND d.state = 'ACTIVE'), 0) AS total_debt_remaining,
                     COALESCE((
                         SELECT SUM(dp.amount)
@@ -73,7 +83,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                     COALESCE((SELECT COUNT(*) FROM debts d WHERE d.account_id = ? AND d.state = 'PAID'), 0) AS paid_debts_count,
                     COALESCE((SELECT SUM(bi.expected_amount) FROM budget_impacts bi WHERE bi.account_id = ? AND bi.period_year = ? AND bi.period_month = ? AND bi.status IN ('ACTIVE', 'PAID')), 0) AS budget_expected,
                     COALESCE((SELECT SUM(bi.paid_amount) FROM budget_impacts bi WHERE bi.account_id = ? AND bi.period_year = ? AND bi.period_month = ? AND bi.status IN ('ACTIVE', 'PAID')), 0) AS budget_paid,
-                    COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.account_id = ? AND e.expense_date BETWEEN ? AND ? AND e.status = 'ACTIVE' AND e.expense_type = 'SIMPLE' AND e.payment_state = 'PAID' AND e.source_type <> 'DEBT_PAYMENT'), 0) AS cash_simple_expense_outflow,
+                    COALESCE((SELECT SUM(CASE WHEN e.reconciled_debt_payment_id IS NULL THEN e.amount WHEN e.reconciliation_difference_treatment = 'PAYMENT_PLUS_EXCESS' THEN e.amount - rp.amount ELSE 0 END) FROM expenses e LEFT JOIN debt_payments rp ON rp.account_id = e.account_id AND rp.id = e.reconciled_debt_payment_id WHERE e.account_id = ? AND e.expense_date BETWEEN ? AND ? AND e.status = 'ACTIVE' AND e.expense_type = 'SIMPLE' AND e.payment_state = 'PAID' AND e.source_type <> 'DEBT_PAYMENT'), 0) AS cash_simple_expense_outflow,
                     COALESCE((
                         SELECT SUM(dp.amount)
                         FROM debt_payments dp
@@ -134,12 +144,13 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
         String sql = """
                 SELECT
                     COALESCE((SELECT SUM(i.amount) FROM incomes i WHERE %s), 0) AS total_income,
-                    COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE %s), 0) AS total_simple_expense_outflow,
+                    COALESCE((SELECT SUM(CASE WHEN e.reconciled_debt_payment_id IS NULL THEN e.amount WHEN e.reconciliation_difference_treatment = 'PAYMENT_PLUS_EXCESS' THEN e.amount - rp.amount ELSE 0 END) FROM expenses e LEFT JOIN debt_payments rp ON rp.account_id = e.account_id AND rp.id = e.reconciled_debt_payment_id WHERE %s), 0) AS total_simple_expense_outflow,
                     COALESCE((
                         SELECT SUM(dp.amount)
                         FROM debt_payments dp
                         JOIN debts debt ON debt.account_id = dp.account_id AND debt.id = dp.debt_id
                         LEFT JOIN expenses origin ON origin.account_id = debt.account_id AND origin.id = debt.origin_expense_id
+                        LEFT JOIN expenses rec ON rec.account_id = dp.account_id AND rec.reconciled_debt_payment_id = dp.id
                         WHERE %s
                     ), 0) AS total_debt_payment_outflow,
                     COALESCE((
@@ -147,6 +158,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                         FROM debt_payments dp
                         JOIN debts debt ON debt.account_id = dp.account_id AND debt.id = dp.debt_id
                         LEFT JOIN expenses origin ON origin.account_id = debt.account_id AND origin.id = debt.origin_expense_id
+                        LEFT JOIN expenses rec ON rec.account_id = dp.account_id AND rec.reconciled_debt_payment_id = dp.id
                         WHERE %s
                     ), 0) AS total_debt_payment_already_withheld
                 """.formatted(
@@ -156,6 +168,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 debtPaymentFilter(ALREADY_WITHHELD_TREATMENT, query.categoryId(), query.paymentMethodId(), query.participantId())
         );
 
+        ReconciliationSummary reconciliation = reconciliationSummary(query.accountId(), query.from(), query.to(), query.categoryId(), query.paymentMethodId(), query.participantId());
         return namedJdbcTemplate.queryForObject(sql, params, (rs, rowNum) -> {
             BigDecimal totalIncome = money(rs, "total_income");
             BigDecimal simpleOutflow = money(rs, "total_simple_expense_outflow");
@@ -171,6 +184,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                     totalOutflow,
                     totalIncome.subtract(totalOutflow),
                     money(rs, "total_debt_payment_already_withheld"),
+                    reconciliation,
                     Instant.now()
             );
         });
@@ -230,8 +244,8 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                     WHERE %s
                     GROUP BY period_start
                     UNION ALL
-                    SELECT %s AS period_start, 0::numeric AS total_income, SUM(e.amount) AS simple_expense_outflow, 0::numeric AS debt_payment_outflow
-                    FROM expenses e
+                    SELECT %s AS period_start, 0::numeric AS total_income, SUM(CASE WHEN e.reconciled_debt_payment_id IS NULL THEN e.amount WHEN e.reconciliation_difference_treatment = 'PAYMENT_PLUS_EXCESS' THEN e.amount - rp.amount ELSE 0 END) AS simple_expense_outflow, 0::numeric AS debt_payment_outflow
+                    FROM expenses e LEFT JOIN debt_payments rp ON rp.account_id = e.account_id AND rp.id = e.reconciled_debt_payment_id
                     WHERE %s
                     GROUP BY period_start
                     UNION ALL
@@ -239,6 +253,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                     FROM debt_payments dp
                     JOIN debts debt ON debt.account_id = dp.account_id AND debt.id = dp.debt_id
                     LEFT JOIN expenses origin ON origin.account_id = debt.account_id AND origin.id = debt.origin_expense_id
+                    LEFT JOIN expenses rec ON rec.account_id = dp.account_id AND rec.reconciled_debt_payment_id = dp.id
                     WHERE %s
                     GROUP BY period_start
                 ) cashflow
@@ -592,6 +607,47 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 .addValue("participantId", participantId);
     }
 
+    /**
+     * EF-03 informational figures. Expense-based figures use the original expense's date and attributes
+     * (category, payment method, participant); the payment-above-expense figure uses the payment date. All values are
+     * non-negative and each has one meaning (see {@link ReconciliationSummary}).
+     */
+    private ReconciliationSummary reconciliationSummary(
+            Long accountId, LocalDate from, LocalDate to, Long categoryId, Long paymentMethodId, Long participantId
+    ) {
+        MapSqlParameterSource params = rangeParams(accountId, from, to)
+                .addValue("categoryId", categoryId)
+                .addValue("paymentMethodId", paymentMethodId)
+                .addValue("participantId", participantId);
+        String attributes = (categoryId == null ? "" : " AND e.category_id = :categoryId")
+                + (paymentMethodId == null ? "" : " AND e.payment_method_id = :paymentMethodId")
+                + (participantId == null ? "" : " AND e.participant_id = :participantId");
+        String sql = """
+                SELECT
+                    COALESCE(SUM(CASE WHEN e.expense_date BETWEEN :from AND :to THEN e.amount ELSE 0 END), 0) AS reconciled_expenses,
+                    COALESCE(SUM(CASE WHEN e.expense_date BETWEEN :from AND :to THEN
+                        e.amount - CASE WHEN e.reconciliation_difference_treatment = 'PAYMENT_PLUS_EXCESS' THEN e.amount - rp.amount ELSE 0 END
+                        ELSE 0 END), 0) AS cash_duplicate_removed,
+                    COALESCE(SUM(CASE WHEN e.expense_date BETWEEN :from AND :to AND e.reconciliation_difference_treatment = 'PAYMENT_PLUS_EXCESS' THEN e.amount - rp.amount ELSE 0 END), 0) AS excess_paid,
+                    COALESCE(SUM(CASE WHEN e.expense_date BETWEEN :from AND :to AND e.reconciliation_difference_treatment = 'PAYMENT_ONLY' AND e.amount > rp.amount THEN e.amount - rp.amount ELSE 0 END), 0) AS record_difference,
+                    COALESCE(SUM(CASE WHEN rp.payment_date BETWEEN :from AND :to AND rp.amount > e.amount THEN rp.amount - e.amount ELSE 0 END), 0) AS payment_above_expense
+                FROM expenses e
+                JOIN debt_payments rp ON rp.account_id = e.account_id AND rp.id = e.reconciled_debt_payment_id
+                WHERE e.account_id = :accountId
+                  AND e.status = 'ACTIVE'
+                  AND e.reconciled_debt_payment_id IS NOT NULL
+                  AND rp.status = 'ACTIVE'
+                  AND (e.expense_date BETWEEN :from AND :to OR rp.payment_date BETWEEN :from AND :to)
+                """ + attributes;
+        return namedJdbcTemplate.queryForObject(sql, params, (rs, rowNum) -> new ReconciliationSummary(
+                money(rs, "reconciled_expenses"),
+                money(rs, "cash_duplicate_removed"),
+                money(rs, "excess_paid"),
+                money(rs, "record_difference"),
+                money(rs, "payment_above_expense")
+        ));
+    }
+
     private static String incomeFilter(String alias, Enum<?> status, boolean defaultActive, Long categoryId, Long participantId) {
         StringBuilder filter = new StringBuilder(alias)
                 .append(".account_id = :accountId AND ")
@@ -646,14 +702,16 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 .append(" AND dp.cashflow_treatment = '").append(cashflowTreatment).append("'")
                 .append(" AND dp.payment_date BETWEEN :from AND :to")
                 .append(" AND debt.state <> 'CANCELLED'");
+        // EF-03: a reconciled payment is attributed (participant, category, payment method) to its original expense.
+        // CASE (not COALESCE) so a reconciled expense is never replaced by the payment's/origin's attributes.
         if (participantId != null) {
-            filter.append(" AND dp.participant_id = :participantId");
+            filter.append(" AND (CASE WHEN rec.id IS NOT NULL THEN rec.participant_id ELSE dp.participant_id END) = :participantId");
         }
         if (categoryId != null) {
-            filter.append(" AND origin.category_id = :categoryId");
+            filter.append(" AND (CASE WHEN rec.id IS NOT NULL THEN rec.category_id ELSE origin.category_id END) = :categoryId");
         }
         if (paymentMethodId != null) {
-            filter.append(" AND origin.payment_method_id = :paymentMethodId");
+            filter.append(" AND (CASE WHEN rec.id IS NOT NULL THEN rec.payment_method_id ELSE origin.payment_method_id END) = :paymentMethodId");
         }
         return filter.toString();
     }
@@ -671,7 +729,12 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
         StringBuilder filter = new StringBuilder(alias)
                 .append(".account_id = :accountId AND ")
                 .append(alias)
-                .append(".expense_date BETWEEN :from AND :to");
+                .append(".expense_date BETWEEN :from AND :to")
+                // EF-03: the original expense is the conceptual representative of a reconciled operation; the expense
+                // generated from the reconciled payment is excluded to avoid counting it twice.
+                .append(" AND NOT EXISTS (SELECT 1 FROM expenses rx WHERE rx.account_id = ").append(alias)
+                .append(".account_id AND rx.reconciled_debt_payment_id = ").append(alias)
+                .append(".source_debt_payment_id AND rx.status = 'ACTIVE')");
         if (status != null) {
             filter.append(" AND ").append(alias).append(".status = :status");
         } else if (defaultActive) {

@@ -2,6 +2,7 @@ package com.easyfinance.debts.entrypoint.rest.mapper;
 
 import com.easyfinance.debts.application.command.RegisterDebtPaymentCommand;
 import com.easyfinance.debts.application.command.UpdateDebtPaymentCommand;
+import com.easyfinance.debts.entrypoint.rest.DebtPaymentReconciliationController;
 import com.easyfinance.debts.entrypoint.rest.dto.UpdateDebtPaymentRequest;
 import com.easyfinance.debts.application.response.DebtPaymentResponse;
 import com.easyfinance.debts.application.response.PageResponse;
@@ -37,7 +38,8 @@ public final class DebtPaymentRestMapper {
                 request.categoryId(),
                 request.paymentMethodId(),
                 request.expenseDescription(),
-                request.cashflowTreatment() == null ? null : DebtPaymentCashflowTreatment.valueOf(request.cashflowTreatment().name())
+                request.cashflowTreatment() == null ? null : DebtPaymentCashflowTreatment.valueOf(request.cashflowTreatment().name()),
+                request.reconcileExpense() == null ? null : DebtPaymentReconciliationController.toData(request.reconcileExpense())
         );
     }
 
@@ -66,7 +68,8 @@ public final class DebtPaymentRestMapper {
                 response.createdAt(),
                 response.updatedAt(),
                 response.hasAssociatedExpense(),
-                response.cashflowTreatment()
+                response.cashflowTreatment(),
+                response.reconciledExpenseId()
         );
     }
 

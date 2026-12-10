@@ -8,6 +8,7 @@ import com.easyfinance.budgets.application.port.in.BudgetDebtImpactPort;
 import com.easyfinance.debts.application.command.RegisterDebtPaymentCommand;
 import com.easyfinance.debts.application.port.in.GetDebtPaymentPort;
 import com.easyfinance.debts.application.port.in.ListDebtPaymentsPort;
+import com.easyfinance.debts.application.port.in.ReconcileNewDebtPaymentPort;
 import com.easyfinance.debts.application.port.in.RegisterDebtPaymentPort;
 import com.easyfinance.debts.application.port.out.DebtPaymentRepositoryPort;
 import com.easyfinance.debts.application.port.out.DebtRepositoryPort;
@@ -23,6 +24,7 @@ import com.easyfinance.debts.domain.model.DebtState;
 import com.easyfinance.expenses.application.command.CreateDebtPaymentExpenseCommand;
 import com.easyfinance.expenses.application.port.in.CreateDebtPaymentExpensePort;
 import com.easyfinance.expenses.application.port.in.DebtPaymentExpenseQueryPort;
+import com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort;
 import com.easyfinance.expenses.application.response.ExpenseResponse;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
@@ -46,6 +48,8 @@ public class DebtPaymentManagementUseCase implements
     private final BudgetDebtImpactPort budgetDebtImpactPort;
     private final CreateDebtPaymentExpensePort createDebtPaymentExpensePort;
     private final DebtPaymentExpenseQueryPort debtPaymentExpenseQueryPort;
+    private final ReconcileNewDebtPaymentPort reconcileNewDebtPaymentPort;
+    private final ExpenseReconciliationPort expenseReconciliationPort;
 
     public DebtPaymentManagementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -55,8 +59,12 @@ public class DebtPaymentManagementUseCase implements
             DebtPaymentRepositoryPort paymentRepository,
             BudgetDebtImpactPort budgetDebtImpactPort,
             CreateDebtPaymentExpensePort createDebtPaymentExpensePort,
-            DebtPaymentExpenseQueryPort debtPaymentExpenseQueryPort
+            DebtPaymentExpenseQueryPort debtPaymentExpenseQueryPort,
+            ReconcileNewDebtPaymentPort reconcileNewDebtPaymentPort,
+            ExpenseReconciliationPort expenseReconciliationPort
     ) {
+        this.reconcileNewDebtPaymentPort = reconcileNewDebtPaymentPort;
+        this.expenseReconciliationPort = expenseReconciliationPort;
         this.debtPaymentExpenseQueryPort = debtPaymentExpenseQueryPort;
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
@@ -76,6 +84,9 @@ public class DebtPaymentManagementUseCase implements
         Long assignedParticipantId = assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         Debt debt = debtRepository.findByAccountIdAndIdForUpdate(command.accountId(), command.debtId())
                 .orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
+        if (command.shouldReconcileExpense()) {
+            reconcileNewDebtPaymentPort.validateBeforeRegistration(debt, command.reconcileExpense());
+        }
         DebtPayment payment = DebtPayment.create(
                 command.accountId(),
                 command.debtId(),
@@ -114,6 +125,11 @@ public class DebtPaymentManagementUseCase implements
                     command.paymentDate()
             ));
             createdExpenseId = expense.id();
+        }
+        if (command.shouldReconcileExpense()) {
+            // Same transaction and same debt lock: if linking or auditing fails, the payment and its effects roll back.
+            // The debt state before applying the payment is used so the preview fingerprint stays comparable.
+            reconcileNewDebtPaymentPort.reconcileRegisteredPayment(currentUser, access, debt, savedPayment, command.reconcileExpense());
         }
         return new RegisterDebtPaymentResponse(toPaymentResponse(savedPayment), toDebtResponse(savedDebt), createdExpenseId);
     }
@@ -160,6 +176,20 @@ public class DebtPaymentManagementUseCase implements
      * expense (which represents a cash outflow) is contradictory. Validated before anything is persisted.
      */
     private static void validateCashflowTreatmentCompatibility(RegisterDebtPaymentCommand command) {
+        if (command.shouldReconcileExpense()) {
+            if (command.shouldCreateExpense()) {
+                throw new BusinessRuleViolationException(
+                        "DEBT_PAYMENT_RECONCILIATION_CREATE_EXPENSE_NOT_ALLOWED",
+                        "An associated expense cannot be created when reconciling the payment with an existing expense."
+                );
+            }
+            if (command.resolvedCashflowTreatment() == DebtPaymentCashflowTreatment.ALREADY_WITHHELD) {
+                throw new BusinessRuleViolationException(
+                        "DEBT_PAYMENT_RECONCILIATION_PAYMENT_NOT_CASH_OUTFLOW",
+                        "A payment already withheld from the registered income cannot be reconciled with an expense."
+                );
+            }
+        }
         if (command.resolvedCashflowTreatment() == DebtPaymentCashflowTreatment.ALREADY_WITHHELD && command.shouldCreateExpense()) {
             throw new BusinessRuleViolationException(
                     "DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED",
@@ -197,7 +227,8 @@ public class DebtPaymentManagementUseCase implements
                 payment.createdAt(),
                 payment.updatedAt(),
                 payment.id() != null && debtPaymentExpenseQueryPort.hasActiveExpenseForDebtPayment(payment.accountId(), payment.id()),
-                payment.cashflowTreatment().name()
+                payment.cashflowTreatment().name(),
+                payment.id() == null ? null : expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(ExpenseResponse::id).orElse(null)
         );
     }
 

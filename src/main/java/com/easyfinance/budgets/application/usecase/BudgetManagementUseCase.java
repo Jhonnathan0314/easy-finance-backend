@@ -552,6 +552,12 @@ public class BudgetManagementUseCase implements
         }
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public boolean hasImpactsForDebt(Long accountId, Long debtId) {
+        return impactRepository.existsByAccountIdAndDebtId(accountId, debtId);
+    }
+
     private Budget getOrCreateBudget(Long accountId, Integer year, Integer month) {
         return budgetRepository.getOrCreateMonthlyBudget(accountId, year, month, "Budget " + year + "-" + String.format("%02d", month));
     }

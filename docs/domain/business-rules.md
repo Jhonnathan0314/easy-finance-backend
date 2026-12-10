@@ -244,3 +244,6 @@ Mutual debts are outside the MVP.
 - Whether manual debts should automatically generate budget impacts.
 - Exact permissions for `ACCOUNT_MEMBER` on update operations.
 - Full recurring income templates remain a future phase; current duplication is a UX helper for event-based incomes.
+
+## Debt payment ↔ expense reconciliation (EF-03)
+See `docs/domain/debt-payment-expense-reconciliation.md`: explicit, audited and reversible link; the original expense is the conceptual representative; cash counts the payment and, optionally, the excess.

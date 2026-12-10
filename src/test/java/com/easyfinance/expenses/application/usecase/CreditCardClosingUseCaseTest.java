@@ -90,6 +90,10 @@ class CreditCardClosingUseCaseTest {
         Expense transport = expense(9L, "20000");
         when(expenseRepository.findEligibleForClosing(any(CreditCardClosingQuery.class)))
                 .thenReturn(List.of(groceries1, groceries2, transport));
+        when(expenseRepository.findEligibleForClosingForUpdate(any(CreditCardClosingQuery.class), any())).thenAnswer(invocation -> {
+            List<Long> ids = invocation.getArgument(1);
+            return List.of(groceries1, groceries2, transport).stream().filter(e -> ids.contains(e.id())).toList();
+        });
         when(getCategoryPort.getCategory(1L, 2L)).thenReturn(categoryResponse(2L, "Groceries"));
         when(getCategoryPort.getCategory(1L, 9L)).thenReturn(categoryResponse(9L, "Transport"));
 
@@ -111,6 +115,10 @@ class CreditCardClosingUseCaseTest {
         givenMemberAccess(AccountParticipantRole.ACCOUNT_ADMIN);
         givenCreditCardPaymentMethod();
         when(expenseRepository.findEligibleForClosing(any(CreditCardClosingQuery.class))).thenReturn(List.of(expense(2L, "10000")));
+        when(expenseRepository.findEligibleForClosingForUpdate(any(CreditCardClosingQuery.class), any())).thenAnswer(invocation -> {
+            List<Long> ids = invocation.getArgument(1);
+            return List.of(expense(2L, "10000")).stream().filter(e -> ids.contains(e.id())).toList();
+        });
         when(expenseRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         CreditCardClosingResultResponse result = useCase.confirmClosing(new CreditCardClosingCommand(
@@ -128,6 +136,10 @@ class CreditCardClosingUseCaseTest {
         givenCreditCardPaymentMethod();
         when(expenseRepository.findEligibleForClosing(any(CreditCardClosingQuery.class)))
                 .thenReturn(List.of(expenseWithId(11L, "10000"), expenseWithId(12L, "5000")));
+        when(expenseRepository.findEligibleForClosingForUpdate(any(CreditCardClosingQuery.class), any())).thenAnswer(invocation -> {
+            List<Long> ids = invocation.getArgument(1);
+            return List.of(expenseWithId(11L, "10000"), expenseWithId(12L, "5000")).stream().filter(e -> ids.contains(e.id())).toList();
+        });
         when(expenseRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         CreditCardClosingResultResponse result = useCase.confirmClosing(new CreditCardClosingCommand(
@@ -143,6 +155,10 @@ class CreditCardClosingUseCaseTest {
         givenCreditCardPaymentMethod();
         Expense pending = expense(2L, "10000");
         when(expenseRepository.findEligibleForClosing(any(CreditCardClosingQuery.class))).thenReturn(List.of(pending));
+        when(expenseRepository.findEligibleForClosingForUpdate(any(CreditCardClosingQuery.class), any())).thenAnswer(invocation -> {
+            List<Long> ids = invocation.getArgument(1);
+            return List.of(pending).stream().filter(e -> ids.contains(e.id())).toList();
+        });
         when(expenseRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         CreditCardClosingResultResponse result = useCase.confirmClosing(command());

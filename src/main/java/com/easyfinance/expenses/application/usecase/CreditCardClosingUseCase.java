@@ -70,9 +70,14 @@ public class CreditCardClosingUseCase implements PreviewCreditCardClosingPort, C
         CurrentUser currentUser = currentUser();
         accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), currentUser.participantId());
         validateCreditCardPaymentMethod(command.accountId(), command.paymentMethodId());
-        List<Expense> eligible = expenseRepository.findEligibleForClosing(toQuery(command)).stream()
+        CreditCardClosingQuery closingQuery = toQuery(command);
+        List<Long> candidateIds = expenseRepository.findEligibleForClosing(closingQuery).stream()
                 .filter(expense -> command.expenseIds() == null || command.expenseIds().contains(expense.id()))
+                .map(Expense::id)
                 .toList();
+        // EF-03: lock the candidates and re-check eligibility so a record reconciled (or otherwise changed)
+        // concurrently is never overwritten by a stale state change.
+        List<Expense> eligible = expenseRepository.findEligibleForClosingForUpdate(closingQuery, candidateIds);
         if (eligible.isEmpty()) {
             throw new BusinessRuleViolationException("CREDIT_CARD_CLOSING_EMPTY", "There are no expenses to close in the selected range.");
         }

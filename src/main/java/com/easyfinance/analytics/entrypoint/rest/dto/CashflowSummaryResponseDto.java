@@ -18,6 +18,8 @@ public record CashflowSummaryResponseDto(
         BigDecimal netCashflow,
         @Schema(description = "Debt payments already withheld from the registered income (cashflowTreatment=ALREADY_WITHHELD). They reduce the debt but are not subtracted again from net cash flow.")
         BigDecimal totalDebtPaymentAlreadyWithheld,
+        @Schema(description = "Informational EF-03 reconciliation figures (all non-negative, not necessarily additive). Zero when the period has no reconciliations.")
+        ReconciliationSummaryDto reconciliation,
         Instant generatedAt
 ) {
 }

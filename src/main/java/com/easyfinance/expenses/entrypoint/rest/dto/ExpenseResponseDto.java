@@ -21,6 +21,10 @@ public record ExpenseResponseDto(
         Long sourceDebtPaymentId,
         Long sourceDebtId,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Long reconciledDebtPaymentId,
+        String reconciliationDifferenceTreatment,
+        Instant reconciledAt,
+        Long reconciledBy
 ) {
 }

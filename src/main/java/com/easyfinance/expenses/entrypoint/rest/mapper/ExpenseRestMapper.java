@@ -98,7 +98,11 @@ public final class ExpenseRestMapper {
                 response.sourceDebtPaymentId(),
                 response.sourceDebtId(),
                 response.createdAt(),
-                response.updatedAt()
+                response.updatedAt(),
+                response.reconciledDebtPaymentId(),
+                response.reconciliationDifferenceTreatment(),
+                response.reconciledAt(),
+                response.reconciledBy()
         );
     }
 

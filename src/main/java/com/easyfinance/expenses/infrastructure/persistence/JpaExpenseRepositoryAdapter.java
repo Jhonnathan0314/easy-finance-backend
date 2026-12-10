@@ -14,11 +14,15 @@ import com.easyfinance.expenses.infrastructure.persistence.jpa.ExpenseSourceType
 import com.easyfinance.expenses.infrastructure.persistence.jpa.ExpenseStatusJpa;
 import com.easyfinance.expenses.infrastructure.persistence.jpa.ExpenseTypeJpa;
 import com.easyfinance.expenses.infrastructure.persistence.jpa.SpringDataExpenseRepository;
+import com.easyfinance.shared.domain.ConflictException;
 import com.easyfinance.shared.domain.NotFoundException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -84,6 +88,83 @@ public class JpaExpenseRepositoryAdapter implements ExpenseRepositoryPort {
         return repository.findAll(spec).stream().map(mapper::toDomain).toList();
     }
 
+    @Override
+    public List<Expense> findEligibleForClosingForUpdate(CreditCardClosingQuery query, List<Long> candidateIds) {
+        if (candidateIds == null || candidateIds.isEmpty()) {
+            return List.of();
+        }
+        // 1) take the row locks (ordered by id); this waits for any concurrent writer to commit.
+        repository.lockAllByAccountIdAndIdIn(query.accountId(), candidateIds);
+        // 2) re-evaluate eligibility against the now-committed state (READ COMMITTED sees concurrent commits).
+        Specification<ExpenseJpaEntity> spec = closingSpecification(query)
+                .and((root, criteriaQuery, builder) -> root.get("id").in(candidateIds));
+        return repository.findAll(spec).stream().map(mapper::toDomain).toList();
+    }
+
+    @Override
+    public Optional<Expense> findByAccountIdAndIdForUpdate(Long accountId, Long expenseId) {
+        return repository.findByAccountIdAndIdForUpdate(accountId, expenseId).map(mapper::toDomain);
+    }
+
+    @Override
+    public Optional<Expense> findByReconciledDebtPaymentId(Long accountId, Long debtPaymentId) {
+        return repository.findByAccountIdAndReconciledDebtPaymentId(accountId, debtPaymentId).map(mapper::toDomain);
+    }
+
+    @Override
+    public boolean existsReconciledByDebtId(Long accountId, Long debtId) {
+        return repository.existsReconciledByDebtId(accountId, debtId);
+    }
+
+    @Override
+    public List<Expense> findReconciliationCandidates(Long accountId, LocalDate from, LocalDate to, int limit) {
+        Specification<ExpenseJpaEntity> spec = (root, criteriaQuery, builder) -> builder.and(
+                builder.equal(root.get("accountId"), accountId),
+                builder.equal(root.get("status"), ExpenseStatusJpa.ACTIVE),
+                builder.notEqual(root.get("sourceType"), ExpenseSourceTypeJpa.DEBT_PAYMENT),
+                builder.greaterThanOrEqualTo(root.get("expenseDate"), from),
+                builder.lessThanOrEqualTo(root.get("expenseDate"), to)
+        );
+        return repository.findAll(spec, PageRequest.of(0, limit, Sort.by(Sort.Order.asc("expenseDate"), Sort.Order.asc("id"))))
+                .getContent().stream().map(mapper::toDomain).toList();
+    }
+
+    @Override
+    public Expense saveReconciliation(Expense expense) {
+        ExpenseJpaEntity entity = repository.findByAccountIdAndId(expense.accountId(), expense.id())
+                .orElseThrow(() -> new NotFoundException("EXPENSE_NOT_FOUND", "Expense was not found."));
+        mapper.copyReconciliationToEntity(expense, entity);
+        try {
+            return mapper.toDomain(repository.saveAndFlush(entity));
+        } catch (DataIntegrityViolationException ex) {
+            // Only the known reconciliation conflict is mapped to 409; any other violation keeps propagating.
+            if (violatesConstraint(ex, UNIQUE_RECONCILED_PAYMENT_CONSTRAINT)) {
+                throw new ConflictException(
+                        "DEBT_PAYMENT_ALREADY_RECONCILED",
+                        "The debt payment is already reconciled with another expense.",
+                        ex
+                );
+            }
+            throw ex;
+        }
+    }
+
+    private static final String UNIQUE_RECONCILED_PAYMENT_CONSTRAINT = "uq_expenses_reconciled_debt_payment";
+
+    private static boolean violatesConstraint(Throwable ex, String constraintName) {
+        for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+            if (cause instanceof org.hibernate.exception.ConstraintViolationException hibernate
+                    && constraintName.equalsIgnoreCase(hibernate.getConstraintName())) {
+                return true;
+            }
+            if (cause instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState())
+                    && sql.getMessage() != null && sql.getMessage().contains(constraintName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static List<ExpensePaymentStateJpa> closingSourceStates(CreditCardClosingQuery query) {
         return query.targetState() == ExpensePaymentState.IN_POCKET
                 ? List.of(ExpensePaymentStateJpa.PENDING, ExpensePaymentStateJpa.PARTIAL)
@@ -99,6 +180,7 @@ public class JpaExpenseRepositoryAdapter implements ExpenseRepositoryPort {
                     builder.equal(root.get("expenseType"), ExpenseTypeJpa.SIMPLE),
                     builder.notEqual(root.get("sourceType"), ExpenseSourceTypeJpa.DEBT_PAYMENT),
                     root.get("paymentState").in(closingSourceStates(query)),
+                    builder.isNull(root.get("reconciledDebtPaymentId")),
                     builder.greaterThanOrEqualTo(root.get("expenseDate"), query.from()),
                     builder.lessThanOrEqualTo(root.get("expenseDate"), query.to())
             );
