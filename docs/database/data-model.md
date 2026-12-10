@@ -476,3 +476,7 @@ No mutual debt tables.
 - Whether `created_by` and `updated_by` reference `users(id)` or are nullable denormalized actor ids for operational resilience. Recommended default: reference `users(id)` when possible.
 - Whether `budget_impacts.sub_budget_id` is mandatory for debt-derived impacts.
 - Exact state values for archival behavior.
+
+## V27 — expense ↔ debt payment reconciliation (EF-03)
+`expenses` adds `reconciled_debt_payment_id`, `reconciliation_difference_treatment` (`PAYMENT_ONLY|PAYMENT_PLUS_EXCESS`), `reconciled_at` (microsecond precision) and `reconciled_by` (FK `users`).
+Constraints: null-coherence of the four columns, valid treatment, composite FK `(account_id, reconciled_debt_payment_id) → debt_payments(account_id, id)` (RESTRICT), eligibility provable from the row itself (SIMPLE, MANUAL/IMPORT, no `source_debt_payment_id`, PAID, ACTIVE) and the partial unique index `uq_expenses_reconciled_debt_payment`. No derived amounts are stored; no triggers. See `docs/domain/debt-payment-expense-reconciliation.md`.

@@ -51,13 +51,15 @@ class DebtPaymentAdjustmentUseCaseTest {
     private final DebtPaymentRepositoryPort paymentRepository = mock(DebtPaymentRepositoryPort.class);
     private final BudgetDebtImpactPort budgetDebtImpactPort = mock(BudgetDebtImpactPort.class);
     private final DebtPaymentExpenseSyncPort expenseSyncPort = mock(DebtPaymentExpenseSyncPort.class);
+    private final com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort expenseReconciliationPort = mock(com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort.class);
     private final DebtPaymentAdjustmentUseCase useCase = new DebtPaymentAdjustmentUseCase(
             currentUserProvider,
             new AccountAuthorizationService(accountRepository, accountParticipantRepository),
             debtRepository,
             paymentRepository,
             budgetDebtImpactPort,
-            expenseSyncPort
+            expenseSyncPort,
+            expenseReconciliationPort
     );
 
     @BeforeEach

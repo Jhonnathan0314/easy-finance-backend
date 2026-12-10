@@ -53,9 +53,10 @@ class DebtManagementUseCaseTest {
     private final BudgetDebtImpactPort budgetDebtImpactPort = mock(BudgetDebtImpactPort.class);
     private final DebtRepositoryPort debtRepository = mock(DebtRepositoryPort.class);
     private final DebtPaymentRepositoryPort debtPaymentRepository = mock(DebtPaymentRepositoryPort.class);
+    private final com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort expenseReconciliationPort = mock(com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort.class);
     private final AccountAuthorizationService authorizationService = new AccountAuthorizationService(accountRepository, accountParticipantRepository);
     private final AssignedParticipantValidator assignedParticipantValidator = new AssignedParticipantValidator(accountParticipantRepository);
-    private final DebtManagementUseCase useCase = new DebtManagementUseCase(currentUserProvider, authorizationService, assignedParticipantValidator, expenseOriginValidationPort, budgetDebtImpactPort, debtRepository, debtPaymentRepository);
+    private final DebtManagementUseCase useCase = new DebtManagementUseCase(currentUserProvider, authorizationService, assignedParticipantValidator, expenseOriginValidationPort, budgetDebtImpactPort, debtRepository, debtPaymentRepository, expenseReconciliationPort);
 
     @BeforeEach
     void setUp() {
@@ -215,7 +216,7 @@ class DebtManagementUseCaseTest {
     @Test
     void cancelByOwnerWorks() {
         givenMemberAccess(AccountStatus.ACTIVE, 10L);
-        when(debtRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(manualDebt(5L, 10L, DebtState.ACTIVE)));
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(manualDebt(5L, 10L, DebtState.ACTIVE)));
         when(debtRepository.save(any(Debt.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         useCase.cancelDebt(1L, 5L);
@@ -224,7 +225,7 @@ class DebtManagementUseCaseTest {
     @Test
     void cancelByAdminWorksForAnotherParticipantDebt() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
-        when(debtRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(manualDebt(5L, 20L, DebtState.ACTIVE)));
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(manualDebt(5L, 20L, DebtState.ACTIVE)));
         when(debtRepository.save(any(Debt.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         useCase.cancelDebt(1L, 5L);
@@ -233,7 +234,7 @@ class DebtManagementUseCaseTest {
     @Test
     void cancelByAnotherMemberFails() {
         givenMemberAccess(AccountStatus.ACTIVE, 10L);
-        when(debtRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(manualDebt(5L, 20L, DebtState.ACTIVE)));
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(manualDebt(5L, 20L, DebtState.ACTIVE)));
 
         assertThatThrownBy(() -> useCase.cancelDebt(1L, 5L))
                 .isInstanceOfSatisfying(ForbiddenOperationException.class, ex -> assertThat(ex.code()).isEqualTo("DEBT_CANCEL_NOT_ALLOWED"));
@@ -242,7 +243,7 @@ class DebtManagementUseCaseTest {
     @Test
     void cancelDerivedDebtWithoutActivePaymentsCancelsDebtOriginExpenseAndImpacts() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
-        when(debtRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(derivedDebt(5L, 20L)));
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(derivedDebt(5L, 20L)));
         when(debtPaymentRepository.existsActiveByAccountIdAndDebtId(1L, 5L)).thenReturn(false);
         when(debtRepository.save(any(Debt.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -254,7 +255,7 @@ class DebtManagementUseCaseTest {
     @Test
     void cancelDerivedDebtWithActivePaymentsFails() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
-        when(debtRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(derivedDebt(5L, 20L)));
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(derivedDebt(5L, 20L)));
         when(debtPaymentRepository.existsActiveByAccountIdAndDebtId(1L, 5L)).thenReturn(true);
 
         assertThatThrownBy(() -> useCase.cancelDebt(1L, 5L))
@@ -267,7 +268,7 @@ class DebtManagementUseCaseTest {
     @Test
     void cancelDerivedDebtWithCancelledPaymentsOnlyIsAllowed() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
-        when(debtRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(derivedDebt(5L, 20L)));
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(derivedDebt(5L, 20L)));
         when(debtPaymentRepository.existsActiveByAccountIdAndDebtId(1L, 5L)).thenReturn(false);
         when(debtRepository.save(any(Debt.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -278,7 +279,7 @@ class DebtManagementUseCaseTest {
     @Test
     void cancelDerivedDebtRollsBackWhenOriginExpenseCancellationFails() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
-        when(debtRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(derivedDebt(5L, 20L)));
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(derivedDebt(5L, 20L)));
         when(debtPaymentRepository.existsActiveByAccountIdAndDebtId(1L, 5L)).thenReturn(false);
         doThrow(new BusinessRuleViolationException("DEBT_ORIGIN_EXPENSE_NOT_ACTIVE", "Debt origin expense is not active."))
                 .when(expenseOriginValidationPort).cancelInstallmentOrigin(1L, 99L);
@@ -290,7 +291,7 @@ class DebtManagementUseCaseTest {
     @Test
     void cancelDerivedDebtRollsBackWhenBudgetImpactCancellationFails() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
-        when(debtRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(derivedDebt(5L, 20L)));
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(derivedDebt(5L, 20L)));
         when(debtPaymentRepository.existsActiveByAccountIdAndDebtId(1L, 5L)).thenReturn(false);
         doThrow(new BusinessRuleViolationException("BUDGET_IMPACT_UPDATE_FAILED", "Debt payment could not be fully applied to budget impacts."))
                 .when(budgetDebtImpactPort).cancelActiveImpactsForDebt(1L, 5L);
@@ -303,7 +304,7 @@ class DebtManagementUseCaseTest {
     @Test
     void cancelPaidDebtFailsWithDebtNotActive() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
-        when(debtRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(manualDebt(5L, 20L, DebtState.PAID)));
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(manualDebt(5L, 20L, DebtState.PAID)));
 
         assertThatThrownBy(() -> useCase.cancelDebt(1L, 5L))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("DEBT_NOT_ACTIVE"));
@@ -312,7 +313,7 @@ class DebtManagementUseCaseTest {
     @Test
     void cancelCancelledDebtFailsWithAlreadyCancelled() {
         givenAdminAccess(AccountStatus.ACTIVE, 10L);
-        when(debtRepository.findByAccountIdAndId(1L, 5L)).thenReturn(Optional.of(manualDebt(5L, 20L, DebtState.CANCELLED)));
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(manualDebt(5L, 20L, DebtState.CANCELLED)));
 
         assertThatThrownBy(() -> useCase.cancelDebt(1L, 5L))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("DEBT_ALREADY_CANCELLED"));

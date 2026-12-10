@@ -206,7 +206,7 @@ public class ExpenseManagementUseCase implements
     public ExpenseResponse updateExpense(UpdateExpenseCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
-        Expense expense = findExpense(command.accountId(), command.expenseId());
+        Expense expense = findExpenseForUpdate(command.accountId(), command.expenseId());
         expense.ensureActive();
         ensureSimpleExpenseLifecycleOperation(expense, "INSTALLMENT_EXPENSE_UPDATE_NOT_ALLOWED", "Installment expense update is not available in this phase.");
         ensureNotDebtPaymentOrigin(expense, "EXPENSE_DEBT_PAYMENT_UPDATE_NOT_ALLOWED", "Expense originated from a debt payment and must be managed from the associated debt.");
@@ -233,8 +233,9 @@ public class ExpenseManagementUseCase implements
     public ExpenseResponse duplicateExpense(DuplicateExpenseCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
-        Expense source = findExpense(command.accountId(), command.expenseId());
+        Expense source = findExpenseForUpdate(command.accountId(), command.expenseId());
         ensureCanMutate(source, access, currentUser.participantId(), "EXPENSE_DUPLICATE_NOT_ALLOWED");
+        source.ensureNotReconciled("EXPENSE_RECONCILED_DUPLICATE_NOT_ALLOWED", "A reconciled expense cannot be duplicated. Unlink the reconciliation first.");
         if (source.status() != ExpenseStatus.ACTIVE) {
             throw new BusinessRuleViolationException("EXPENSE_DUPLICATE_NOT_ALLOWED", "Only active expenses can be duplicated.");
         }
@@ -261,7 +262,7 @@ public class ExpenseManagementUseCase implements
     public void cancelExpense(Long accountId, Long expenseId) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
-        Expense expense = findExpense(accountId, expenseId);
+        Expense expense = findExpenseForUpdate(accountId, expenseId);
         expense.ensureActive();
         ensureSimpleExpenseLifecycleOperation(expense, "INSTALLMENT_EXPENSE_CANCEL_NOT_ALLOWED", "Installment expense cancellation is not available in this phase.");
         ensureNotDebtPaymentOrigin(expense, "EXPENSE_DEBT_PAYMENT_CANCEL_NOT_ALLOWED", "Expense originated from a debt payment and must be managed from the associated debt.");
@@ -281,6 +282,12 @@ public class ExpenseManagementUseCase implements
 
     private Expense findExpense(Long accountId, Long expenseId) {
         return expenseRepository.findByAccountIdAndId(accountId, expenseId)
+                .orElseThrow(() -> new NotFoundException("EXPENSE_NOT_FOUND", "Expense was not found."));
+    }
+
+    /** Row lock first, reconciliation checked afterwards: a concurrent reconcile/unlink is serialized with this write. */
+    private Expense findExpenseForUpdate(Long accountId, Long expenseId) {
+        return expenseRepository.findByAccountIdAndIdForUpdate(accountId, expenseId)
                 .orElseThrow(() -> new NotFoundException("EXPENSE_NOT_FOUND", "Expense was not found."));
     }
 
@@ -366,7 +373,11 @@ public class ExpenseManagementUseCase implements
                 expense.sourceDebtPaymentId(),
                 expense.sourceDebtId(),
                 expense.createdAt(),
-                expense.updatedAt()
+                expense.updatedAt(),
+                expense.reconciliation() == null ? null : expense.reconciliation().debtPaymentId(),
+                expense.reconciliation() == null ? null : expense.reconciliation().differenceTreatment().name(),
+                expense.reconciliation() == null ? null : expense.reconciliation().reconciledAt(),
+                expense.reconciliation() == null ? null : expense.reconciliation().reconciledBy()
         );
     }
 }

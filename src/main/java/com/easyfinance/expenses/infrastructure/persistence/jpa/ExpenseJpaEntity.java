@@ -67,6 +67,19 @@ public class ExpenseJpaEntity extends AuditableJpaEntity {
     @Column(name = "source_debt_id")
     private Long sourceDebtId;
 
+    @Column(name = "reconciled_debt_payment_id")
+    private Long reconciledDebtPaymentId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "reconciliation_difference_treatment", length = 30)
+    private ReconciliationDifferenceTreatmentJpa reconciliationDifferenceTreatment;
+
+    @Column(name = "reconciled_at")
+    private java.time.Instant reconciledAt;
+
+    @Column(name = "reconciled_by")
+    private Long reconciledBy;
+
     public Long getId() {
         return id;
     }
@@ -185,5 +198,37 @@ public class ExpenseJpaEntity extends AuditableJpaEntity {
 
     public void setSourceDebtId(Long sourceDebtId) {
         this.sourceDebtId = sourceDebtId;
+    }
+
+    public Long getReconciledDebtPaymentId() {
+        return reconciledDebtPaymentId;
+    }
+
+    public void setReconciledDebtPaymentId(Long reconciledDebtPaymentId) {
+        this.reconciledDebtPaymentId = reconciledDebtPaymentId;
+    }
+
+    public ReconciliationDifferenceTreatmentJpa getReconciliationDifferenceTreatment() {
+        return reconciliationDifferenceTreatment;
+    }
+
+    public void setReconciliationDifferenceTreatment(ReconciliationDifferenceTreatmentJpa reconciliationDifferenceTreatment) {
+        this.reconciliationDifferenceTreatment = reconciliationDifferenceTreatment;
+    }
+
+    public java.time.Instant getReconciledAt() {
+        return reconciledAt;
+    }
+
+    public void setReconciledAt(java.time.Instant reconciledAt) {
+        this.reconciledAt = reconciledAt;
+    }
+
+    public Long getReconciledBy() {
+        return reconciledBy;
+    }
+
+    public void setReconciledBy(Long reconciledBy) {
+        this.reconciledBy = reconciledBy;
     }
 }

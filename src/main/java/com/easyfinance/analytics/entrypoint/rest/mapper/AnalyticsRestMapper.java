@@ -1,6 +1,8 @@
 package com.easyfinance.analytics.entrypoint.rest.mapper;
 
 import com.easyfinance.analytics.application.response.BudgetSummaryResponse;
+import com.easyfinance.analytics.application.response.ReconciliationSummary;
+import com.easyfinance.analytics.entrypoint.rest.dto.ReconciliationSummaryDto;
 import com.easyfinance.analytics.application.response.BudgetVsExpensesByCategoryResponse;
 import com.easyfinance.analytics.application.response.BudgetVsExpensesCategoryItem;
 import com.easyfinance.analytics.application.response.CashflowItem;
@@ -54,6 +56,7 @@ public final class AnalyticsRestMapper {
                 response.budgetExpected(),
                 response.budgetPaid(),
                 response.budgetPending(),
+                toDto(response.reconciliation()),
                 response.generatedAt()
         );
     }
@@ -129,6 +132,7 @@ public final class AnalyticsRestMapper {
                 response.totalOutflow(),
                 response.netCashflow(),
                 response.totalDebtPaymentAlreadyWithheld(),
+                toDto(response.reconciliation()),
                 response.generatedAt()
         );
     }
@@ -206,5 +210,11 @@ public final class AnalyticsRestMapper {
                 item.remainingAmount(),
                 item.executionPercentage()
         );
+    }
+
+    public static ReconciliationSummaryDto toDto(ReconciliationSummary summary) {
+        ReconciliationSummary value = summary == null ? ReconciliationSummary.empty() : summary;
+        return new ReconciliationSummaryDto(value.reconciledExpensesAmount(), value.cashDuplicateRemovedAmount(), value.excessPaidAmount(),
+                value.recordDifferenceAmount(), value.paymentAboveExpenseAmount());
     }
 }

@@ -1,6 +1,7 @@
 package com.easyfinance.shared.infrastructure.error;
 
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
+import com.easyfinance.shared.domain.ConflictException;
 import com.easyfinance.shared.domain.ForbiddenOperationException;
 import com.easyfinance.shared.domain.NotFoundException;
 import com.easyfinance.shared.domain.UnauthorizedOperationException;
@@ -81,6 +82,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessRuleViolationException.class)
     public ResponseEntity<ApiErrorResponse> handleBusinessRule(BusinessRuleViolationException ex, HttpServletRequest request) {
         return build(HttpStatus.UNPROCESSABLE_ENTITY, ex.code(), ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<ApiErrorResponse> handleConflict(ConflictException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, ex.code(), ex.getMessage(), request, List.of());
     }
 
     @ExceptionHandler(NotFoundException.class)

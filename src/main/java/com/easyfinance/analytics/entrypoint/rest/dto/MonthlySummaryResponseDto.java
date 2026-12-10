@@ -21,6 +21,8 @@ public record MonthlySummaryResponseDto(
         BigDecimal budgetExpected,
         BigDecimal budgetPaid,
         BigDecimal budgetPending,
+        @Schema(description = "Informational EF-03 reconciliation figures (all non-negative, not necessarily additive). Zero when the period has no reconciliations.")
+        ReconciliationSummaryDto reconciliation,
         Instant generatedAt
 ) {
 }

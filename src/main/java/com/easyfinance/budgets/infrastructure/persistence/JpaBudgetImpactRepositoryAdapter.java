@@ -41,6 +41,11 @@ public class JpaBudgetImpactRepositoryAdapter implements BudgetImpactRepositoryP
     }
 
     @Override
+    public boolean existsByAccountIdAndDebtId(Long accountId, Long debtId) {
+        return repository.existsByAccountIdAndDebtId(accountId, debtId);
+    }
+
+    @Override
     public List<BudgetImpact> findByAccountIdAndBudgetId(Long accountId, Long budgetId) {
         return repository.findByAccountIdAndBudgetIdOrderByPeriodYearAscPeriodMonthAscIdAsc(accountId, budgetId).stream().map(mapper::toDomain).toList();
     }

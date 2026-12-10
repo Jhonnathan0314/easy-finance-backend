@@ -26,6 +26,7 @@ public final class Expense {
     private final Long sourceDebtId;
     private final Instant createdAt;
     private final Instant updatedAt;
+    private final ExpenseReconciliation reconciliation;
 
     private Expense(
             Long id,
@@ -45,6 +46,28 @@ public final class Expense {
             Instant createdAt,
             Instant updatedAt
     ) {
+        this(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, paymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, null);
+    }
+
+    private Expense(
+            Long id,
+            Long accountId,
+            Long categoryId,
+            Long paymentMethodId,
+            Long participantId,
+            String description,
+            Money amount,
+            LocalDate expenseDate,
+            ExpensePaymentState paymentState,
+            ExpenseStatus status,
+            ExpenseType expenseType,
+            ExpenseSourceType sourceType,
+            Long sourceDebtPaymentId,
+            Long sourceDebtId,
+            Instant createdAt,
+            Instant updatedAt,
+            ExpenseReconciliation reconciliation
+    ) {
         this.id = id;
         this.accountId = requireId(accountId, "EXPENSE_ACCOUNT_REQUIRED", "Account id is required.");
         this.categoryId = requireId(categoryId, "EXPENSE_CATEGORY_REQUIRED", "Category id is required.");
@@ -61,6 +84,7 @@ public final class Expense {
         this.sourceDebtId = sourceDebtId;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
+        this.reconciliation = reconciliation;
         validateSourceConsistency();
     }
 
@@ -217,6 +241,28 @@ public final class Expense {
             ExpensePaymentState paymentState,
             ExpenseStatus status,
             ExpenseType expenseType,
+            ExpenseSourceType sourceType,
+            Long sourceDebtPaymentId,
+            Long sourceDebtId,
+            Instant createdAt,
+            Instant updatedAt,
+            ExpenseReconciliation reconciliation
+    ) {
+        return new Expense(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, paymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, reconciliation);
+    }
+
+    public static Expense restore(
+            Long id,
+            Long accountId,
+            Long categoryId,
+            Long paymentMethodId,
+            Long participantId,
+            String description,
+            Money amount,
+            LocalDate expenseDate,
+            ExpensePaymentState paymentState,
+            ExpenseStatus status,
+            ExpenseType expenseType,
             Instant createdAt,
             Instant updatedAt
     ) {
@@ -225,12 +271,19 @@ public final class Expense {
 
     public Expense update(Long categoryId, Long paymentMethodId, Long participantId, String description, Money amount, LocalDate expenseDate, ExpensePaymentState paymentState) {
         ensureActive();
-        return new Expense(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, paymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt);
+        if (reconciliation != null && changesFinancialData(categoryId, paymentMethodId, participantId, amount, expenseDate, paymentState)) {
+            throw new BusinessRuleViolationException(
+                    "EXPENSE_RECONCILED_FINANCIAL_EDIT_NOT_ALLOWED",
+                    "Expense is reconciled with a debt payment. Unlink the reconciliation before changing its financial data."
+            );
+        }
+        return new Expense(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, paymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, reconciliation);
     }
 
     public Expense cancel() {
         ensureActive();
-        return new Expense(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, paymentState, ExpenseStatus.CANCELLED, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt);
+        ensureNotReconciled("EXPENSE_RECONCILED_CANCEL_NOT_ALLOWED", "Expense is reconciled with a debt payment. Unlink the reconciliation before cancelling it.");
+        return new Expense(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, paymentState, ExpenseStatus.CANCELLED, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, reconciliation);
     }
 
     public Expense changePaymentState(ExpensePaymentState newPaymentState) {
@@ -238,7 +291,63 @@ public final class Expense {
         if (newPaymentState == null) {
             throw new BusinessRuleViolationException("EXPENSE_PAYMENT_STATE_REQUIRED", "Expense payment state is required.");
         }
-        return new Expense(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, newPaymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt);
+        if (reconciliation != null && newPaymentState != paymentState) {
+            throw new BusinessRuleViolationException(
+                    "EXPENSE_RECONCILED_FINANCIAL_EDIT_NOT_ALLOWED",
+                    "Expense is reconciled with a debt payment. Unlink the reconciliation before changing its payment state."
+            );
+        }
+        return new Expense(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, newPaymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, reconciliation);
+    }
+
+    private boolean changesFinancialData(Long newCategoryId, Long newPaymentMethodId, Long newParticipantId, Money newAmount, LocalDate newExpenseDate, ExpensePaymentState newPaymentState) {
+        return !java.util.Objects.equals(categoryId, newCategoryId)
+                || !java.util.Objects.equals(paymentMethodId, newPaymentMethodId)
+                || !java.util.Objects.equals(participantId, newParticipantId)
+                || amount == null || newAmount == null || amount.amount().compareTo(newAmount.amount()) != 0 || amount.currency() != newAmount.currency()
+                || !java.util.Objects.equals(expenseDate, newExpenseDate)
+                || (newPaymentState != null && newPaymentState != paymentState);
+    }
+
+    public void ensureNotReconciled(String code, String message) {
+        if (reconciliation != null) {
+            throw new BusinessRuleViolationException(code, message);
+        }
+    }
+
+    /** Eligibility that depends only on the expense itself (EF-03). Returns the first blocking reason code or null. */
+    public String reconciliationBlockingReason() {
+        if (status != ExpenseStatus.ACTIVE) {
+            return "EXPENSE_RECONCILIATION_EXPENSE_NOT_ACTIVE";
+        }
+        if (expenseType != ExpenseType.SIMPLE) {
+            return "EXPENSE_RECONCILIATION_EXPENSE_NOT_SIMPLE";
+        }
+        if (sourceType != ExpenseSourceType.MANUAL && sourceType != ExpenseSourceType.IMPORT) {
+            return "EXPENSE_RECONCILIATION_EXPENSE_ORIGIN_NOT_ALLOWED";
+        }
+        if (paymentState != ExpensePaymentState.PAID) {
+            return "EXPENSE_RECONCILIATION_EXPENSE_NOT_PAID";
+        }
+        if (reconciliation != null) {
+            return "EXPENSE_ALREADY_RECONCILED";
+        }
+        return null;
+    }
+
+    public Expense reconcile(ExpenseReconciliation newReconciliation) {
+        String blocking = reconciliationBlockingReason();
+        if (blocking != null) {
+            throw new BusinessRuleViolationException(blocking, "Expense cannot be reconciled with a debt payment.");
+        }
+        if (newReconciliation == null) {
+            throw new BusinessRuleViolationException("EXPENSE_RECONCILIATION_REQUIRED", "Reconciliation data is required.");
+        }
+        return new Expense(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, paymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, newReconciliation);
+    }
+
+    public Expense unreconcile() {
+        return new Expense(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, paymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, null);
     }
 
     public void ensureActive() {
@@ -292,6 +401,14 @@ public final class Expense {
 
     public ExpenseType expenseType() {
         return expenseType;
+    }
+
+    public ExpenseReconciliation reconciliation() {
+        return reconciliation;
+    }
+
+    public boolean isReconciled() {
+        return reconciliation != null;
     }
 
     public ExpenseSourceType sourceType() {

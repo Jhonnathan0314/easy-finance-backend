@@ -16,6 +16,7 @@ import com.easyfinance.debts.domain.model.DebtPayment;
 import com.easyfinance.debts.domain.model.DebtPaymentStatus;
 import com.easyfinance.debts.domain.model.DebtState;
 import com.easyfinance.expenses.application.port.in.DebtPaymentExpenseSyncPort;
+import com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
@@ -37,6 +38,7 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     private final DebtPaymentRepositoryPort paymentRepository;
     private final BudgetDebtImpactPort budgetDebtImpactPort;
     private final DebtPaymentExpenseSyncPort debtPaymentExpenseSyncPort;
+    private final ExpenseReconciliationPort expenseReconciliationPort;
 
     public DebtPaymentAdjustmentUseCase(
             CurrentUserProvider currentUserProvider,
@@ -44,8 +46,10 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
             DebtRepositoryPort debtRepository,
             DebtPaymentRepositoryPort paymentRepository,
             BudgetDebtImpactPort budgetDebtImpactPort,
-            DebtPaymentExpenseSyncPort debtPaymentExpenseSyncPort
+            DebtPaymentExpenseSyncPort debtPaymentExpenseSyncPort,
+            ExpenseReconciliationPort expenseReconciliationPort
     ) {
+        this.expenseReconciliationPort = expenseReconciliationPort;
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
         this.debtRepository = debtRepository;
@@ -59,6 +63,9 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     public RegisterDebtPaymentResponse updateDebtPayment(UpdateDebtPaymentCommand command) {
         Debt debt = lockDebtForAdjustment(command.accountId(), command.debtId());
         DebtPayment payment = requireAdjustablePayment(command.accountId(), command.debtId(), command.paymentId());
+        if (expenseReconciliationPort.findByPayment(command.accountId(), command.paymentId()).isPresent()) {
+            return updateReconciledPaymentNotes(debt, payment, command);
+        }
         requireRevertible(debt);
 
         Debt reverted = revert(debt, payment);
@@ -95,12 +102,39 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     public void cancelDebtPayment(Long accountId, Long debtId, Long paymentId) {
         Debt debt = lockDebtForAdjustment(accountId, debtId);
         DebtPayment payment = requireAdjustablePayment(accountId, debtId, paymentId);
+        if (expenseReconciliationPort.findByPayment(accountId, paymentId).isPresent()) {
+            throw new BusinessRuleViolationException(
+                    "DEBT_PAYMENT_RECONCILED_CANCEL_NOT_ALLOWED",
+                    "The debt payment is reconciled with an expense. Unlink the reconciliation before cancelling it."
+            );
+        }
         requireRevertible(debt);
 
         Debt reverted = revert(debt, payment);
         paymentRepository.save(payment.cancel());
         debtRepository.save(reverted);
         debtPaymentExpenseSyncPort.cancelExpenseForDebtPayment(accountId, paymentId);
+    }
+
+    /**
+     * A reconciled payment supports the reconciliation (amounts, split, type and date are part of what the user
+     * confirmed), so only its notes may change. Any other difference is rejected: unlink first.
+     */
+    private RegisterDebtPaymentResponse updateReconciledPaymentNotes(Debt debt, DebtPayment payment, UpdateDebtPaymentCommand command) {
+        boolean sameFinancialData = payment.paymentType() == command.paymentType()
+                && payment.capitalAmount().amount().compareTo(command.capitalAmount().amount()) == 0
+                && payment.interestAmount().amount().compareTo(command.interestAmount().amount()) == 0
+                && payment.paymentDate().equals(command.paymentDate());
+        if (!sameFinancialData) {
+            throw new BusinessRuleViolationException(
+                    "DEBT_PAYMENT_RECONCILED_FINANCIAL_EDIT_NOT_ALLOWED",
+                    "The debt payment is reconciled with an expense. Unlink the reconciliation before changing its financial data."
+            );
+        }
+        DebtPayment saved = paymentRepository.save(payment.update(
+                payment.paymentType(), payment.capitalAmount(), payment.interestAmount(), payment.paymentDate(), command.notes()
+        ));
+        return new RegisterDebtPaymentResponse(toPaymentResponse(saved), toDebtResponse(debt));
     }
 
     private Debt revert(Debt debt, DebtPayment payment) {
@@ -162,7 +196,8 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
                 payment.createdAt(),
                 payment.updatedAt(),
                 false,
-                payment.cashflowTreatment().name()
+                payment.cashflowTreatment().name(),
+                payment.id() == null ? null : expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(com.easyfinance.expenses.application.response.ExpenseResponse::id).orElse(null)
         );
     }
 

@@ -18,7 +18,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Verifies that springdoc publishes the EF-02 contract additions (fields, allowed values, default). */
+/** Verifies that springdoc publishes the EF-02 and EF-03 contract additions (paths, DTOs, fields, allowed values). */
 @SpringBootTest(classes = EasyFinanceApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 @Testcontainers
@@ -57,5 +57,54 @@ class OpenApiContractIT {
         assertThat(schemas.path("MonthlySummaryResponseDto").path("properties").path("netCashBalance").toString()).contains("NOT a real bank balance");
         assertThat(schemas.path("MonthlySummaryResponseDto").path("properties").path("netBalance").toString()).contains("ALL active expenses");
         assertThat(schemas.path("CashflowSummaryResponseDto").path("properties").path("totalDebtPaymentAlreadyWithheld").toString()).contains("already withheld");
+    }
+
+    @Test
+    void publishesReconciliationContract() throws Exception {
+        JsonNode root = new ObjectMapper().readTree(HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v3/api-docs")).build(), HttpResponse.BodyHandlers.ofString()).body());
+        JsonNode paths = root.path("paths");
+        JsonNode schemas = root.path("components").path("schemas");
+        String base = "/api/v1/accounts/{accountId}/debts/{debtId}/payments";
+        assertThat(paths.path(base + "/{paymentId}/reconciliation-candidates").path("get").isMissingNode()).isFalse();
+        assertThat(paths.path(base + "/reconciliation-candidates").path("get").isMissingNode()).isFalse();
+        assertThat(paths.path(base + "/{paymentId}/reconciliation-preview").path("post").isMissingNode()).isFalse();
+        assertThat(paths.path(base + "/reconciliation-preview").path("post").isMissingNode()).isFalse();
+        assertThat(paths.path(base + "/duplicate-check").path("get").isMissingNode()).isFalse();
+        assertThat(paths.path(base + "/{paymentId}/reconciled-expense").path("put").isMissingNode()).isFalse();
+        assertThat(paths.path(base + "/{paymentId}/reconciled-expense").path("get").isMissingNode()).isFalse();
+        JsonNode unlink = paths.path(base + "/{paymentId}/reconciled-expense/unlink").path("post");
+        assertThat(unlink.path("responses").has("204")).isTrue();
+        assertThat(paths.path(base + "/reconciliation-candidates").path("get").path("parameters").toString())
+                .contains("paymentDate").contains("capitalAmount").contains("interestAmount").contains("from").contains("to");
+
+        // responses are DTOs, never application records
+        assertThat(paths.path(base + "/{paymentId}/reconciliation-candidates").path("get").path("responses").path("200").toString()).contains("ReconciliationCandidatesResponseDto");
+        assertThat(paths.path(base + "/{paymentId}/reconciliation-preview").path("post").path("responses").path("200").toString()).contains("ReconciliationPreviewResponseDto");
+        assertThat(paths.path(base + "/{paymentId}/reconciled-expense").path("put").path("responses").path("200").toString()).contains("DebtPaymentReconciliationResponseDto");
+        assertThat(paths.path(base + "/duplicate-check").path("get").path("responses").path("200").toString()).contains("ReconciliationDuplicateCheckResponseDto");
+
+        JsonNode reconcile = schemas.path("ReconcileExpenseRequestDto");
+        assertThat(reconcile.path("required").toString()).contains("expenseId").contains("previewFingerprint");
+        assertThat(reconcile.path("properties").path("differenceTreatment").toString()).contains("PAYMENT_ONLY").contains("PAYMENT_PLUS_EXCESS");
+        assertThat(reconcile.path("properties").path("reason").path("description").asText()).contains("trimmed").contains("5 to 500");
+        JsonNode unlinkRequest = schemas.path("UnlinkReconciliationRequest");
+        assertThat(unlinkRequest.path("required").toString()).contains("expenseId").contains("reconciledAt");
+        assertThat(schemas.path("ReconciliationPreviewResponseDto").path("properties").has("previewFingerprint")).isTrue();
+        assertThat(schemas.path("ReconciliationPreviewResponseDto").path("properties").path("allowedTreatments").toString()).contains("PAYMENT_PLUS_EXCESS");
+        assertThat(schemas.path("ReconciliationCandidatesResponseDto").path("description").toString()).contains("never a confirmed duplicate");
+        assertThat(schemas.has("ReconciliationExpenseDto")).isTrue();
+        assertThat(schemas.path("RegisterDebtPaymentRequest").path("properties").has("reconcileExpense")).isTrue();
+        assertThat(schemas.path("RegisterDebtPaymentRequest").path("required").toString()).doesNotContain("reconcileExpense");
+        assertThat(schemas.path("DebtPaymentResponseDto").path("properties").has("reconciledExpenseId")).isTrue();
+        assertThat(schemas.path("ExpenseResponseDto").path("properties").has("reconciledDebtPaymentId")).isTrue();
+
+        JsonNode summary = schemas.path("ReconciliationSummaryDto").path("properties");
+        for (String field : new String[]{"reconciledExpensesAmount", "cashDuplicateRemovedAmount", "excessPaidAmount", "recordDifferenceAmount", "paymentAboveExpenseAmount"}) {
+            assertThat(summary.path(field).path("description").asText()).as(field).isNotBlank();
+        }
+        assertThat(summary.has("reconciliationDifferenceAmount")).isFalse();
+        assertThat(schemas.path("ReconciliationSummaryDto").path("description").asText()).contains("NOT").contains("necessarily additive");
+        assertThat(schemas.path("MonthlySummaryResponseDto").path("properties").path("reconciliation").toString()).contains("ReconciliationSummaryDto");
+        assertThat(schemas.path("CashflowSummaryResponseDto").path("properties").path("reconciliation").toString()).contains("ReconciliationSummaryDto");
     }
 }

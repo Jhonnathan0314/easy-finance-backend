@@ -21,6 +21,7 @@ import com.easyfinance.debts.application.response.DebtResponse;
 import com.easyfinance.debts.application.response.PageResponse;
 import com.easyfinance.debts.domain.model.Debt;
 import com.easyfinance.debts.domain.model.DebtSourceType;
+import com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
 import com.easyfinance.shared.application.CurrentUserProvider;
@@ -45,6 +46,7 @@ public class DebtManagementUseCase implements
     private final BudgetDebtImpactPort budgetDebtImpactPort;
     private final DebtRepositoryPort debtRepository;
     private final DebtPaymentRepositoryPort debtPaymentRepository;
+    private final ExpenseReconciliationPort expenseReconciliationPort;
 
     public DebtManagementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -53,8 +55,10 @@ public class DebtManagementUseCase implements
             ExpenseOriginValidationPort expenseOriginValidationPort,
             BudgetDebtImpactPort budgetDebtImpactPort,
             DebtRepositoryPort debtRepository,
-            DebtPaymentRepositoryPort debtPaymentRepository
+            DebtPaymentRepositoryPort debtPaymentRepository,
+            ExpenseReconciliationPort expenseReconciliationPort
     ) {
+        this.expenseReconciliationPort = expenseReconciliationPort;
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
         this.assignedParticipantValidator = assignedParticipantValidator;
@@ -147,9 +151,17 @@ public class DebtManagementUseCase implements
     public void cancelDebt(Long accountId, Long debtId) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
-        Debt debt = findDebt(accountId, debtId);
+        // Debt row lock first (same order as every reconciliation operation), then check the reconciliations.
+        Debt debt = debtRepository.findByAccountIdAndIdForUpdate(accountId, debtId)
+                .orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
         debt.ensureActive();
         ensureCanCancel(debt, access, currentUser.participantId());
+        if (expenseReconciliationPort.existsForDebt(accountId, debtId)) {
+            throw new BusinessRuleViolationException(
+                    "DEBT_RECONCILED_CANCEL_NOT_ALLOWED",
+                    "The debt has payments reconciled with expenses. Unlink the reconciliations before cancelling the debt."
+            );
+        }
         if (debt.sourceType() == DebtSourceType.INSTALLMENT_EXPENSE) {
             cancelDerivedDebt(accountId, debt);
             return;

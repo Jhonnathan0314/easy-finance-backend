@@ -12,6 +12,7 @@ import com.easyfinance.debts.domain.model.DebtPaymentCashflowTreatment;
 import com.easyfinance.debts.domain.model.DebtPaymentStatus;
 import com.easyfinance.debts.domain.model.DebtState;
 import com.easyfinance.expenses.application.port.in.DebtPaymentExpenseQueryPort;
+import com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.application.audit.AuditEvent;
@@ -43,6 +44,7 @@ public class DebtPaymentCashflowTreatmentUseCase implements ReclassifyDebtPaymen
     private final DebtPaymentRepositoryPort paymentRepository;
     private final DebtPaymentExpenseQueryPort debtPaymentExpenseQueryPort;
     private final AuditEventPort auditEventPort;
+    private final ExpenseReconciliationPort expenseReconciliationPort;
 
     public DebtPaymentCashflowTreatmentUseCase(
             CurrentUserProvider currentUserProvider,
@@ -50,8 +52,10 @@ public class DebtPaymentCashflowTreatmentUseCase implements ReclassifyDebtPaymen
             DebtRepositoryPort debtRepository,
             DebtPaymentRepositoryPort paymentRepository,
             DebtPaymentExpenseQueryPort debtPaymentExpenseQueryPort,
-            AuditEventPort auditEventPort
+            AuditEventPort auditEventPort,
+            ExpenseReconciliationPort expenseReconciliationPort
     ) {
+        this.expenseReconciliationPort = expenseReconciliationPort;
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
         this.debtRepository = debtRepository;
@@ -86,6 +90,13 @@ public class DebtPaymentCashflowTreatmentUseCase implements ReclassifyDebtPaymen
         DebtPaymentCashflowTreatment requested = command.cashflowTreatment();
         if (previous == requested) {
             return toResponse(payment, hasActiveExpense);
+        }
+        if (requested == DebtPaymentCashflowTreatment.ALREADY_WITHHELD
+                && expenseReconciliationPort.findByPayment(command.accountId(), payment.id()).isPresent()) {
+            throw new BusinessRuleViolationException(
+                    "DEBT_PAYMENT_RECONCILED_CASHFLOW_TREATMENT_NOT_ALLOWED",
+                    "A payment reconciled with an expense cannot be marked as already withheld. Unlink the reconciliation first."
+            );
         }
         if (requested == DebtPaymentCashflowTreatment.ALREADY_WITHHELD && hasActiveExpense) {
             throw new BusinessRuleViolationException(
@@ -131,12 +142,13 @@ public class DebtPaymentCashflowTreatmentUseCase implements ReclassifyDebtPaymen
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
     }
 
-    private static DebtPaymentResponse toResponse(DebtPayment payment, boolean hasAssociatedExpense) {
+    private DebtPaymentResponse toResponse(DebtPayment payment, boolean hasAssociatedExpense) {
         return new DebtPaymentResponse(
                 payment.id(), payment.accountId(), payment.debtId(), payment.participantId(), payment.paymentType().name(),
                 payment.amount().amount(), payment.capitalAmount().amount(), payment.interestAmount().amount(),
                 payment.amount().currency().name(), payment.paymentDate(), payment.notes(), payment.status().name(),
-                payment.createdAt(), payment.updatedAt(), hasAssociatedExpense, payment.cashflowTreatment().name()
+                payment.createdAt(), payment.updatedAt(), hasAssociatedExpense, payment.cashflowTreatment().name(),
+                expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(com.easyfinance.expenses.application.response.ExpenseResponse::id).orElse(null)
         );
     }
 }

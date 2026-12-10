@@ -62,9 +62,11 @@ class DebtPaymentManagementUseCaseTest {
     private final BudgetDebtImpactPort budgetDebtImpactPort = mock(BudgetDebtImpactPort.class);
     private final CreateDebtPaymentExpensePort createDebtPaymentExpensePort = mock(CreateDebtPaymentExpensePort.class);
     private final DebtPaymentExpenseQueryPort debtPaymentExpenseQueryPort = mock(DebtPaymentExpenseQueryPort.class);
+    private final com.easyfinance.debts.application.port.in.ReconcileNewDebtPaymentPort reconcileNewDebtPaymentPort = mock(com.easyfinance.debts.application.port.in.ReconcileNewDebtPaymentPort.class);
+    private final com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort expenseReconciliationPort = mock(com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort.class);
     private final AccountAuthorizationService authorizationService = new AccountAuthorizationService(accountRepository, accountParticipantRepository);
     private final AssignedParticipantValidator assignedParticipantValidator = new AssignedParticipantValidator(accountParticipantRepository);
-    private final DebtPaymentManagementUseCase useCase = new DebtPaymentManagementUseCase(currentUserProvider, authorizationService, assignedParticipantValidator, debtRepository, paymentRepository, budgetDebtImpactPort, createDebtPaymentExpensePort, debtPaymentExpenseQueryPort);
+    private final DebtPaymentManagementUseCase useCase = new DebtPaymentManagementUseCase(currentUserProvider, authorizationService, assignedParticipantValidator, debtRepository, paymentRepository, budgetDebtImpactPort, createDebtPaymentExpensePort, debtPaymentExpenseQueryPort, reconcileNewDebtPaymentPort, expenseReconciliationPort);
 
     @BeforeEach
     void setUp() {
