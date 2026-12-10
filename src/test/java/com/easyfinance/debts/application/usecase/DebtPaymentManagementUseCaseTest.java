@@ -17,6 +17,7 @@ import com.easyfinance.debts.application.query.ListDebtPaymentsQuery;
 import com.easyfinance.debts.application.response.PageResponse;
 import com.easyfinance.debts.domain.model.Debt;
 import com.easyfinance.debts.domain.model.DebtPayment;
+import com.easyfinance.debts.domain.model.DebtPaymentCashflowTreatment;
 import com.easyfinance.debts.domain.model.DebtPaymentStatus;
 import com.easyfinance.debts.domain.model.DebtPaymentType;
 import com.easyfinance.debts.domain.model.DebtSourceType;
@@ -437,6 +438,96 @@ class DebtPaymentManagementUseCaseTest {
                 .isInstanceOfSatisfying(NotFoundException.class, ex -> assertThat(ex.code()).isEqualTo("DEBT_PAYMENT_NOT_FOUND"));
     }
 
+    private static RegisterDebtPaymentCommand treatedCommand(DebtPaymentCashflowTreatment treatment, boolean createExpense) {
+        return new RegisterDebtPaymentCommand(
+                1L, 5L, DebtPaymentType.INSTALLMENT,
+                Money.cop(new BigDecimal("30000")), Money.cop(new BigDecimal("10000")),
+                LocalDate.of(2026, 5, 11), "Descuento por nomina",
+                createExpense, createExpense ? 2L : null, createExpense ? 3L : null, createExpense ? "Debt payment expense" : null,
+                treatment
+        );
+    }
+
+    @Test
+    void alreadyWithheldPaymentUpdatesTheDebtButCreatesNoExpense() {
+        givenMemberAccess(AccountStatus.ACTIVE, 10L);
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(debt(Money.cop(new BigDecimal("100000")), DebtState.ACTIVE)));
+        when(paymentRepository.save(any(DebtPayment.class))).thenAnswer(invocation -> persistedPayment(invocation.getArgument(0)));
+        when(debtRepository.save(any(Debt.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = useCase.registerDebtPayment(treatedCommand(DebtPaymentCashflowTreatment.ALREADY_WITHHELD, false));
+
+        assertThat(response.payment().cashflowTreatment()).isEqualTo("ALREADY_WITHHELD");
+        assertThat(response.payment().capitalAmount()).isEqualByComparingTo("30000.00");
+        assertThat(response.payment().interestAmount()).isEqualByComparingTo("10000.00");
+        assertThat(response.debt().remainingAmount()).isEqualByComparingTo("70000.00");
+        assertThat(response.createdExpenseId()).isNull();
+        ArgumentCaptor<DebtPayment> captor = ArgumentCaptor.forClass(DebtPayment.class);
+        verify(paymentRepository).save(captor.capture());
+        assertThat(captor.getValue().cashflowTreatment()).isEqualTo(DebtPaymentCashflowTreatment.ALREADY_WITHHELD);
+        verify(createDebtPaymentExpensePort, never()).createDebtPaymentExpense(any());
+    }
+
+    @Test
+    void alreadyWithheldPaymentWithAssociatedExpenseIsRejectedWithoutPersistingAnything() {
+        givenMemberAccess(AccountStatus.ACTIVE, 10L);
+
+        assertThatThrownBy(() -> useCase.registerDebtPayment(treatedCommand(DebtPaymentCashflowTreatment.ALREADY_WITHHELD, true)))
+                .isInstanceOfSatisfying(BusinessRuleViolationException.class,
+                        ex -> assertThat(ex.code()).isEqualTo("DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED"));
+
+        verify(debtRepository, never()).findByAccountIdAndIdForUpdate(any(), any());
+        verify(paymentRepository, never()).save(any());
+        verify(debtRepository, never()).save(any());
+        verify(createDebtPaymentExpensePort, never()).createDebtPaymentExpense(any());
+        verify(budgetDebtImpactPort, never()).applyDebtPaymentToImpacts(any());
+    }
+
+    @Test
+    void paymentWithoutTreatmentKeepsTheLegacyCashOutflowBehavior() {
+        givenMemberAccess(AccountStatus.ACTIVE, 10L);
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(debt(Money.cop(new BigDecimal("100000")), DebtState.ACTIVE)));
+        when(paymentRepository.save(any(DebtPayment.class))).thenAnswer(invocation -> persistedPayment(invocation.getArgument(0)));
+        when(debtRepository.save(any(Debt.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = useCase.registerDebtPayment(command(new BigDecimal("40000")));
+
+        assertThat(response.payment().cashflowTreatment()).isEqualTo("CASH_OUTFLOW");
+    }
+
+    @Test
+    void cashOutflowTreatmentStillAllowsAnAssociatedExpenseAndTheTwoConceptsStayIndependent() {
+        givenMemberAccess(AccountStatus.ACTIVE, 10L);
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(debt(Money.cop(new BigDecimal("100000")), DebtState.ACTIVE)));
+        when(paymentRepository.save(any(DebtPayment.class))).thenAnswer(invocation -> persistedPayment(invocation.getArgument(0)));
+        when(debtRepository.save(any(Debt.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(createDebtPaymentExpensePort.createDebtPaymentExpense(any())).thenReturn(expenseResponse(700L));
+
+        var withExpense = useCase.registerDebtPayment(treatedCommand(DebtPaymentCashflowTreatment.CASH_OUTFLOW, true));
+        var withoutExpense = useCase.registerDebtPayment(treatedCommand(DebtPaymentCashflowTreatment.CASH_OUTFLOW, false));
+
+        assertThat(withExpense.createdExpenseId()).isEqualTo(700L);
+        assertThat(withExpense.payment().cashflowTreatment()).isEqualTo("CASH_OUTFLOW");
+        assertThat(withoutExpense.createdExpenseId()).isNull();
+        assertThat(withoutExpense.payment().cashflowTreatment()).isEqualTo("CASH_OUTFLOW");
+    }
+
+    @Test
+    void alreadyWithheldPaymentOnABudgetLinkedDebtStillAppliesTheTotalToBudgetImpacts() {
+        givenMemberAccess(AccountStatus.ACTIVE, 10L);
+        Debt derivedDebt = derivedDebt(Money.cop(new BigDecimal("1200000")), Money.cop(new BigDecimal("1200000")), Money.cop(new BigDecimal("100000")), DebtState.ACTIVE);
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(derivedDebt));
+        when(paymentRepository.save(any(DebtPayment.class))).thenAnswer(invocation -> persistedPayment(invocation.getArgument(0)));
+        when(debtRepository.save(any(Debt.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        useCase.registerDebtPayment(treatedCommand(DebtPaymentCashflowTreatment.ALREADY_WITHHELD, false));
+
+        ArgumentCaptor<com.easyfinance.budgets.application.command.ApplyDebtPaymentImpactCommand> impactCaptor =
+                ArgumentCaptor.forClass(com.easyfinance.budgets.application.command.ApplyDebtPaymentImpactCommand.class);
+        verify(budgetDebtImpactPort).applyDebtPaymentToImpacts(impactCaptor.capture());
+        assertThat(impactCaptor.getValue().amount().amount()).isEqualByComparingTo("40000.00");
+    }
+
     private void givenMemberAccess(AccountStatus accountStatus, Long participantId) {
         when(accountRepository.findById(1L)).thenReturn(Optional.of(Account.restore(1L, "Home", null, accountStatus, Instant.now(), Instant.now())));
         when(accountParticipantRepository.findByAccountIdAndParticipantId(1L, participantId))
@@ -512,7 +603,7 @@ class DebtPaymentManagementUseCaseTest {
     }
 
     private static DebtPayment persistedPayment(DebtPayment payment) {
-        return DebtPayment.restore(50L, payment.accountId(), payment.debtId(), payment.participantId(), payment.paymentType(), payment.capitalAmount(), payment.interestAmount(), payment.paymentDate(), payment.notes(), payment.status(), Instant.now(), Instant.now());
+        return DebtPayment.restore(50L, payment.accountId(), payment.debtId(), payment.participantId(), payment.paymentType(), payment.capitalAmount(), payment.interestAmount(), payment.paymentDate(), payment.notes(), payment.status(), payment.cashflowTreatment(), Instant.now(), Instant.now());
     }
 
     private static DebtPayment payment() {

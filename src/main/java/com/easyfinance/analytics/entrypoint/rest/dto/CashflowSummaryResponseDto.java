@@ -1,5 +1,6 @@
 package com.easyfinance.analytics.entrypoint.rest.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -10,9 +11,13 @@ public record CashflowSummaryResponseDto(
         LocalDate to,
         BigDecimal totalIncome,
         BigDecimal totalSimpleExpenseOutflow,
+        @Schema(description = "Debt payments counted as cash outflow (cashflowTreatment=CASH_OUTFLOW only).")
         BigDecimal totalDebtPaymentOutflow,
         BigDecimal totalOutflow,
+        @Schema(description = "Approximate net cash flow: income minus totalOutflow. Does not subtract ALREADY_WITHHELD debt payments. Not a real bank balance.")
         BigDecimal netCashflow,
+        @Schema(description = "Debt payments already withheld from the registered income (cashflowTreatment=ALREADY_WITHHELD). They reduce the debt but are not subtracted again from net cash flow.")
+        BigDecimal totalDebtPaymentAlreadyWithheld,
         Instant generatedAt
 ) {
 }

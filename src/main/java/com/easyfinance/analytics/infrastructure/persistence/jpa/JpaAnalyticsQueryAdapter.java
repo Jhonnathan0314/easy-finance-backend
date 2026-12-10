@@ -72,13 +72,27 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                     COALESCE((SELECT COUNT(*) FROM debts d WHERE d.account_id = ? AND d.state = 'ACTIVE'), 0) AS active_debts_count,
                     COALESCE((SELECT COUNT(*) FROM debts d WHERE d.account_id = ? AND d.state = 'PAID'), 0) AS paid_debts_count,
                     COALESCE((SELECT SUM(bi.expected_amount) FROM budget_impacts bi WHERE bi.account_id = ? AND bi.period_year = ? AND bi.period_month = ? AND bi.status IN ('ACTIVE', 'PAID')), 0) AS budget_expected,
-                    COALESCE((SELECT SUM(bi.paid_amount) FROM budget_impacts bi WHERE bi.account_id = ? AND bi.period_year = ? AND bi.period_month = ? AND bi.status IN ('ACTIVE', 'PAID')), 0) AS budget_paid
+                    COALESCE((SELECT SUM(bi.paid_amount) FROM budget_impacts bi WHERE bi.account_id = ? AND bi.period_year = ? AND bi.period_month = ? AND bi.status IN ('ACTIVE', 'PAID')), 0) AS budget_paid,
+                    COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.account_id = ? AND e.expense_date BETWEEN ? AND ? AND e.status = 'ACTIVE' AND e.expense_type = 'SIMPLE' AND e.payment_state = 'PAID' AND e.source_type <> 'DEBT_PAYMENT'), 0) AS cash_simple_expense_outflow,
+                    COALESCE((
+                        SELECT SUM(dp.amount)
+                        FROM debt_payments dp
+                        JOIN debts cash_debt ON cash_debt.account_id = dp.account_id AND cash_debt.id = dp.debt_id
+                        WHERE dp.account_id = ?
+                          AND dp.status = 'ACTIVE'
+                          AND dp.payment_date BETWEEN ? AND ?
+                          AND dp.cashflow_treatment = 'CASH_OUTFLOW'
+                          AND cash_debt.state <> 'CANCELLED'
+                    ), 0) AS cash_debt_payment_outflow
                 """,
                 (rs, rowNum) -> {
                     BigDecimal totalIncome = money(rs, "total_income");
                     BigDecimal totalExpenses = money(rs, "total_expenses");
                     BigDecimal budgetExpected = money(rs, "budget_expected");
                     BigDecimal budgetPaid = money(rs, "budget_paid");
+                    BigDecimal netCashBalance = totalIncome
+                            .subtract(money(rs, "cash_simple_expense_outflow"))
+                            .subtract(money(rs, "cash_debt_payment_outflow"));
                     return new MonthlySummaryResponse(
                             accountId,
                             year,
@@ -86,6 +100,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                             totalIncome,
                             totalExpenses,
                             totalIncome.subtract(totalExpenses),
+                            netCashBalance,
                             money(rs, "total_debt_remaining"),
                             money(rs, "total_debt_paid_in_month"),
                             count(rs, "active_debts_count"),
@@ -103,7 +118,9 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 accountId,
                 accountId,
                 accountId, year, month,
-                accountId, year, month
+                accountId, year, month,
+                accountId, startInclusive, endInclusive,
+                accountId, startInclusive, endInclusive
         );
     }
 
@@ -124,11 +141,19 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                         JOIN debts debt ON debt.account_id = dp.account_id AND debt.id = dp.debt_id
                         LEFT JOIN expenses origin ON origin.account_id = debt.account_id AND origin.id = debt.origin_expense_id
                         WHERE %s
-                    ), 0) AS total_debt_payment_outflow
+                    ), 0) AS total_debt_payment_outflow,
+                    COALESCE((
+                        SELECT SUM(dp.amount)
+                        FROM debt_payments dp
+                        JOIN debts debt ON debt.account_id = dp.account_id AND debt.id = dp.debt_id
+                        LEFT JOIN expenses origin ON origin.account_id = debt.account_id AND origin.id = debt.origin_expense_id
+                        WHERE %s
+                    ), 0) AS total_debt_payment_already_withheld
                 """.formatted(
                 incomeFilter("i", null, true, query.categoryId(), query.participantId()),
                 cashSimpleExpenseFilter("e", query.categoryId(), query.paymentMethodId(), query.participantId()),
-                debtPaymentFilter(query.categoryId(), query.paymentMethodId(), query.participantId())
+                debtPaymentFilter(CASH_OUTFLOW_TREATMENT, query.categoryId(), query.paymentMethodId(), query.participantId()),
+                debtPaymentFilter(ALREADY_WITHHELD_TREATMENT, query.categoryId(), query.paymentMethodId(), query.participantId())
         );
 
         return namedJdbcTemplate.queryForObject(sql, params, (rs, rowNum) -> {
@@ -145,6 +170,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                     debtOutflow,
                     totalOutflow,
                     totalIncome.subtract(totalOutflow),
+                    money(rs, "total_debt_payment_already_withheld"),
                     Instant.now()
             );
         });
@@ -186,7 +212,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
 
         String incomeFilter = incomeFilter("i", null, true, null, participantId);
         String simpleExpenseFilter = cashSimpleExpenseFilter("e", null, null, participantId);
-        String debtPaymentFilter = debtPaymentFilter(null, null, participantId);
+        String debtPaymentFilter = debtPaymentFilter(CASH_OUTFLOW_TREATMENT, null, null, participantId);
         String incomePeriod = periodStartExpression("i.income_date", groupBy);
         String expensePeriod = periodStartExpression("e.expense_date", groupBy);
         String paymentPeriod = periodStartExpression("dp.payment_date", groupBy);
@@ -606,10 +632,18 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
         return filter.toString();
     }
 
-    private static String debtPaymentFilter(Long categoryId, Long paymentMethodId, Long participantId) {
+    private static final String CASH_OUTFLOW_TREATMENT = "CASH_OUTFLOW";
+    private static final String ALREADY_WITHHELD_TREATMENT = "ALREADY_WITHHELD";
+
+    /**
+     * Debt payments that count as an additional cash outflow use CASH_OUTFLOW; payments already withheld from the
+     * registered income (ALREADY_WITHHELD) are excluded from cash outflow but still count in debt indicators.
+     */
+    private static String debtPaymentFilter(String cashflowTreatment, Long categoryId, Long paymentMethodId, Long participantId) {
         StringBuilder filter = new StringBuilder()
                 .append("dp.account_id = :accountId")
                 .append(" AND dp.status = 'ACTIVE'")
+                .append(" AND dp.cashflow_treatment = '").append(cashflowTreatment).append("'")
                 .append(" AND dp.payment_date BETWEEN :from AND :to")
                 .append(" AND debt.state <> 'CANCELLED'");
         if (participantId != null) {

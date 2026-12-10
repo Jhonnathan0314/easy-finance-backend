@@ -1,8 +1,10 @@
 package com.easyfinance.debts.infrastructure.mapper;
 
 import com.easyfinance.debts.domain.model.DebtPayment;
+import com.easyfinance.debts.domain.model.DebtPaymentCashflowTreatment;
 import com.easyfinance.debts.domain.model.DebtPaymentStatus;
 import com.easyfinance.debts.domain.model.DebtPaymentType;
+import com.easyfinance.debts.infrastructure.persistence.jpa.DebtPaymentCashflowTreatmentJpa;
 import com.easyfinance.debts.infrastructure.persistence.jpa.DebtPaymentJpaEntity;
 import com.easyfinance.debts.infrastructure.persistence.jpa.DebtPaymentStatusJpa;
 import com.easyfinance.debts.infrastructure.persistence.jpa.DebtPaymentTypeJpa;
@@ -24,6 +26,9 @@ public class DebtPaymentPersistenceMapper {
                 entity.getPaymentDate(),
                 entity.getNotes(),
                 DebtPaymentStatus.valueOf(entity.getStatus().name()),
+                entity.getCashflowTreatment() == null
+                        ? DebtPaymentCashflowTreatment.CASH_OUTFLOW
+                        : DebtPaymentCashflowTreatment.valueOf(entity.getCashflowTreatment().name()),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
@@ -48,5 +53,6 @@ public class DebtPaymentPersistenceMapper {
         entity.setPaymentDate(payment.paymentDate());
         entity.setNotes(payment.notes());
         entity.setStatus(DebtPaymentStatusJpa.valueOf(payment.status().name()));
+        entity.setCashflowTreatment(DebtPaymentCashflowTreatmentJpa.valueOf(payment.cashflowTreatment().name()));
     }
 }

@@ -18,10 +18,18 @@ Functional audit answers: what business operation happened, who did it, in which
   "Technical Audit" below.
 - **Functional audit infrastructure: schema only.** The `audit_events` table exists in the database (migration
   `V1__initial_schema.sql`) with the columns and indexes described under "audit_events Structure".
-- **Functional audit event emission: not implemented.** No application use case, repository, or adapter in
-  `src/main/java` writes to `audit_events`. There is no `AuditEvent` domain class and no port for it. The
-  `correlation_id` mechanism (`CorrelationIdFilter`) works and appears in logs/API errors, but is not currently
-  linked to any audit event because none are ever created.
+- **Functional audit event emission: first emitter implemented (EF-02).** `AuditEventPort` (application, `shared/application/audit`)
+  and `JdbcAuditEventAdapter` (`shared/infrastructure/audit`) write one row to `audit_events` inside the caller's transaction
+  (`Propagation.MANDATORY`: it cannot run without a business transaction, and a failed insert rolls the operation back). The
+  adapter fills `occurred_at` and `correlation_id` (from the `CorrelationIdFilter` MDC key). Callers provide the actor, account,
+  aggregate and the `metadata` / `previous_state` / `new_state` payloads (never credentials, tokens or headers).
+  Emitted events: `DEBT_PAYMENT_CASHFLOW_TREATMENT_CHANGED` only. All other events listed below remain not implemented, and no
+  general audit framework exists yet (no event base class, no aspect, no read API).
+
+  `DEBT_PAYMENT_CASHFLOW_TREATMENT_CHANGED`: `aggregate_type=DEBT_PAYMENT`, `aggregate_id=paymentId`, `account_id`,
+  `actor_user_id`, `actor_participant_id`, `previous_state_json={"cashflowTreatment":"CASH_OUTFLOW"}`,
+  `new_state_json={"cashflowTreatment":"ALREADY_WITHHELD"}`, `metadata_json={"debtId":…,"paymentId":…,"reason":"…"}`.
+  Not emitted when the requested treatment equals the current one.
 
 Everything under "Functional Audit" below (event types, metadata shape, transactional behavior) is the target
 design for a future implementation, not current behavior.

@@ -10,6 +10,7 @@ public record MonthlySummaryResponse(
         BigDecimal totalIncome,
         BigDecimal totalExpenses,
         BigDecimal netBalance,
+        BigDecimal netCashBalance,
         BigDecimal totalDebtRemaining,
         BigDecimal totalDebtPaidInMonth,
         Long activeDebtsCount,

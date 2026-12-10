@@ -99,6 +99,24 @@ interface FieldErrorResponse {
 }
 ```
 
+### Debt payment cash-flow treatment (EF-02)
+
+`POST /api/v1/accounts/{accountId}/debts/{debtId}/payments` returns 422 with
+`code: "DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED"` when `cashflowTreatment` is `ALREADY_WITHHELD` and
+`createExpense` is `true`. Nothing is persisted (no payment, no expense, debt unchanged). The frontend prevents this
+combination by disabling "Crear gasto asociado" when "Este pago ya fue descontado de mis ingresos" is checked.
+
+`PATCH …/payments/{paymentId}/cashflow-treatment` (reclassification) returns 422 with:
+
+| code | when |
+|---|---|
+| `DEBT_PAYMENT_ALREADY_WITHHELD_EXPENSE_NOT_ALLOWED` | target `ALREADY_WITHHELD` and the payment has an **active** associated expense |
+| `DEBT_PAYMENT_CASHFLOW_REASON_INVALID` | `reason` (after trimming) is missing, shorter than 5 or longer than 500 characters |
+| `DEBT_PAYMENT_NOT_ACTIVE` | the payment is cancelled |
+| `DEBT_CANCELLED` | the debt is cancelled (a `PAID` debt is allowed) |
+
+404: `ACCOUNT_NOT_FOUND` (also for non-members), `DEBT_NOT_FOUND`, `DEBT_PAYMENT_NOT_FOUND` (payment not in that account/debt). 400: missing or unknown `cashflowTreatment`.
+
 `BusinessRuleViolationException` always maps to `422 Unprocessable Entity`. The backend does not use `409 Conflict` for business rule violations.
 
 ## Malformed JSON

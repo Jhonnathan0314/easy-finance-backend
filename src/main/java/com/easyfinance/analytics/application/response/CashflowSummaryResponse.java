@@ -13,6 +13,7 @@ public record CashflowSummaryResponse(
         BigDecimal totalDebtPaymentOutflow,
         BigDecimal totalOutflow,
         BigDecimal netCashflow,
+        BigDecimal totalDebtPaymentAlreadyWithheld,
         Instant generatedAt
 ) {
 }

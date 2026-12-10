@@ -6,6 +6,7 @@ import com.easyfinance.debts.entrypoint.rest.dto.UpdateDebtPaymentRequest;
 import com.easyfinance.debts.application.response.DebtPaymentResponse;
 import com.easyfinance.debts.application.response.PageResponse;
 import com.easyfinance.debts.application.response.RegisterDebtPaymentResponse;
+import com.easyfinance.debts.domain.model.DebtPaymentCashflowTreatment;
 import com.easyfinance.debts.domain.model.DebtPaymentType;
 import com.easyfinance.debts.entrypoint.rest.dto.DebtPaymentResponseDto;
 import com.easyfinance.debts.entrypoint.rest.dto.PageResponseDto;
@@ -35,7 +36,8 @@ public final class DebtPaymentRestMapper {
                 request.createExpense(),
                 request.categoryId(),
                 request.paymentMethodId(),
-                request.expenseDescription()
+                request.expenseDescription(),
+                request.cashflowTreatment() == null ? null : DebtPaymentCashflowTreatment.valueOf(request.cashflowTreatment().name())
         );
     }
 
@@ -63,7 +65,8 @@ public final class DebtPaymentRestMapper {
                 response.status(),
                 response.createdAt(),
                 response.updatedAt(),
-                response.hasAssociatedExpense()
+                response.hasAssociatedExpense(),
+                response.cashflowTreatment()
         );
     }
 

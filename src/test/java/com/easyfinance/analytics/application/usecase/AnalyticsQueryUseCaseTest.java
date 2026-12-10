@@ -229,6 +229,7 @@ class AnalyticsQueryUseCaseTest {
                 new BigDecimal("1000.00"),
                 new BigDecimal("200.00"),
                 new BigDecimal("800.00"),
+                new BigDecimal("800.00"),
                 BigDecimal.ZERO,
                 BigDecimal.ZERO,
                 0L,

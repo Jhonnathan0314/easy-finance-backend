@@ -14,6 +14,7 @@ import com.easyfinance.debts.application.port.out.DebtPaymentRepositoryPort;
 import com.easyfinance.debts.application.port.out.DebtRepositoryPort;
 import com.easyfinance.debts.domain.model.Debt;
 import com.easyfinance.debts.domain.model.DebtPayment;
+import com.easyfinance.debts.domain.model.DebtPaymentCashflowTreatment;
 import com.easyfinance.debts.domain.model.DebtPaymentStatus;
 import com.easyfinance.debts.domain.model.DebtPaymentType;
 import com.easyfinance.debts.domain.model.DebtSourceType;
@@ -138,6 +139,55 @@ class DebtPaymentAdjustmentUseCaseTest {
 
         assertThatThrownBy(() -> useCase.cancelDebtPayment(1L, 5L, 50L))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("DEBT_PAYMENT_REVERT_NOT_SUPPORTED"));
+    }
+
+    @Test
+    void cancellingAnAlreadyWithheldPaymentRestoresTheDebtAndKeepsItsTreatment() {
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(debt("0", DebtState.PAID, null)));
+        when(paymentRepository.findByAccountIdAndDebtIdAndId(1L, 5L, 50L)).thenReturn(Optional.of(withheldPayment("100000", "0")));
+
+        useCase.cancelDebtPayment(1L, 5L, 50L);
+
+        ArgumentCaptor<Debt> debtCaptor = ArgumentCaptor.forClass(Debt.class);
+        verify(debtRepository).save(debtCaptor.capture());
+        assertThat(debtCaptor.getValue().remainingBalance().amount()).isEqualByComparingTo("100000");
+        assertThat(debtCaptor.getValue().state()).isEqualTo(DebtState.ACTIVE);
+        ArgumentCaptor<DebtPayment> paymentCaptor = ArgumentCaptor.forClass(DebtPayment.class);
+        verify(paymentRepository).save(paymentCaptor.capture());
+        assertThat(paymentCaptor.getValue().status()).isEqualTo(DebtPaymentStatus.CANCELLED);
+        assertThat(paymentCaptor.getValue().cashflowTreatment()).isEqualTo(DebtPaymentCashflowTreatment.ALREADY_WITHHELD);
+    }
+
+    @Test
+    void updatingAnAlreadyWithheldPaymentRecalculatesTheDebtAndKeepsItsTreatment() {
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(debt("60000", DebtState.ACTIVE, null)));
+        when(paymentRepository.findByAccountIdAndDebtIdAndId(1L, 5L, 50L)).thenReturn(Optional.of(withheldPayment("40000", "5000")));
+
+        var response = useCase.updateDebtPayment(new UpdateDebtPaymentCommand(
+                1L, 5L, 50L, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("25000")), Money.cop(new BigDecimal("2000")), LocalDate.of(2026, 6, 1), null));
+
+        assertThat(response.payment().cashflowTreatment()).isEqualTo("ALREADY_WITHHELD");
+        assertThat(response.payment().interestAmount()).isEqualByComparingTo("2000");
+        assertThat(response.debt().remainingAmount()).isEqualByComparingTo("75000");
+        ArgumentCaptor<DebtPayment> paymentCaptor = ArgumentCaptor.forClass(DebtPayment.class);
+        verify(paymentRepository).save(paymentCaptor.capture());
+        assertThat(paymentCaptor.getValue().cashflowTreatment()).isEqualTo(DebtPaymentCashflowTreatment.ALREADY_WITHHELD);
+    }
+
+    @Test
+    void updatingALegacyPaymentKeepsTheDefaultCashOutflowTreatment() {
+        when(debtRepository.findByAccountIdAndIdForUpdate(1L, 5L)).thenReturn(Optional.of(debt("60000", DebtState.ACTIVE, null)));
+        when(paymentRepository.findByAccountIdAndDebtIdAndId(1L, 5L, 50L)).thenReturn(Optional.of(payment("40000")));
+
+        var response = useCase.updateDebtPayment(new UpdateDebtPaymentCommand(
+                1L, 5L, 50L, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("25000")), Money.zeroCop(), LocalDate.of(2026, 6, 1), null));
+
+        assertThat(response.payment().cashflowTreatment()).isEqualTo("CASH_OUTFLOW");
+    }
+
+    private static DebtPayment withheldPayment(String capital, String interest) {
+        return DebtPayment.restore(50L, 1L, 5L, 10L, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal(capital)), Money.cop(new BigDecimal(interest)),
+                LocalDate.of(2026, 5, 11), null, DebtPaymentStatus.ACTIVE, DebtPaymentCashflowTreatment.ALREADY_WITHHELD, Instant.now(), Instant.now());
     }
 
     private static Debt debt(String remaining, DebtState state, Long originExpenseId) {

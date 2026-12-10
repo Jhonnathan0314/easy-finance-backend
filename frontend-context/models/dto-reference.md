@@ -95,9 +95,10 @@ Validation:
 
 ```ts
 interface CreateManualDebtRequest { name: string; participantId?: number | null; description?: string | null; totalAmount: number; installmentCount?: number | null; installmentAmount?: number | null; startDate: string; dueDate?: string | null; notes?: string | null; }
-interface RegisterDebtPaymentRequest { paymentType: "INSTALLMENT" | "CAPITAL_PAYMENT"; capitalAmount: number; interestAmount?: number | null; paymentDate: string; notes?: string | null; createExpense?: boolean | null; categoryId?: number | null; paymentMethodId?: number | null; expenseDescription?: string | null; }
+interface RegisterDebtPaymentRequest { paymentType: "INSTALLMENT" | "CAPITAL_PAYMENT"; capitalAmount: number; interestAmount?: number | null; paymentDate: string; notes?: string | null; createExpense?: boolean | null; categoryId?: number | null; paymentMethodId?: number | null; expenseDescription?: string | null; cashflowTreatment?: "CASH_OUTFLOW" | "ALREADY_WITHHELD" | null; }
 interface DebtResponse { id: number; accountId: number; participantId: number; originExpenseId?: number | null; sourceType: string; name: string; description?: string | null; totalAmount: number; scheduledTotalAmount: number; totalCurrency: "COP"; remainingAmount: number; remainingCurrency: "COP"; installmentCount?: number | null; installmentAmount?: number | null; installmentCurrency?: "COP" | null; startDate: string; endDate?: string | null; state: string; notes?: string | null; createdAt: string; updatedAt: string; }
-interface DebtPaymentResponse { id: number; accountId: number; debtId: number; participantId: number; paymentType: string; amount: number; capitalAmount: number; interestAmount: number; currency: "COP"; paymentDate: string; notes?: string | null; status: string; createdAt: string; updatedAt: string; }
+interface ReclassifyDebtPaymentCashflowTreatmentRequest { cashflowTreatment: "CASH_OUTFLOW" | "ALREADY_WITHHELD"; reason: string /* trimmed, 5-500 chars */; }
+interface DebtPaymentResponse { id: number; accountId: number; debtId: number; participantId: number; paymentType: string; amount: number; capitalAmount: number; interestAmount: number; currency: "COP"; paymentDate: string; notes?: string | null; status: string; createdAt: string; updatedAt: string; cashflowTreatment: "CASH_OUTFLOW" | "ALREADY_WITHHELD"; }
 // `amount` is the derived total (`capitalAmount + interestAmount`). `interestAmount` is `0` unless the payment was registered with an explicit interest portion (INSTALLMENT payments only; CAPITAL_PAYMENT never carries interest).
 interface RegisterDebtPaymentResponse { payment: DebtPaymentResponse; debt: DebtResponse; createdExpenseId?: number | null; }
 ```
@@ -136,8 +137,8 @@ interface IncomeResponse { id: number; accountId: number; categoryId: number; pa
 ## Analytics
 
 ```ts
-interface MonthlySummaryResponse { accountId: number; year: number; month: number; totalIncome: number; totalExpenses: number; netBalance: number; totalDebtRemaining: number; totalDebtPaidInMonth: number; activeDebtsCount: number; paidDebtsCount: number; budgetExpected: number; budgetPaid: number; budgetPending: number; generatedAt: string; }
-interface CashflowSummaryResponse { accountId: number; from: string; to: string; totalIncome: number; totalSimpleExpenseOutflow: number; totalDebtPaymentOutflow: number; totalOutflow: number; netCashflow: number; generatedAt: string; }
+interface MonthlySummaryResponse { accountId: number; year: number; month: number; totalIncome: number; totalExpenses: number; netBalance: number; netCashBalance: number; totalDebtRemaining: number; totalDebtPaidInMonth: number; activeDebtsCount: number; paidDebtsCount: number; budgetExpected: number; budgetPaid: number; budgetPending: number; generatedAt: string; }
+interface CashflowSummaryResponse { accountId: number; from: string; to: string; totalIncome: number; totalSimpleExpenseOutflow: number; totalDebtPaymentOutflow: number; totalOutflow: number; netCashflow: number; totalDebtPaymentAlreadyWithheld: number; generatedAt: string; }
 interface ExpenseSummaryResponse { accountId: number; from: string; to: string; totalSimpleExpenses: number; totalInstallmentPurchases: number; totalExpensesConceptual: number; expensesCount: number; generatedAt: string; }
 interface CashflowItem { period: string; totalIncome: number; simpleExpenseOutflow: number; debtPaymentOutflow: number; totalOutflow: number; netCashflow: number; }
 interface CashflowResponse { accountId: number; from: string; to: string; groupBy: "DAY" | "WEEK" | "MONTH"; items: CashflowItem[]; }
