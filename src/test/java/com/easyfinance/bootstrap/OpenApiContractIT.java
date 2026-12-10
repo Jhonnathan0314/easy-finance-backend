@@ -107,4 +107,19 @@ class OpenApiContractIT {
         assertThat(schemas.path("MonthlySummaryResponseDto").path("properties").path("reconciliation").toString()).contains("ReconciliationSummaryDto");
         assertThat(schemas.path("CashflowSummaryResponseDto").path("properties").path("reconciliation").toString()).contains("ReconciliationSummaryDto");
     }
+
+    @Test
+    void publishesInterestOnlyAndIdempotencyContract() throws Exception {
+        JsonNode root = new ObjectMapper().readTree(HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v3/api-docs")).build(), HttpResponse.BodyHandlers.ofString()).body());
+        JsonNode schemas = root.path("components").path("schemas");
+        assertThat(root.path("paths").path("/api/v1/accounts/{accountId}/debts/{debtId}/capital-movements").path("post").isMissingNode()).isFalse();
+        assertThat(root.path("paths").path("/api/v1/accounts/{accountId}/debts/{debtId}/interest-projection").path("get").isMissingNode()).isFalse();
+        JsonNode key = schemas.path("RegisterCapitalMovementRequest").path("properties").path("idempotencyKey");
+        assertThat(key.path("minLength").asInt()).isEqualTo(8);
+        assertThat(key.path("maxLength").asInt()).isEqualTo(100);
+        assertThat(schemas.path("RegisterCapitalMovementRequest").path("required").toString()).doesNotContain("idempotencyKey");
+        assertThat(schemas.path("DebtCapitalMovementDto").path("properties").has("idempotencyKey")).isTrue();
+        assertThat(schemas.path("CreateManualDebtRequest").path("properties").path("repaymentMode").toString()).contains("STANDARD").contains("INTEREST_ONLY").doesNotContain("SCHEDULED_INSTALLMENTS");
+        assertThat(schemas.path("DebtResponseDto").path("properties").path("repaymentMode").toString()).contains("STANDARD").doesNotContain("SCHEDULED_INSTALLMENTS");
+    }
 }

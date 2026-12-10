@@ -1,6 +1,21 @@
 package com.easyfinance.debts.entrypoint.rest.mapper;
 
 import com.easyfinance.debts.application.command.CreateManualDebtCommand;
+import com.easyfinance.debts.application.command.RegisterCapitalMovementCommand;
+import com.easyfinance.debts.application.response.DebtCapitalMovementResponse;
+import com.easyfinance.debts.application.response.InterestProjectionResponse;
+import com.easyfinance.debts.application.response.RegisterCapitalMovementResponse;
+import com.easyfinance.debts.domain.model.CapitalMovementCashEffect;
+import com.easyfinance.debts.domain.model.CapitalMovementDatePrecision;
+import com.easyfinance.debts.domain.model.CapitalMovementType;
+import com.easyfinance.debts.domain.model.DebtInterestPeriod;
+import com.easyfinance.debts.domain.model.DebtRepaymentMode;
+import com.easyfinance.debts.entrypoint.rest.dto.DebtCapitalDto;
+import com.easyfinance.debts.entrypoint.rest.dto.DebtCapitalMovementDto;
+import com.easyfinance.debts.entrypoint.rest.dto.DebtInterestDto;
+import com.easyfinance.debts.entrypoint.rest.dto.InterestProjectionResponseDto;
+import com.easyfinance.debts.entrypoint.rest.dto.RegisterCapitalMovementRequest;
+import com.easyfinance.debts.entrypoint.rest.dto.RegisterCapitalMovementResponseDto;
 import com.easyfinance.debts.application.response.DebtResponse;
 import com.easyfinance.debts.application.response.PageResponse;
 import com.easyfinance.debts.entrypoint.rest.dto.CreateManualDebtRequest;
@@ -29,8 +44,54 @@ public final class DebtRestMapper {
                 request.installmentAmount() == null ? null : toPositiveCop(request.installmentAmount(), "DEBT_INSTALLMENT_AMOUNT_INVALID"),
                 request.startDate(),
                 request.dueDate(),
-                request.notes()
+                request.notes(),
+                null,
+                parse(DebtRepaymentMode.class, request.repaymentMode(), "DEBT_REPAYMENT_MODE_INVALID", DebtRepaymentMode.STANDARD),
+                request.periodicInterestRate(),
+                parse(DebtInterestPeriod.class, request.interestPeriod(), "DEBT_INTEREST_PERIOD_INVALID", null),
+                request.originatedOn(),
+                request.initialPrincipalDate(),
+                parse(CapitalMovementDatePrecision.class, request.initialPrincipalDatePrecision(), "CAPITAL_MOVEMENT_DATE_PRECISION_INVALID", CapitalMovementDatePrecision.UNKNOWN)
         );
+    }
+
+    public static RegisterCapitalMovementCommand toCommand(Long accountId, Long debtId, RegisterCapitalMovementRequest request) {
+        return new RegisterCapitalMovementCommand(
+                accountId,
+                debtId,
+                parse(CapitalMovementType.class, request.movementType(), "CAPITAL_MOVEMENT_TYPE_INVALID", null),
+                toPositiveCop(request.amount(), "CAPITAL_MOVEMENT_AMOUNT_INVALID"),
+                request.movementDate(),
+                parse(CapitalMovementDatePrecision.class, request.datePrecision(), "CAPITAL_MOVEMENT_DATE_PRECISION_INVALID", CapitalMovementDatePrecision.UNKNOWN),
+                parse(CapitalMovementCashEffect.class, request.cashEffect(), "CAPITAL_MOVEMENT_CASH_EFFECT_INVALID", CapitalMovementCashEffect.NONE),
+                request.notes(),
+                request.idempotencyKey() == null || request.idempotencyKey().isBlank() ? null : request.idempotencyKey().trim()
+        );
+    }
+
+    public static DebtCapitalMovementDto toDto(DebtCapitalMovementResponse r) {
+        return new DebtCapitalMovementDto(r.id(), r.debtId(), r.movementType(), r.amount(), r.currency(), r.movementDate(),
+                r.datePrecision(), r.cashEffect(), r.status(), r.notes(), r.createdAt(), r.idempotencyKey());
+    }
+
+    public static RegisterCapitalMovementResponseDto toDto(RegisterCapitalMovementResponse r) {
+        return new RegisterCapitalMovementResponseDto(toDto(r.movement()), toDto(r.debt()));
+    }
+
+    public static InterestProjectionResponseDto toDto(InterestProjectionResponse r) {
+        return new InterestProjectionResponseDto(r.currentBalance(), r.periodicInterestRate(), r.expectedInterest(),
+                r.extraCapital(), r.balanceAfter(), r.expectedInterestAfter(), r.monthlySaving());
+    }
+
+    private static <E extends Enum<E>> E parse(Class<E> type, String value, String code, E defaultValue) {
+        if (value == null || value.isBlank()) {
+            return defaultValue;
+        }
+        try {
+            return Enum.valueOf(type, value.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessRuleViolationException(code, "Invalid value: " + value);
+        }
     }
 
     public static DebtResponseDto toDto(DebtResponse response) {
@@ -55,7 +116,27 @@ public final class DebtRestMapper {
                 response.state(),
                 response.notes(),
                 response.createdAt(),
-                response.updatedAt()
+                response.updatedAt(),
+                response.repaymentMode(),
+                response.periodicInterestRate(),
+                response.interestPeriod(),
+                response.originatedOn(),
+                response.interest() == null ? null : new DebtInterestDto(
+                        response.interest().expectedInterestPerPeriod(),
+                        response.interest().nominalAnnualRate(),
+                        response.interest().effectiveAnnualRate(),
+                        response.interest().interestPaidTotal(),
+                        response.interest().interestPaymentsCount(),
+                        response.interest().lastInterestPaymentDate()
+                ),
+                response.capital() == null ? null : new DebtCapitalDto(
+                        response.capital().initialPrincipal(),
+                        response.capital().additionalDisbursementsTotal(),
+                        response.capital().totalDisbursed(),
+                        response.capital().capitalAmortized(),
+                        response.capital().pendingCapital(),
+                        response.capital().consistent()
+                )
         );
     }
 

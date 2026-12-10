@@ -60,6 +60,7 @@ Main concepts:
 - `DebtPayment`
 - `DebtState`
 - `DebtPaymentType`
+- `DebtRepaymentMode` (`STANDARD`, `INTEREST_ONLY`) and `DebtCapitalMovement` (EF-05, see `interest-only-debts.md`)
 
 ### Budgets
 

@@ -28,7 +28,14 @@ import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.ForbiddenOperationException;
 import com.easyfinance.shared.domain.NotFoundException;
 import com.easyfinance.shared.domain.UnauthorizedOperationException;
+import com.easyfinance.debts.application.service.DebtCapitalMovementRecorder;
+import com.easyfinance.debts.application.service.DebtResponseAssembler;
+import com.easyfinance.debts.application.service.InterestOnlyConsistencyGuard;
+import com.easyfinance.debts.domain.model.DebtCapitalMovement;
+import com.easyfinance.debts.domain.model.DebtRepaymentMode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import java.math.BigDecimal;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -47,7 +54,11 @@ public class DebtManagementUseCase implements
     private final DebtRepositoryPort debtRepository;
     private final DebtPaymentRepositoryPort debtPaymentRepository;
     private final ExpenseReconciliationPort expenseReconciliationPort;
+    private final DebtResponseAssembler debtResponseAssembler;
+    private final DebtCapitalMovementRecorder capitalMovementRecorder;
+    private final InterestOnlyConsistencyGuard consistencyGuard;
 
+    /** Legacy constructor: scheduled debts only (no interest-only facts, no capital movements). */
     public DebtManagementUseCase(
             CurrentUserProvider currentUserProvider,
             AccountAuthorizationService accountAuthorizationService,
@@ -58,6 +69,28 @@ public class DebtManagementUseCase implements
             DebtPaymentRepositoryPort debtPaymentRepository,
             ExpenseReconciliationPort expenseReconciliationPort
     ) {
+        this(currentUserProvider, accountAuthorizationService, assignedParticipantValidator, expenseOriginValidationPort,
+                budgetDebtImpactPort, debtRepository, debtPaymentRepository, expenseReconciliationPort,
+                new DebtResponseAssembler(null), null, new InterestOnlyConsistencyGuard(null));
+    }
+
+    @Autowired
+    public DebtManagementUseCase(
+            CurrentUserProvider currentUserProvider,
+            AccountAuthorizationService accountAuthorizationService,
+            AssignedParticipantValidator assignedParticipantValidator,
+            ExpenseOriginValidationPort expenseOriginValidationPort,
+            BudgetDebtImpactPort budgetDebtImpactPort,
+            DebtRepositoryPort debtRepository,
+            DebtPaymentRepositoryPort debtPaymentRepository,
+            ExpenseReconciliationPort expenseReconciliationPort,
+            DebtResponseAssembler debtResponseAssembler,
+            DebtCapitalMovementRecorder capitalMovementRecorder,
+            InterestOnlyConsistencyGuard consistencyGuard
+    ) {
+        this.consistencyGuard = consistencyGuard;
+        this.debtResponseAssembler = debtResponseAssembler;
+        this.capitalMovementRecorder = capitalMovementRecorder;
         this.expenseReconciliationPort = expenseReconciliationPort;
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
@@ -74,6 +107,9 @@ public class DebtManagementUseCase implements
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
         Long assignedParticipantId = assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
+        if (command.repaymentMode() == DebtRepaymentMode.INTEREST_ONLY) {
+            return createInterestOnlyDebt(command, currentUser, assignedParticipantId);
+        }
         Debt debt = Debt.createManual(
                 command.accountId(),
                 assignedParticipantId,
@@ -85,9 +121,32 @@ public class DebtManagementUseCase implements
                 command.startDate(),
                 command.dueDate(),
                 command.notes(),
-                command.initialRemainingBalance()
+                command.initialRemainingBalance(),
+                command.periodicInterestRate(),
+                command.interestPeriod(),
+                command.originatedOn()
         );
         return toResponse(debtRepository.save(debt));
+    }
+
+    /**
+     * The total amount is the initial principal: the INITIAL_PRINCIPAL movement is created in the same transaction.
+     * No expense, income or cash movement is created.
+     */
+    private DebtResponse createInterestOnlyDebt(CreateManualDebtCommand command, CurrentUser currentUser, Long assignedParticipantId) {
+        Debt debt = Debt.createInterestOnly(
+                command.accountId(), assignedParticipantId, command.name(), command.description(), command.totalAmount(),
+                command.startDate(), command.dueDate(), command.notes(), command.periodicInterestRate(),
+                command.interestPeriod(), command.originatedOn(), command.installmentCount(), command.installmentAmount()
+        );
+        Debt saved = debtRepository.save(debt);
+        capitalMovementRecorder.register(
+                currentUser,
+                DebtCapitalMovement.initialPrincipal(saved.accountId(), saved.id(), saved.totalAmount(), command.initialPrincipalDate(), command.initialPrincipalDatePrecision(), null),
+                BigDecimal.ZERO.setScale(2),
+                saved.totalAmount().amount()
+        );
+        return toResponse(saved);
     }
 
     @Override
@@ -131,7 +190,7 @@ public class DebtManagementUseCase implements
         accountAuthorizationService.requireActiveMember(query.accountId(), currentParticipantId());
         PageResponse<Debt> page = debtRepository.findAll(query);
         return new PageResponse<>(
-                page.content().stream().map(this::toResponse).toList(),
+                debtResponseAssembler.toResponses(page.content()),
                 page.page(),
                 page.size(),
                 page.totalElements(),
@@ -156,6 +215,15 @@ public class DebtManagementUseCase implements
                 .orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
         debt.ensureActive();
         ensureCanCancel(debt, access, currentUser.participantId());
+        if (debt.isInterestOnly()) {
+            consistencyGuard.requireConsistent(debt);
+            // Reason: an open loan with registered payments (interest/capital history, possibly reconciled with expenses) must not be
+            // cancelled silently: cancelling would hide the paid interest and break rollback/old-version compatibility and traceability.
+            if (debtPaymentRepository.existsActiveByAccountIdAndDebtId(accountId, debtId)) {
+                throw new BusinessRuleViolationException("DEBT_INTEREST_ONLY_CANCEL_WITH_ACTIVE_PAYMENTS",
+                        "An interest-only debt with active payments cannot be cancelled. Cancel its payments first.");
+            }
+        }
         if (expenseReconciliationPort.existsForDebt(accountId, debtId)) {
             throw new BusinessRuleViolationException(
                     "DEBT_RECONCILED_CANCEL_NOT_ALLOWED",
@@ -204,28 +272,6 @@ public class DebtManagementUseCase implements
     }
 
     private DebtResponse toResponse(Debt debt) {
-        return new DebtResponse(
-                debt.id(),
-                debt.accountId(),
-                debt.participantId(),
-                debt.originExpenseId(),
-                debt.sourceType().name(),
-                debt.name(),
-                debt.description(),
-                debt.totalAmount().amount(),
-                debt.scheduledTotalAmount().amount(),
-                debt.totalAmount().currency().name(),
-                debt.remainingBalance().amount(),
-                debt.remainingBalance().currency().name(),
-                debt.installmentCount(),
-                debt.installmentAmount() == null ? null : debt.installmentAmount().amount(),
-                debt.installmentAmount() == null ? null : debt.installmentAmount().currency().name(),
-                debt.startDate(),
-                debt.endDate(),
-                debt.state().name(),
-                debt.notes(),
-                debt.createdAt(),
-                debt.updatedAt()
-        );
+        return debtResponseAssembler.toResponse(debt);
     }
 }

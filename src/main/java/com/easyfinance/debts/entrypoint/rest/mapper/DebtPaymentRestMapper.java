@@ -69,7 +69,8 @@ public final class DebtPaymentRestMapper {
                 response.updatedAt(),
                 response.hasAssociatedExpense(),
                 response.cashflowTreatment(),
-                response.reconciledExpenseId()
+                response.reconciledExpenseId(),
+                response.paymentKind()
         );
     }
 

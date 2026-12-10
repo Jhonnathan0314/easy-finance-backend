@@ -22,6 +22,9 @@ import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
 import com.easyfinance.shared.domain.NotFoundException;
 import com.easyfinance.shared.domain.UnauthorizedOperationException;
+import com.easyfinance.debts.application.service.DebtResponseAssembler;
+import com.easyfinance.debts.application.service.InterestOnlyConsistencyGuard;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,6 +42,8 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     private final BudgetDebtImpactPort budgetDebtImpactPort;
     private final DebtPaymentExpenseSyncPort debtPaymentExpenseSyncPort;
     private final ExpenseReconciliationPort expenseReconciliationPort;
+    private final DebtResponseAssembler debtResponseAssembler;
+    private final InterestOnlyConsistencyGuard consistencyGuard;
 
     public DebtPaymentAdjustmentUseCase(
             CurrentUserProvider currentUserProvider,
@@ -49,6 +54,24 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
             DebtPaymentExpenseSyncPort debtPaymentExpenseSyncPort,
             ExpenseReconciliationPort expenseReconciliationPort
     ) {
+        this(currentUserProvider, accountAuthorizationService, debtRepository, paymentRepository, budgetDebtImpactPort,
+                debtPaymentExpenseSyncPort, expenseReconciliationPort, new DebtResponseAssembler(null), new InterestOnlyConsistencyGuard(null));
+    }
+
+    @Autowired
+    public DebtPaymentAdjustmentUseCase(
+            CurrentUserProvider currentUserProvider,
+            AccountAuthorizationService accountAuthorizationService,
+            DebtRepositoryPort debtRepository,
+            DebtPaymentRepositoryPort paymentRepository,
+            BudgetDebtImpactPort budgetDebtImpactPort,
+            DebtPaymentExpenseSyncPort debtPaymentExpenseSyncPort,
+            ExpenseReconciliationPort expenseReconciliationPort,
+            DebtResponseAssembler debtResponseAssembler,
+            InterestOnlyConsistencyGuard consistencyGuard
+    ) {
+        this.consistencyGuard = consistencyGuard;
+        this.debtResponseAssembler = debtResponseAssembler;
         this.expenseReconciliationPort = expenseReconciliationPort;
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
@@ -148,8 +171,10 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     private Debt lockDebtForAdjustment(Long accountId, Long debtId) {
         CurrentUser currentUser = currentUser();
         accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
-        return debtRepository.findByAccountIdAndIdForUpdate(accountId, debtId)
+        Debt debt = debtRepository.findByAccountIdAndIdForUpdate(accountId, debtId)
                 .orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
+        consistencyGuard.requireConsistent(debt);
+        return debt;
     }
 
     private DebtPayment requireAdjustablePayment(Long accountId, Long debtId, Long paymentId) {
@@ -202,28 +227,6 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     }
 
     private DebtResponse toDebtResponse(Debt debt) {
-        return new DebtResponse(
-                debt.id(),
-                debt.accountId(),
-                debt.participantId(),
-                debt.originExpenseId(),
-                debt.sourceType().name(),
-                debt.name(),
-                debt.description(),
-                debt.totalAmount().amount(),
-                debt.scheduledTotalAmount().amount(),
-                debt.totalAmount().currency().name(),
-                debt.remainingBalance().amount(),
-                debt.remainingBalance().currency().name(),
-                debt.installmentCount(),
-                debt.installmentAmount() == null ? null : debt.installmentAmount().amount(),
-                debt.installmentAmount() == null ? null : debt.installmentAmount().currency().name(),
-                debt.startDate(),
-                debt.endDate(),
-                debt.state().name(),
-                debt.notes(),
-                debt.createdAt(),
-                debt.updatedAt()
-        );
+        return debtResponseAssembler.toResponse(debt);
     }
 }
