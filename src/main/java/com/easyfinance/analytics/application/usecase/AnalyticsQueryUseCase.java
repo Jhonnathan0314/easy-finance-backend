@@ -32,6 +32,13 @@ import com.easyfinance.analytics.application.response.ExpenseSummaryResponse;
 import com.easyfinance.analytics.application.response.MonthlySummaryResponse;
 import com.easyfinance.analytics.application.response.PaymentMethodBreakdownResponse;
 import com.easyfinance.analytics.application.response.PaymentMethodTypeBreakdownResponse;
+import com.easyfinance.analytics.application.query.CashflowGroupBy;
+import com.easyfinance.analytics.application.response.BudgetPeriodSnapshot;
+import com.easyfinance.analytics.application.response.CashflowItem;
+import com.easyfinance.periods.application.service.PeriodResolutionService;
+import com.easyfinance.periods.domain.PeriodResolver;
+import com.easyfinance.periods.domain.PeriodType;
+import com.easyfinance.periods.domain.ResolvedPeriod;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.UnauthorizedOperationException;
@@ -39,6 +46,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.YearMonth;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class AnalyticsQueryUseCase implements
@@ -58,23 +70,28 @@ public class AnalyticsQueryUseCase implements
     private final CurrentUserProvider currentUserProvider;
     private final AccountAuthorizationService accountAuthorizationService;
     private final AnalyticsQueryPort analyticsQueryPort;
+    private final PeriodResolutionService periodResolution;
 
     public AnalyticsQueryUseCase(
             CurrentUserProvider currentUserProvider,
             AccountAuthorizationService accountAuthorizationService,
-            AnalyticsQueryPort analyticsQueryPort
+            AnalyticsQueryPort analyticsQueryPort,
+            PeriodResolutionService periodResolution
     ) {
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
         this.analyticsQueryPort = analyticsQueryPort;
+        this.periodResolution = periodResolution;
     }
 
     @Override
     @Transactional(readOnly = true)
     public MonthlySummaryResponse getMonthlySummary(MonthlyAnalyticsQuery query) {
         requireActiveMember(query.accountId());
-        YearMonth period = YearMonth.of(query.year(), query.month());
-        return analyticsQueryPort.getMonthlySummary(query.accountId(), query.year(), query.month(), period.atDay(1), period.atEndOfMonth());
+        ResolvedPeriod period = periodResolution.resolve(query.accountId(), query.effectivePeriodType(), query.cycleStartDay(), YearMonth.of(query.year(), query.month()));
+        return analyticsQueryPort.getMonthlySummary(query.accountId(), query.year(), query.month(), period.start(), period.end())
+                .withPeriod(query.effectivePeriodType().name(), period.start(), period.end(),
+                        query.effectivePeriodType() == PeriodType.RETROSPECTIVE_CYCLE ? query.cycleStartDay() : null);
     }
 
     @Override
@@ -95,12 +112,23 @@ public class AnalyticsQueryUseCase implements
     @Transactional(readOnly = true)
     public CashflowResponse getCashflow(CashflowQuery query) {
         requireActiveMember(query.accountId());
+        if (query.groupBy() == CashflowGroupBy.CYCLE) {
+            PeriodType mode = query.periodType() == null ? PeriodType.FINANCIAL_CYCLE : query.periodType();
+            PeriodResolver resolver = periodResolution.resolver(query.accountId(), mode, query.cycleStartDay());
+            List<ResolvedPeriod> periods = resolver.covering(query.from(), query.to());
+            Map<String, ResolvedPeriod> byLabel = periods.stream().collect(Collectors.toMap(p -> p.label().toString(), Function.identity()));
+            List<CashflowItem> items = analyticsQueryPort.getCashflowByCycles(query.accountId(), query.from(), query.to(), query.participantId(), periods).stream()
+                    .map(item -> item.withRange(byLabel.get(item.period()).start(), byLabel.get(item.period()).end()))
+                    .toList();
+            return new CashflowResponse(query.accountId(), query.from(), query.to(), query.groupBy(), items, mode.name());
+        }
         return new CashflowResponse(
                 query.accountId(),
                 query.from(),
                 query.to(),
                 query.groupBy(),
-                analyticsQueryPort.getCashflow(query.accountId(), query.from(), query.to(), query.groupBy(), query.participantId())
+                analyticsQueryPort.getCashflow(query.accountId(), query.from(), query.to(), query.groupBy(), query.participantId()),
+                PeriodType.CALENDAR_MONTH.name()
         );
     }
 
@@ -170,27 +198,43 @@ public class AnalyticsQueryUseCase implements
     @Transactional(readOnly = true)
     public BudgetSummaryResponse getBudgetSummary(MonthlyAnalyticsQuery query) {
         requireActiveMember(query.accountId());
-        return analyticsQueryPort.getBudgetSummary(query.accountId(), query.year(), query.month());
+        BudgetSummaryResponse summary = analyticsQueryPort.getBudgetSummary(query.accountId(), query.year(), query.month());
+        if (summary.periodStart() != null) {
+            return summary; // an existing budget always runs on its own snapshot (the adapter filled it in)
+        }
+        ResolvedPeriod fallback = periodResolution.resolve(query.accountId(), query.effectivePeriodType(), query.cycleStartDay(), YearMonth.of(query.year(), query.month()));
+        return summary.withPeriod(query.effectivePeriodType().name(), fallback.start(), fallback.end());
     }
 
     @Override
     @Transactional(readOnly = true)
     public BudgetVsExpensesByCategoryResponse getBudgetVsExpensesByCategory(MonthlyAnalyticsQuery query) {
         requireActiveMember(query.accountId());
-        YearMonth period = YearMonth.of(query.year(), query.month());
+        // an existing budget runs on its own immutable snapshot; periodType/cycleStartDay only decide the range when there is no budget yet
+        Optional<BudgetPeriodSnapshot> snapshot = analyticsQueryPort.findBudgetPeriod(query.accountId(), query.year(), query.month());
+        String periodType;
+        java.time.LocalDate from;
+        java.time.LocalDate to;
+        if (snapshot.isPresent()) {
+            periodType = snapshot.get().periodType();
+            from = snapshot.get().start();
+            to = snapshot.get().end();
+        } else {
+            ResolvedPeriod period = periodResolution.resolve(query.accountId(), query.effectivePeriodType(), query.cycleStartDay(), YearMonth.of(query.year(), query.month()));
+            periodType = query.effectivePeriodType().name();
+            from = period.start();
+            to = period.end();
+        }
         return new BudgetVsExpensesByCategoryResponse(
                 query.accountId(),
                 query.year(),
                 query.month(),
-                period.atDay(1),
-                period.atEndOfMonth(),
-                analyticsQueryPort.getBudgetVsExpensesByCategory(
-                        query.accountId(),
-                        query.year(),
-                        query.month(),
-                        period.atDay(1),
-                        period.atEndOfMonth()
-                )
+                from,
+                to,
+                analyticsQueryPort.getBudgetVsExpensesByCategory(query.accountId(), query.year(), query.month(), from, to),
+                periodType,
+                from,
+                to
         );
     }
 

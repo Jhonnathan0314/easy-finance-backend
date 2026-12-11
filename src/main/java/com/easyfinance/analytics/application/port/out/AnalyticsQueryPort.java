@@ -18,8 +18,12 @@ import com.easyfinance.analytics.application.response.MonthlySummaryResponse;
 import com.easyfinance.analytics.application.response.PaymentMethodAmountItem;
 import com.easyfinance.analytics.application.response.PaymentMethodTypeAmountItem;
 
+import com.easyfinance.analytics.application.response.BudgetPeriodSnapshot;
+import com.easyfinance.periods.domain.ResolvedPeriod;
+
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 public interface AnalyticsQueryPort {
     MonthlySummaryResponse getMonthlySummary(Long accountId, Integer year, Integer month, LocalDate startInclusive, LocalDate endInclusive);
@@ -29,6 +33,9 @@ public interface AnalyticsQueryPort {
     ExpenseSummaryResponse getExpenseSummary(ExpenseSummaryQuery query);
 
     List<CashflowItem> getCashflow(Long accountId, LocalDate from, LocalDate to, CashflowGroupBy groupBy, Long participantId);
+
+    /** groupBy=CYCLE: groups by the label of the given consecutive periods, which must cover [from, to]. Items come without range. */
+    List<CashflowItem> getCashflowByCycles(Long accountId, LocalDate from, LocalDate to, Long participantId, List<ResolvedPeriod> periods);
 
     List<CategoryAmountItem> getExpensesByCategory(ExpenseBreakdownQuery query);
 
@@ -42,6 +49,8 @@ public interface AnalyticsQueryPort {
     DebtAnalyticsResponse getDebtAnalytics(DebtAnalyticsQuery query);
 
     BudgetSummaryResponse getBudgetSummary(Long accountId, Integer year, Integer month);
+
+    Optional<BudgetPeriodSnapshot> findBudgetPeriod(Long accountId, Integer year, Integer month);
 
     List<BudgetVsExpensesCategoryItem> getBudgetVsExpensesByCategory(Long accountId, Integer year, Integer month, LocalDate from, LocalDate to);
 }

@@ -15,6 +15,7 @@ import com.easyfinance.income.entrypoint.rest.dto.IncomeStatusDto;
 import com.easyfinance.income.entrypoint.rest.dto.PageResponseDto;
 import com.easyfinance.income.entrypoint.rest.dto.UpdateIncomeRequest;
 import com.easyfinance.income.entrypoint.rest.mapper.IncomeRestMapper;
+import com.easyfinance.periods.domain.PeriodType;
 import com.easyfinance.shared.application.PageQuery;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -78,7 +79,9 @@ public class IncomesController {
             @RequestParam(required = false) String search,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
-            @RequestParam(required = false) String sort
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) PeriodType periodType,
+            @RequestParam(required = false) Integer cycleStartDay
     ) {
         var query = new ListIncomesQuery(
                 accountId,
@@ -91,7 +94,9 @@ public class IncomesController {
                 status == null ? null : IncomeStatus.valueOf(status.name()),
                 search,
                 PageQuery.of(page, size),
-                sort
+                sort,
+                periodType,
+                cycleStartDay
         );
         return IncomeRestMapper.toDto(listIncomesPort.listIncomes(query), IncomeRestMapper::toDto);
     }

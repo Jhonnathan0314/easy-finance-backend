@@ -57,7 +57,11 @@ public final class AnalyticsRestMapper {
                 response.budgetPaid(),
                 response.budgetPending(),
                 toDto(response.reconciliation()),
-                response.generatedAt()
+                response.generatedAt(),
+                response.periodType(),
+                response.periodStart(),
+                response.periodEnd(),
+                response.cycleStartDay()
         );
     }
 
@@ -106,7 +110,10 @@ public final class AnalyticsRestMapper {
                 response.impactsCount(),
                 response.paidImpactsCount(),
                 response.activeImpactsCount(),
-                response.subBudgetsCount()
+                response.subBudgetsCount(),
+                response.periodType(),
+                response.periodStart(),
+                response.periodEnd()
         );
     }
 
@@ -117,7 +124,10 @@ public final class AnalyticsRestMapper {
                 response.month(),
                 response.from(),
                 response.to(),
-                response.items().stream().map(AnalyticsRestMapper::toDto).toList()
+                response.items().stream().map(AnalyticsRestMapper::toDto).toList(),
+                response.periodType(),
+                response.periodStart(),
+                response.periodEnd()
         );
     }
 
@@ -156,7 +166,8 @@ public final class AnalyticsRestMapper {
                 response.from(),
                 response.to(),
                 response.groupBy().name(),
-                response.items().stream().map(AnalyticsRestMapper::toDto).toList()
+                response.items().stream().map(AnalyticsRestMapper::toDto).toList(),
+                response.periodType()
         );
     }
 
@@ -189,7 +200,9 @@ public final class AnalyticsRestMapper {
                 item.simpleExpenseOutflow(),
                 item.debtPaymentOutflow(),
                 item.totalOutflow(),
-                item.netCashflow()
+                item.netCashflow(),
+                item.periodStart(),
+                item.periodEnd()
         );
     }
 

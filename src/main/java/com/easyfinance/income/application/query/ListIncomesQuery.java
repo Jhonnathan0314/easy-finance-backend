@@ -1,6 +1,7 @@
 package com.easyfinance.income.application.query;
 
 import com.easyfinance.income.domain.model.IncomeStatus;
+import com.easyfinance.periods.domain.PeriodType;
 import com.easyfinance.shared.application.PageQuery;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
 
@@ -18,7 +19,9 @@ public record ListIncomesQuery(
         IncomeStatus status,
         String search,
         PageQuery pageQuery,
-        String sort
+        String sort,
+        PeriodType periodType,
+        Integer cycleStartDay
 ) {
     public ListIncomesQuery {
         if (month != null && year == null) {
@@ -35,6 +38,16 @@ public record ListIncomesQuery(
         }
         search = normalizeSearch(search);
         categoryIds = normalizeIds(categoryIds);
+    }
+
+    public ListIncomesQuery(Long accountId, Integer year, Integer month, LocalDate from, LocalDate to, List<Long> categoryIds, Long participantId,
+                            IncomeStatus status, String search, PageQuery pageQuery, String sort) {
+        this(accountId, year, month, from, to, categoryIds, participantId, status, search, pageQuery, sort, null, null);
+    }
+
+    /** The same query restricted to a resolved period range instead of (year, month). */
+    public ListIncomesQuery withPeriodRange(LocalDate periodFrom, LocalDate periodTo) {
+        return new ListIncomesQuery(accountId, null, null, periodFrom, periodTo, categoryIds, participantId, status, search, pageQuery, sort, null, null);
     }
 
     private static String normalizeSearch(String value) {

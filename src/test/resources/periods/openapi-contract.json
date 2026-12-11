@@ -1,0 +1,62 @@
+{
+  "paths" : {
+    "/api/v1/accounts/{accountId}/budgets/cycle-adaptation-proposal" : [ "get" ],
+    "/api/v1/accounts/{accountId}/period-config" : [ "get", "put" ],
+    "/api/v1/accounts/{accountId}/periods" : [ "get" ],
+    "/api/v1/accounts/{accountId}/periods/resolve" : [ "get" ]
+  },
+  "schemas" : {
+    "BudgetResponseDto" : {
+      "properties" : [ "accountId", "createdAt", "id", "month", "name", "periodEnd", "periodStart", "periodType", "status", "transition", "updatedAt", "year" ],
+      "required" : [ ]
+    },
+    "BudgetSummaryResponseDto" : {
+      "properties" : [ "accountId", "activeImpactsCount", "budgetId", "expectedAmount", "impactsCount", "month", "paidAmount", "paidImpactsCount", "pendingAmount", "periodEnd", "periodStart", "periodType", "subBudgetsCount", "year" ],
+      "required" : [ ]
+    },
+    "BudgetVsExpensesByCategoryResponseDto" : {
+      "properties" : [ "accountId", "from", "items", "month", "periodEnd", "periodStart", "periodType", "to", "year" ],
+      "required" : [ ]
+    },
+    "CashflowItemDto" : {
+      "properties" : [ "debtPaymentOutflow", "netCashflow", "period", "periodEnd", "periodStart", "simpleExpenseOutflow", "totalIncome", "totalOutflow" ],
+      "required" : [ ]
+    },
+    "CashflowResponseDto" : {
+      "properties" : [ "accountId", "from", "groupBy", "items", "periodType", "to" ],
+      "required" : [ ]
+    },
+    "ConfigItem" : {
+      "properties" : [ "createdAt", "cycleStartDay", "effectiveMonth", "effectiveYear", "id" ],
+      "required" : [ ]
+    },
+    "Conflict" : {
+      "properties" : [ "budgetId", "code", "month", "year" ],
+      "required" : [ ]
+    },
+    "CycleAdaptationProposalResponse" : {
+      "properties" : [ "accountId", "cycleStartDay", "effectiveMonth", "effectiveYear", "items" ],
+      "required" : [ ]
+    },
+    "Item" : {
+      "properties" : [ "budgetId", "conflicts", "currentEnd", "currentPeriodType", "currentStart", "hasExecution", "hasManualSubBudgets", "month", "plannedTotal", "proposedEnd", "proposedPeriodType", "proposedStart", "status", "suggestedAction", "transition", "year" ],
+      "required" : [ ]
+    },
+    "MonthlySummaryResponseDto" : {
+      "properties" : [ "accountId", "activeDebtsCount", "budgetExpected", "budgetPaid", "budgetPending", "cycleStartDay", "generatedAt", "month", "netBalance", "netCashBalance", "paidDebtsCount", "periodEnd", "periodStart", "periodType", "reconciliation", "totalDebtPaidInMonth", "totalDebtRemaining", "totalExpenses", "totalIncome", "year" ],
+      "required" : [ ]
+    },
+    "PeriodConfigView" : {
+      "properties" : [ "accountId", "businessDate", "configs", "currentPeriod", "mode", "pendingConfig" ],
+      "required" : [ ]
+    },
+    "PeriodView" : {
+      "properties" : [ "days", "end", "month", "periodType", "start", "transition", "year" ],
+      "required" : [ ]
+    },
+    "SetPeriodConfigRequest" : {
+      "properties" : [ "cycleStartDay", "effectiveMonth", "effectiveYear" ],
+      "required" : [ "cycleStartDay", "effectiveMonth", "effectiveYear" ]
+    }
+  }
+}

@@ -23,6 +23,8 @@ import com.easyfinance.analytics.application.response.MonthlySummaryResponse;
 import com.easyfinance.analytics.application.response.PaymentMethodAmountItem;
 import com.easyfinance.analytics.application.response.ReconciliationSummary;
 import com.easyfinance.analytics.application.response.PaymentMethodTypeAmountItem;
+import com.easyfinance.analytics.application.response.BudgetPeriodSnapshot;
+import com.easyfinance.periods.domain.ResolvedPeriod;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -39,6 +41,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
 
 @Repository
 public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
@@ -221,16 +225,26 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
 
     @Override
     public List<CashflowItem> getCashflow(Long accountId, LocalDate from, LocalDate to, CashflowGroupBy groupBy, Long participantId) {
+        return cashflow(accountId, from, to, participantId, column -> periodStartExpression(column, groupBy), periodLabelExpression(groupBy));
+    }
+
+    @Override
+    public List<CashflowItem> getCashflowByCycles(Long accountId, LocalDate from, LocalDate to, Long participantId, List<ResolvedPeriod> periods) {
+        // each date maps to the first day of its cycle's label month (the label is the month of closing); the periods are resolved by the domain
+        // and cover [from, to], so the CASE always matches. Dates are rendered from LocalDate (ISO), never from user text.
+        return cashflow(accountId, from, to, participantId, column -> cycleExpression(column, periods), periodLabelExpression(CashflowGroupBy.MONTH));
+    }
+
+    private List<CashflowItem> cashflow(Long accountId, LocalDate from, LocalDate to, Long participantId, Function<String, String> periodExpression, String periodLabel) {
         MapSqlParameterSource params = rangeParams(accountId, from, to)
                 .addValue("participantId", participantId);
 
         String incomeFilter = incomeFilter("i", null, true, null, participantId);
         String simpleExpenseFilter = cashSimpleExpenseFilter("e", null, null, participantId);
         String debtPaymentFilter = debtPaymentFilter(CASH_OUTFLOW_TREATMENT, null, null, participantId);
-        String incomePeriod = periodStartExpression("i.income_date", groupBy);
-        String expensePeriod = periodStartExpression("e.expense_date", groupBy);
-        String paymentPeriod = periodStartExpression("dp.payment_date", groupBy);
-        String periodLabel = periodLabelExpression(groupBy);
+        String incomePeriod = periodExpression.apply("i.income_date");
+        String expensePeriod = periodExpression.apply("e.expense_date");
+        String paymentPeriod = periodExpression.apply("dp.payment_date");
 
         String sql = """
                 SELECT
@@ -431,17 +445,15 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
 
     @Override
     public BudgetSummaryResponse getBudgetSummary(Long accountId, Integer year, Integer month) {
-        YearMonth period = YearMonth.of(year, month);
+        // EF-07: the execution range is the budget's own immutable snapshot (budgets.period_start/period_end), never derived from (year, month)
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("accountId", accountId)
                 .addValue("year", year)
-                .addValue("month", month)
-                .addValue("from", period.atDay(1))
-                .addValue("to", period.atEndOfMonth());
+                .addValue("month", month);
         return namedJdbcTemplate.query(
                 """
                 WITH budget_row AS (
-                    SELECT b.id
+                    SELECT b.id, b.period_type, b.period_start, b.period_end
                     FROM budgets b
                     WHERE b.account_id = :accountId
                       AND b.year = :year
@@ -467,8 +479,9 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 manual_execution AS (
                     SELECT COALESCE(SUM(e.amount), 0) AS paid_amount
                     FROM expenses e
+                    JOIN budget_row br ON TRUE
                     WHERE e.account_id = :accountId
-                      AND e.expense_date BETWEEN :from AND :to
+                      AND e.expense_date BETWEEN br.period_start AND br.period_end
                       AND e.status = 'ACTIVE'
                       AND e.expense_type = 'SIMPLE'
                       AND e.source_type IN ('MANUAL', 'IMPORT')
@@ -498,6 +511,9 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 )
                 SELECT
                     b.id AS budget_id,
+                    b.period_type AS period_type,
+                    b.period_start AS period_start,
+                    b.period_end AS period_end,
                     COALESCE(mb.expected_amount, 0) + COALESCE(ib.expected_amount, 0) AS expected_amount,
                     COALESCE(me.paid_amount, 0) + COALESCE(ib.paid_amount, 0) AS paid_amount,
                     COALESCE(ib.impacts_count, 0) AS impacts_count,
@@ -528,10 +544,20 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                             count(rs, "impacts_count"),
                             count(rs, "paid_impacts_count"),
                             count(rs, "active_impacts_count"),
-                            count(rs, "sub_budgets_count")
+                            count(rs, "sub_budgets_count"),
+                            rs.getString("period_type"),
+                            rs.getObject("period_start", LocalDate.class),
+                            rs.getObject("period_end", LocalDate.class)
                     );
                 }
         );
+    }
+
+    @Override
+    public Optional<BudgetPeriodSnapshot> findBudgetPeriod(Long accountId, Integer year, Integer month) {
+        return jdbcTemplate.query("SELECT period_type, period_start, period_end FROM budgets WHERE account_id = ? AND year = ? AND month = ?",
+                (rs, n) -> new BudgetPeriodSnapshot(rs.getString("period_type"), rs.getObject("period_start", LocalDate.class), rs.getObject("period_end", LocalDate.class)),
+                accountId, year, month).stream().findFirst();
     }
 
     @Override
@@ -763,13 +789,23 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
             case DAY -> column;
             case WEEK -> "date_trunc('week', " + column + ")::date";
             case MONTH -> "date_trunc('month', " + column + ")::date";
+            case CYCLE -> throw new IllegalArgumentException("groupBy=CYCLE is resolved with cycleExpression");
         };
+    }
+
+    private static String cycleExpression(String column, List<ResolvedPeriod> periods) {
+        StringBuilder expression = new StringBuilder("(CASE");
+        for (ResolvedPeriod period : periods) {
+            expression.append(" WHEN ").append(column).append(" BETWEEN DATE '").append(period.start()).append("' AND DATE '").append(period.end())
+                    .append("' THEN DATE '").append(period.label().atDay(1)).append('\'');
+        }
+        return expression.append(" END)").toString();
     }
 
     private static String periodLabelExpression(CashflowGroupBy groupBy) {
         return switch (groupBy) {
             case DAY, WEEK -> "to_char(period_start, 'YYYY-MM-DD')";
-            case MONTH -> "to_char(period_start, 'YYYY-MM')";
+            case MONTH, CYCLE -> "to_char(period_start, 'YYYY-MM')";
         };
     }
 
