@@ -1,6 +1,9 @@
 package com.easyfinance.budgets.entrypoint.rest;
 
+import com.easyfinance.budgets.application.port.in.BudgetCycleAdaptationPort;
 import com.easyfinance.budgets.application.port.in.DuplicateBudgetPort;
+import com.easyfinance.budgets.application.response.CycleAdaptationProposalResponse;
+import io.swagger.v3.oas.annotations.Operation;
 import com.easyfinance.budgets.application.port.in.CreateAnnualBudgetPort;
 import com.easyfinance.budgets.application.port.in.GetBudgetPort;
 import com.easyfinance.budgets.application.port.in.ListBudgetsPort;
@@ -16,6 +19,7 @@ import com.easyfinance.budgets.entrypoint.rest.dto.DuplicateBudgetRequest;
 import com.easyfinance.budgets.entrypoint.rest.dto.PageResponseDto;
 import com.easyfinance.budgets.entrypoint.rest.dto.UpsertBudgetRequest;
 import com.easyfinance.budgets.entrypoint.rest.mapper.BudgetRestMapper;
+import com.easyfinance.periods.domain.PeriodType;
 import com.easyfinance.shared.application.PageQuery;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,13 +40,28 @@ public class BudgetsController {
     private final ListBudgetsPort listBudgetsPort;
     private final DuplicateBudgetPort duplicateBudgetPort;
     private final CreateAnnualBudgetPort createAnnualBudgetPort;
+    private final BudgetCycleAdaptationPort cycleAdaptationPort;
 
-    public BudgetsController(UpsertBudgetPort upsertBudgetPort, GetBudgetPort getBudgetPort, ListBudgetsPort listBudgetsPort, DuplicateBudgetPort duplicateBudgetPort, CreateAnnualBudgetPort createAnnualBudgetPort) {
+    public BudgetsController(UpsertBudgetPort upsertBudgetPort, GetBudgetPort getBudgetPort, ListBudgetsPort listBudgetsPort, DuplicateBudgetPort duplicateBudgetPort, CreateAnnualBudgetPort createAnnualBudgetPort, BudgetCycleAdaptationPort cycleAdaptationPort) {
         this.upsertBudgetPort = upsertBudgetPort;
         this.getBudgetPort = getBudgetPort;
         this.listBudgetsPort = listBudgetsPort;
         this.duplicateBudgetPort = duplicateBudgetPort;
         this.createAnnualBudgetPort = createAnnualBudgetPort;
+        this.cycleAdaptationPort = cycleAdaptationPort;
+    }
+
+    @GetMapping("/cycle-adaptation-proposal")
+    @Operation(summary = "Propuesta de adaptacion de presupuestos a una vigencia de ciclo (EF-07, SOLO LECTURA: no escribe nada)",
+            description = "Por cada presupuesto con etiqueta >= (vigencia - 1 mes): rango actual, rango propuesto, hasExecution, hasManualSubBudgets, plannedTotal, "
+                    + "suggestedAction (REPLACE_EMPTY | REVIEW_WITH_PLAN | TRANSITION_SHORT_MANUAL | NO_CHANGE) y conflictos de solapamiento con presupuestos que no se adaptarian. Miembros activos.")
+    public CycleAdaptationProposalResponse cycleAdaptationProposal(
+            @PathVariable Long accountId,
+            @RequestParam Integer cycleStartDay,
+            @RequestParam Integer effectiveYear,
+            @RequestParam Integer effectiveMonth
+    ) {
+        return cycleAdaptationPort.propose(accountId, cycleStartDay, effectiveYear, effectiveMonth);
     }
 
     @PutMapping("/{year}/{month}")
@@ -50,14 +69,16 @@ public class BudgetsController {
             @PathVariable Long accountId,
             @PathVariable Integer year,
             @PathVariable Integer month,
+            @RequestParam(required = false) PeriodType periodType,
             @Valid @RequestBody(required = false) UpsertBudgetRequest request
     ) {
-        return BudgetRestMapper.toDto(upsertBudgetPort.upsertBudget(BudgetRestMapper.toCommand(accountId, year, month, request)));
+        return BudgetRestMapper.toDto(upsertBudgetPort.upsertBudget(BudgetRestMapper.toCommand(accountId, year, month, request, periodType)));
     }
 
     @GetMapping("/{year}/{month}")
-    public BudgetDetailResponseDto get(@PathVariable Long accountId, @PathVariable Integer year, @PathVariable Integer month) {
-        return BudgetRestMapper.toDto(getBudgetPort.getBudget(accountId, year, month));
+    public BudgetDetailResponseDto get(@PathVariable Long accountId, @PathVariable Integer year, @PathVariable Integer month,
+                                       @RequestParam(required = false) PeriodType periodType) {
+        return BudgetRestMapper.toDto(getBudgetPort.getBudget(accountId, year, month, periodType));
     }
 
     @PostMapping("/{sourceYear}/{sourceMonth}/duplicate")

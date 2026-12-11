@@ -35,7 +35,7 @@ class BudgetsControllerTest {
     private final DuplicateBudgetPort duplicateBudgetPort = mock(DuplicateBudgetPort.class);
     private final CreateAnnualBudgetPort createAnnualBudgetPort = mock(CreateAnnualBudgetPort.class);
     private final MockMvc mockMvc = MockMvcBuilders
-            .standaloneSetup(new BudgetsController(upsertBudgetPort, getBudgetPort, listBudgetsPort, duplicateBudgetPort, createAnnualBudgetPort))
+            .standaloneSetup(new BudgetsController(upsertBudgetPort, getBudgetPort, listBudgetsPort, duplicateBudgetPort, createAnnualBudgetPort, mock(com.easyfinance.budgets.application.port.in.BudgetCycleAdaptationPort.class)))
             .setControllerAdvice(new GlobalExceptionHandler())
             .build();
 
@@ -52,7 +52,7 @@ class BudgetsControllerTest {
 
     @Test
     void getBudgetReturnsDetails() throws Exception {
-        when(getBudgetPort.getBudget(1L, 2026, 5)).thenReturn(new BudgetDetailResponse(budget(), List.of(), List.of()));
+        when(getBudgetPort.getBudget(1L, 2026, 5, null)).thenReturn(new BudgetDetailResponse(budget(), List.of(), List.of()));
 
         mockMvc.perform(get("/api/v1/accounts/1/budgets/2026/5"))
                 .andExpect(status().isOk())

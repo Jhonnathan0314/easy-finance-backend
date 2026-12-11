@@ -12,6 +12,10 @@ import com.easyfinance.budgets.application.port.out.SubBudgetRepositoryPort;
 import com.easyfinance.budgets.domain.model.Budget;
 import com.easyfinance.budgets.domain.model.BudgetStatus;
 import com.easyfinance.budgets.domain.model.SubBudget;
+import com.easyfinance.periods.application.service.PeriodResolutionService;
+import com.easyfinance.periods.domain.ResolvedPeriod;
+import com.easyfinance.shared.domain.ConflictException;
+import java.time.YearMonth;
 import com.easyfinance.catalogs.application.port.in.CatalogValidationPort;
 import com.easyfinance.catalogs.application.port.out.CategoryRepositoryPort;
 import com.easyfinance.catalogs.application.validation.CategoryValidationView;
@@ -66,6 +70,7 @@ public class BudgetImportUseCase implements GenerateAnnualBudgetImportTemplatePo
     private final AssignedParticipantValidator assignedParticipantValidator;
     private final AccountParticipantRepositoryPort accountParticipantRepository;
     private final ParticipantLookupPort participantLookupPort;
+    private final PeriodResolutionService periodResolution;
     private final long maxFileSizeBytes;
 
     public BudgetImportUseCase(
@@ -80,6 +85,7 @@ public class BudgetImportUseCase implements GenerateAnnualBudgetImportTemplatePo
             AssignedParticipantValidator assignedParticipantValidator,
             AccountParticipantRepositoryPort accountParticipantRepository,
             ParticipantLookupPort participantLookupPort,
+            PeriodResolutionService periodResolution,
             @Value("${easy-finance.imports.budgets-annual.max-file-size-bytes:5242880}") long maxFileSizeBytes
     ) {
         this.currentUserProvider = currentUserProvider;
@@ -93,6 +99,7 @@ public class BudgetImportUseCase implements GenerateAnnualBudgetImportTemplatePo
         this.assignedParticipantValidator = assignedParticipantValidator;
         this.accountParticipantRepository = accountParticipantRepository;
         this.participantLookupPort = participantLookupPort;
+        this.periodResolution = periodResolution;
         this.maxFileSizeBytes = maxFileSizeBytes;
     }
 
@@ -124,8 +131,18 @@ public class BudgetImportUseCase implements GenerateAnnualBudgetImportTemplatePo
         }
 
         int createdSubBudgetsCount = 0;
+        // EF-07: the 12 budgets of the year take the operative period of each label (calendar months while the account has no cycles)
+        List<ResolvedPeriod> periods = periodResolution.operative(command.accountId())
+                .range(YearMonth.of(validatedImport.year(), 1), YearMonth.of(validatedImport.year(), 12));
+        for (ResolvedPeriod period : periods) {
+            if (!budgetRepository.findOverlapping(command.accountId(), period.start(), period.end(), null).isEmpty()) {
+                throw new ConflictException("BUDGET_PERIOD_OVERLAP", "Period " + period.label() + " overlaps an existing budget of the account.");
+            }
+        }
         for (int month = 1; month <= 12; month++) {
-            Budget budget = budgetRepository.save(Budget.create(command.accountId(), validatedImport.year(), month, validatedImport.budgetName())
+            ResolvedPeriod period = periods.get(month - 1);
+            Budget budget = budgetRepository.save(Budget.create(command.accountId(), validatedImport.year(), month, validatedImport.budgetName(),
+                            period.type(), period.start(), period.end())
                     .update(validatedImport.budgetName(), BudgetStatus.ACTIVE));
             Map<CombinationKey, ValidatedRow> finalRows = new HashMap<>(validatedImport.baseRows());
             finalRows.putAll(validatedImport.monthRows().get(month));

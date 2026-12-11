@@ -5,11 +5,16 @@ import com.easyfinance.analytics.application.query.CashflowGroupBy;
 import java.time.LocalDate;
 import java.util.List;
 
+/** {@code periodType}: only for groupBy=CYCLE, the mode used to cut cycles (CALENDAR_MONTH otherwise). */
 public record CashflowResponse(
         Long accountId,
         LocalDate from,
         LocalDate to,
         CashflowGroupBy groupBy,
-        List<CashflowItem> items
+        List<CashflowItem> items,
+        String periodType
 ) {
+    public CashflowResponse(Long accountId, LocalDate from, LocalDate to, CashflowGroupBy groupBy, List<CashflowItem> items) {
+        this(accountId, from, to, groupBy, items, null);
+    }
 }

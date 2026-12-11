@@ -10,6 +10,7 @@ import com.easyfinance.budgets.infrastructure.persistence.jpa.BudgetJpaEntity;
 import com.easyfinance.budgets.infrastructure.persistence.jpa.BudgetStatusJpa;
 import com.easyfinance.budgets.infrastructure.persistence.jpa.SpringDataBudgetRepository;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
+import com.easyfinance.shared.domain.ConflictException;
 import com.easyfinance.shared.domain.NotFoundException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -17,12 +18,15 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 
 @Repository
 public class JpaBudgetRepositoryAdapter implements BudgetRepositoryPort {
 
     private static final String UNIQUE_ACCOUNT_YEAR_MONTH = "uq_budgets_account_year_month";
+    private static final String NO_OVERLAP_GUARD = "ex_budgets_account_period_no_overlap";
 
     private final SpringDataBudgetRepository repository;
     private final BudgetPersistenceMapper mapper = new BudgetPersistenceMapper();
@@ -46,6 +50,9 @@ public class JpaBudgetRepositoryAdapter implements BudgetRepositoryPort {
             if (isConstraint(ex, UNIQUE_ACCOUNT_YEAR_MONTH)) {
                 throw new BusinessRuleViolationException("BUDGET_TARGET_ALREADY_EXISTS", "Target budget already exists.", ex);
             }
+            if (isConstraint(ex, NO_OVERLAP_GUARD)) {
+                throw overlap(ex);
+            }
             throw ex;
         }
     }
@@ -62,8 +69,35 @@ public class JpaBudgetRepositoryAdapter implements BudgetRepositoryPort {
 
     @Override
     @Transactional
-    public Budget getOrCreateMonthlyBudget(Long accountId, Integer year, Integer month, String defaultName) {
-        return mapper.toDomain(repository.upsertMonthlyBudget(accountId, year, month, defaultName));
+    public Budget getOrCreate(Budget probe) {
+        try {
+            return mapper.toDomain(repository.upsertBudget(probe.accountId(), probe.year(), probe.month(), probe.name(),
+                    probe.periodType().name(), probe.periodStart(), probe.periodEnd()));
+        } catch (DataIntegrityViolationException ex) {
+            if (isConstraint(ex, NO_OVERLAP_GUARD)) {
+                throw overlap(ex);
+            }
+            throw ex;
+        }
+    }
+
+    @Override
+    public Optional<Budget> findContaining(Long accountId, LocalDate date) {
+        return repository.findFirstByAccountIdAndPeriodStartLessThanEqualAndPeriodEndGreaterThanEqual(accountId, date, date).map(mapper::toDomain);
+    }
+
+    @Override
+    public List<Budget> findOverlapping(Long accountId, LocalDate start, LocalDate end, Long excludeBudgetId) {
+        return repository.findOverlapping(accountId, start, end, excludeBudgetId == null ? -1L : excludeBudgetId).stream().map(mapper::toDomain).toList();
+    }
+
+    @Override
+    public List<Budget> findFromLabel(Long accountId, Integer year, Integer month) {
+        return repository.findFromLabel(accountId, year, month).stream().map(mapper::toDomain).toList();
+    }
+
+    private static ConflictException overlap(Throwable cause) {
+        return new ConflictException("BUDGET_PERIOD_OVERLAP", "The budget period overlaps another budget of the account.", cause);
     }
 
     @Override

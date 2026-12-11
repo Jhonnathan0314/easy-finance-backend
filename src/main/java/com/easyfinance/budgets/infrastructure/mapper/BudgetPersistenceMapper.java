@@ -4,6 +4,7 @@ import com.easyfinance.budgets.domain.model.Budget;
 import com.easyfinance.budgets.domain.model.BudgetStatus;
 import com.easyfinance.budgets.infrastructure.persistence.jpa.BudgetJpaEntity;
 import com.easyfinance.budgets.infrastructure.persistence.jpa.BudgetStatusJpa;
+import com.easyfinance.periods.domain.PeriodType;
 
 public class BudgetPersistenceMapper {
 
@@ -15,6 +16,9 @@ public class BudgetPersistenceMapper {
                 entity.getMonth(),
                 entity.getName(),
                 BudgetStatus.valueOf(entity.getStatus().name()),
+                PeriodType.valueOf(entity.getPeriodType()),
+                entity.getPeriodStart(),
+                entity.getPeriodEnd(),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
@@ -33,5 +37,8 @@ public class BudgetPersistenceMapper {
         entity.setMonth(budget.month());
         entity.setName(budget.name());
         entity.setStatus(BudgetStatusJpa.valueOf(budget.status().name()));
+        entity.setPeriodType(budget.periodType().name());
+        entity.setPeriodStart(budget.periodStart());
+        entity.setPeriodEnd(budget.periodEnd());
     }
 }

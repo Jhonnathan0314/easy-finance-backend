@@ -1,8 +1,10 @@
 package com.easyfinance.analytics.entrypoint.rest.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 
 public record MonthlySummaryResponseDto(
         Long accountId,
@@ -28,6 +30,15 @@ public record MonthlySummaryResponseDto(
         @Schema(description = "Informational EF-03 reconciliation figures (all non-negative, not necessarily additive). Zero when the period has no reconciliations.")
         ReconciliationSummaryDto reconciliation,
         @Schema(description = "Moment the response was generated: the reference instant of the current debt balances and counts.")
-        Instant generatedAt
+        Instant generatedAt,
+        @Schema(description = "Modo con el que se calculo el rango: CALENDAR_MONTH (defecto), FINANCIAL_CYCLE (configuracion operativa de la cuenta) o RETROSPECTIVE_CYCLE.")
+        String periodType,
+        @Schema(description = "Inicio (inclusivo) del rango consultado.")
+        LocalDate periodStart,
+        @Schema(description = "Fin (inclusivo) del rango consultado.")
+        LocalDate periodEnd,
+        @Schema(description = "Dia de inicio uniforme; solo en RETROSPECTIVE_CYCLE.")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        Integer cycleStartDay
 ) {
 }

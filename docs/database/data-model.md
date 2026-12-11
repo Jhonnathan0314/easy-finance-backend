@@ -298,19 +298,25 @@ Columns:
 - `month INTEGER NOT NULL`
 - `name VARCHAR(150) NULL`
 - `status VARCHAR(30) NOT NULL`
+- `period_type VARCHAR(30) NOT NULL` (EF-07, V34): `CALENDAR_MONTH` or `FINANCIAL_CYCLE`
+- `period_start DATE NOT NULL`, `period_end DATE NOT NULL` (EF-07, V34): immutable snapshot of the executed range
 - audit fields
 
-There is no `description` column on `budgets`.
+`(year, month)` is the LABEL (month of closing); the executed range is `[period_start, period_end]`. There is no `description` column on `budgets`.
 
 Constraints:
 
 - unique `(account_id, year, month)`
 - `year BETWEEN 2000 AND 2100 AND month BETWEEN 1 AND 12`
 - foreign key to accounts
+- `chk_budgets_period_type`, `chk_budgets_period_range` (start <= end, at most 62 days)
+- trigger `trg_budgets_period_no_overlap`: ranges of one account never overlap (SQLSTATE 23P01, constraint name `ex_budgets_account_period_no_overlap`; advisory lock per account)
+- trigger `trg_budgets_default_period`: legacy inserts without snapshot columns get the calendar month
 
 Indexes:
 
 - `idx_budgets_account_period`
+- `idx_budgets_account_period_range` (account_id, period_start, period_end)
 
 ### sub_budgets
 
@@ -496,3 +502,9 @@ Constraints: null-coherence of the four columns, valid treatment, composite FK `
 
 - `debts` (V28): `repayment_mode` (`STANDARD` default | `INTEREST_ONLY`), `periodic_interest_rate NUMERIC(9,6)` NULL, `interest_period` NULL (`MONTHLY`), `originated_on` DATE NULL. `INTEREST_ONLY` requires MANUAL source, no installments, rate and period.
 - `debt_capital_movements` (V29): `id`, `account_id`, `debt_id` (composite FK to `debts(account_id, id)`, `ON DELETE RESTRICT`), `movement_type` (`INITIAL_PRINCIPAL` | `ADDITIONAL_DISBURSEMENT`), `amount > 0`, `currency` COP, `movement_date` NULL, `date_precision` (`EXACT` | `APPROXIMATE` | `UNKNOWN`), `cash_effect` (CHECK `= 'NONE'` in this phase; EF-09 will widen it together with full cash-inflow support), `status` (`ACTIVE` | `CANCELLED`), `notes`, `idempotency_key VARCHAR(100)` NULL (required by the API for every additional disbursement; NULL only for the internally generated `INITIAL_PRINCIPAL`; CHECK 8-100 chars; partial unique index `(account_id, debt_id, idempotency_key) WHERE idempotency_key IS NOT NULL`), audit columns. One ACTIVE `INITIAL_PRINCIPAL` per debt (partial unique index). See `domain/interest-only-debts.md`.
+
+## EF-07 — Configurable financial cycles (V33–V34)
+
+- `account_period_configs` (V33): `id`, `account_id` FK, `cycle_start_day SMALLINT` (1..28), `effective_year`, `effective_month` (the first LABEL under the new day), `created_at`, `created_by`; `UNIQUE (account_id, effective_year, effective_month)`. Rows are validities: a started validity is immutable history; at most one pending validity (replaced by a new PUT). No row = calendar months.
+- `budgets` (V34): `period_type`, `period_start`, `period_end` added, backfilled to the calendar month, NOT NULL, CHECKs, range index and the two triggers described above. `UNIQUE (account_id, year, month)` is kept. Both scripts are additive and re-runnable (`IF NOT EXISTS`, `WHERE ... IS NULL`, guarded constraints, `CREATE OR REPLACE`).
+- Period rule: start(L) = day 1 of month L if S = 1, else day S of month L-1 (inclusive); end(L) = start(L+1) - 1. Day 1 is the calendar month.

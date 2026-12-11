@@ -28,12 +28,15 @@ class JpaBudgetRepositoryAdapterTest {
         entity.setMonth(5);
         entity.setName("Budget 2026-05");
         entity.setStatus(BudgetStatusJpa.ACTIVE);
-        when(repository.upsertMonthlyBudget(1L, 2026, 5, "Budget 2026-05")).thenReturn(entity);
+        entity.setPeriodType("CALENDAR_MONTH");
+        entity.setPeriodStart(java.time.LocalDate.of(2026, 5, 1));
+        entity.setPeriodEnd(java.time.LocalDate.of(2026, 5, 31));
+        when(repository.upsertBudget(1L, 2026, 5, "Budget 2026-05", "CALENDAR_MONTH", java.time.LocalDate.of(2026, 5, 1), java.time.LocalDate.of(2026, 5, 31))).thenReturn(entity);
 
-        var budget = adapter.getOrCreateMonthlyBudget(1L, 2026, 5, "Budget 2026-05");
+        var budget = adapter.getOrCreate(com.easyfinance.budgets.domain.model.Budget.create(1L, 2026, 5, "Budget 2026-05"));
 
         assertThat(budget.id()).isEqualTo(10L);
-        verify(repository).upsertMonthlyBudget(1L, 2026, 5, "Budget 2026-05");
+        verify(repository).upsertBudget(1L, 2026, 5, "Budget 2026-05", "CALENDAR_MONTH", java.time.LocalDate.of(2026, 5, 1), java.time.LocalDate.of(2026, 5, 31));
     }
 
     @Test

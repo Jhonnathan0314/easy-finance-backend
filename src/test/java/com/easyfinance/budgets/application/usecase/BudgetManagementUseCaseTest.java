@@ -77,7 +77,7 @@ class BudgetManagementUseCaseTest {
     private final BudgetExpenseExecutionQueryPort expenseExecutionQueryPort = mock(BudgetExpenseExecutionQueryPort.class);
     private final AccountAuthorizationService authorizationService = new AccountAuthorizationService(accountRepository, accountParticipantRepository);
     private final AssignedParticipantValidator assignedParticipantValidator = new AssignedParticipantValidator(accountParticipantRepository);
-    private final BudgetManagementUseCase useCase = new BudgetManagementUseCase(currentUserProvider, authorizationService, assignedParticipantValidator, catalogValidationPort, budgetRepository, subBudgetRepository, impactRepository, expenseExecutionQueryPort);
+    private final BudgetManagementUseCase useCase = new BudgetManagementUseCase(currentUserProvider, authorizationService, assignedParticipantValidator, catalogValidationPort, budgetRepository, subBudgetRepository, impactRepository, expenseExecutionQueryPort, new com.easyfinance.periods.application.service.PeriodResolutionService(mock(com.easyfinance.periods.application.port.out.PeriodConfigRepositoryPort.class), new com.easyfinance.shared.application.BusinessClock()));
 
     @BeforeEach
     void setUp() {
@@ -570,8 +570,7 @@ class BudgetManagementUseCaseTest {
 
     @Test
     void createsMonthlyImpactsForInstallmentDebt() {
-        when(budgetRepository.getOrCreateMonthlyBudget(any(), any(), any(), any())).thenAnswer(invocation ->
-                persistedBudget(Budget.create(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3)), 100L));
+        when(budgetRepository.getOrCreate(any(Budget.class))).thenAnswer(invocation -> persistedBudget(invocation.getArgument(0), 100L));
         when(subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(any(), any(), any())).thenReturn(Optional.empty());
         when(subBudgetRepository.save(any(SubBudget.class))).thenAnswer(invocation -> persistedSubBudget(invocation.getArgument(0), 200L));
         when(impactRepository.findByAccountIdAndDebtIdAndPeriod(any(), any(), any(), any())).thenReturn(Optional.empty());
@@ -588,8 +587,7 @@ class BudgetManagementUseCaseTest {
 
     @Test
     void createsMonthlyImpactsThatTotalFinancedDebtAmount() {
-        when(budgetRepository.getOrCreateMonthlyBudget(any(), any(), any(), any())).thenAnswer(invocation ->
-                persistedBudget(Budget.create(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), invocation.getArgument(3)), 100L));
+        when(budgetRepository.getOrCreate(any(Budget.class))).thenAnswer(invocation -> persistedBudget(invocation.getArgument(0), 100L));
         when(subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(any(), any(), any())).thenReturn(Optional.empty());
         when(subBudgetRepository.save(any(SubBudget.class))).thenAnswer(invocation -> persistedSubBudget(invocation.getArgument(0), 200L));
         when(impactRepository.findByAccountIdAndDebtIdAndPeriod(any(), any(), any(), any())).thenReturn(Optional.empty());
@@ -607,7 +605,7 @@ class BudgetManagementUseCaseTest {
 
     @Test
     void sameDebtNameCreatesDistinctDerivedSubBudgetsByDebtId() {
-        when(budgetRepository.getOrCreateMonthlyBudget(any(), any(), any(), any()))
+        when(budgetRepository.getOrCreate(any(Budget.class)))
                 .thenReturn(persistedBudget(Budget.create(1L, 2026, 5, "May"), 100L));
         when(subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(any(), any(), any())).thenReturn(Optional.empty());
         when(subBudgetRepository.save(any(SubBudget.class))).thenAnswer(invocation -> persistedSubBudget(invocation.getArgument(0), invocation.<SubBudget>getArgument(0).debtId() + 1000));

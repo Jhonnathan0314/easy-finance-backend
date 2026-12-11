@@ -23,6 +23,9 @@ import com.easyfinance.income.application.response.IncomeResponse;
 import com.easyfinance.income.application.response.PageResponse;
 import com.easyfinance.income.domain.model.Income;
 import com.easyfinance.income.domain.model.IncomeStatus;
+import com.easyfinance.periods.application.service.PeriodResolutionService;
+import com.easyfinance.periods.domain.PeriodType;
+import com.easyfinance.periods.domain.ResolvedPeriod;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
@@ -31,6 +34,10 @@ import com.easyfinance.shared.domain.NotFoundException;
 import com.easyfinance.shared.domain.UnauthorizedOperationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.List;
 
 @Service
 public class IncomeManagementUseCase implements
@@ -46,19 +53,22 @@ public class IncomeManagementUseCase implements
     private final CatalogValidationPort catalogValidationPort;
     private final AssignedParticipantValidator assignedParticipantValidator;
     private final IncomeRepositoryPort incomeRepository;
+    private final PeriodResolutionService periodResolution;
 
     public IncomeManagementUseCase(
             CurrentUserProvider currentUserProvider,
             AccountAuthorizationService accountAuthorizationService,
             CatalogValidationPort catalogValidationPort,
             AssignedParticipantValidator assignedParticipantValidator,
-            IncomeRepositoryPort incomeRepository
+            IncomeRepositoryPort incomeRepository,
+            PeriodResolutionService periodResolution
     ) {
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
         this.catalogValidationPort = catalogValidationPort;
         this.assignedParticipantValidator = assignedParticipantValidator;
         this.incomeRepository = incomeRepository;
+        this.periodResolution = periodResolution;
     }
 
     @Override
@@ -76,7 +86,24 @@ public class IncomeManagementUseCase implements
     @Transactional(readOnly = true)
     public PageResponse<IncomeResponse> listIncomes(ListIncomesQuery query) {
         accountAuthorizationService.requireActiveMember(query.accountId(), currentParticipantId());
-        PageResponse<Income> page = incomeRepository.findAll(query);
+        ListIncomesQuery effective = query;
+        if (query.periodType() != null || query.cycleStartDay() != null) {
+            // EF-07: year+month with a cycle mode filter by the resolved range (the stored income dates are never changed); calendar keeps the legacy filter
+            var resolver = periodResolution.resolver(query.accountId(), query.periodType(), query.cycleStartDay());
+            if (query.periodType() != null && query.periodType() != PeriodType.CALENDAR_MONTH) {
+                if (query.year() == null || query.month() == null) {
+                    throw new BusinessRuleViolationException("INCOME_DATE_INVALID", "A cycle period type requires year and month.");
+                }
+                ResolvedPeriod period = resolver.resolve(YearMonth.of(query.year(), query.month()));
+                LocalDate from = query.from() == null || query.from().isBefore(period.start()) ? period.start() : query.from();
+                LocalDate to = query.to() == null || query.to().isAfter(period.end()) ? period.end() : query.to();
+                if (from.isAfter(to)) {
+                    return new PageResponse<>(List.of(), query.pageQuery().page(), query.pageQuery().size(), 0, 0);
+                }
+                effective = query.withPeriodRange(from, to);
+            }
+        }
+        PageResponse<Income> page = incomeRepository.findAll(effective);
         return new PageResponse<>(
                 page.content().stream().map(this::toResponse).toList(),
                 page.page(),

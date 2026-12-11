@@ -38,6 +38,7 @@ import com.easyfinance.budgets.entrypoint.rest.dto.SubBudgetForwardRequest;
 import com.easyfinance.budgets.entrypoint.rest.dto.SubBudgetResponseDto;
 import com.easyfinance.budgets.entrypoint.rest.dto.UpdateSubBudgetRequest;
 import com.easyfinance.budgets.entrypoint.rest.dto.UpsertBudgetRequest;
+import com.easyfinance.periods.domain.PeriodType;
 import com.easyfinance.shared.domain.Money;
 
 import java.util.List;
@@ -49,12 +50,17 @@ public final class BudgetRestMapper {
     }
 
     public static UpsertBudgetCommand toCommand(Long accountId, Integer year, Integer month, UpsertBudgetRequest request) {
+        return toCommand(accountId, year, month, request, null);
+    }
+
+    public static UpsertBudgetCommand toCommand(Long accountId, Integer year, Integer month, UpsertBudgetRequest request, PeriodType periodType) {
         return new UpsertBudgetCommand(
                 accountId,
                 year,
                 month,
                 request == null ? null : request.name(),
-                request == null || request.status() == null ? null : BudgetStatus.valueOf(request.status().name())
+                request == null || request.status() == null ? null : BudgetStatus.valueOf(request.status().name()),
+                periodType
         );
     }
 
@@ -123,7 +129,8 @@ public final class BudgetRestMapper {
     }
 
     public static BudgetResponseDto toDto(BudgetResponse response) {
-        return new BudgetResponseDto(response.id(), response.accountId(), response.year(), response.month(), response.name(), response.status(), response.createdAt(), response.updatedAt());
+        return new BudgetResponseDto(response.id(), response.accountId(), response.year(), response.month(), response.name(), response.status(),
+                response.periodType(), response.periodStart(), response.periodEnd(), response.transition(), response.createdAt(), response.updatedAt());
     }
 
     public static AnnualBudgetResponseDto toDto(AnnualBudgetResponse response) {

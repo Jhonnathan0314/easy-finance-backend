@@ -10,6 +10,8 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import java.time.LocalDate;
+
 @Entity
 @Table(name = "budgets")
 public class BudgetJpaEntity extends AuditableJpaEntity {
@@ -34,6 +36,15 @@ public class BudgetJpaEntity extends AuditableJpaEntity {
     @Column(name = "status", nullable = false, length = 20)
     private BudgetStatusJpa status;
 
+    @Column(name = "period_type", nullable = false, length = 20)
+    private String periodType;
+
+    @Column(name = "period_start", nullable = false)
+    private LocalDate periodStart;
+
+    @Column(name = "period_end", nullable = false)
+    private LocalDate periodEnd;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public Long getAccountId() { return accountId; }
@@ -46,4 +57,10 @@ public class BudgetJpaEntity extends AuditableJpaEntity {
     public void setName(String name) { this.name = name; }
     public BudgetStatusJpa getStatus() { return status; }
     public void setStatus(BudgetStatusJpa status) { this.status = status; }
+    public String getPeriodType() { return periodType; }
+    public void setPeriodType(String periodType) { this.periodType = periodType; }
+    public LocalDate getPeriodStart() { return periodStart; }
+    public void setPeriodStart(LocalDate periodStart) { this.periodStart = periodStart; }
+    public LocalDate getPeriodEnd() { return periodEnd; }
+    public void setPeriodEnd(LocalDate periodEnd) { this.periodEnd = periodEnd; }
 }

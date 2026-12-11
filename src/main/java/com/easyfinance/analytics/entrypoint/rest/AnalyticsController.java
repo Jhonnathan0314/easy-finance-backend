@@ -37,6 +37,7 @@ import com.easyfinance.expenses.domain.model.ExpensePaymentState;
 import com.easyfinance.expenses.domain.model.ExpenseStatus;
 import com.easyfinance.expenses.domain.model.ExpenseType;
 import com.easyfinance.income.domain.model.IncomeStatus;
+import com.easyfinance.periods.domain.PeriodType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -151,18 +152,22 @@ public class AnalyticsController {
             @RequestParam LocalDate from,
             @RequestParam LocalDate to,
             @RequestParam CashflowGroupBy groupBy,
-            @RequestParam(required = false) Long participantId
+            @RequestParam(required = false) Long participantId,
+            @RequestParam(required = false) PeriodType periodType,
+            @RequestParam(required = false) Integer cycleStartDay
     ) {
-        return AnalyticsRestMapper.toDto(getCashflowPort.getCashflow(new CashflowQuery(accountId, from, to, groupBy, participantId)));
+        return AnalyticsRestMapper.toDto(getCashflowPort.getCashflow(new CashflowQuery(accountId, from, to, groupBy, participantId, periodType, cycleStartDay)));
     }
 
     @GetMapping("/monthly-summary")
     public MonthlySummaryResponseDto monthlySummary(
             @PathVariable Long accountId,
             @RequestParam Integer year,
-            @RequestParam Integer month
+            @RequestParam Integer month,
+            @RequestParam(required = false) PeriodType periodType,
+            @RequestParam(required = false) Integer cycleStartDay
     ) {
-        return AnalyticsRestMapper.toDto(getMonthlySummaryPort.getMonthlySummary(new MonthlyAnalyticsQuery(accountId, year, month)));
+        return AnalyticsRestMapper.toDto(getMonthlySummaryPort.getMonthlySummary(new MonthlyAnalyticsQuery(accountId, year, month, periodType, cycleStartDay)));
     }
 
     @GetMapping("/expenses-by-category")
@@ -278,19 +283,23 @@ public class AnalyticsController {
     public BudgetSummaryResponseDto budgetSummary(
             @PathVariable Long accountId,
             @RequestParam Integer year,
-            @RequestParam Integer month
+            @RequestParam Integer month,
+            @RequestParam(required = false) PeriodType periodType,
+            @RequestParam(required = false) Integer cycleStartDay
     ) {
-        return AnalyticsRestMapper.toDto(getBudgetSummaryPort.getBudgetSummary(new MonthlyAnalyticsQuery(accountId, year, month)));
+        return AnalyticsRestMapper.toDto(getBudgetSummaryPort.getBudgetSummary(new MonthlyAnalyticsQuery(accountId, year, month, periodType, cycleStartDay)));
     }
 
     @GetMapping("/budget-vs-expenses-by-category")
     public BudgetVsExpensesByCategoryResponseDto budgetVsExpensesByCategory(
             @PathVariable Long accountId,
             @RequestParam Integer year,
-            @RequestParam Integer month
+            @RequestParam Integer month,
+            @RequestParam(required = false) PeriodType periodType,
+            @RequestParam(required = false) Integer cycleStartDay
     ) {
         return AnalyticsRestMapper.toDto(getBudgetVsExpensesByCategoryPort.getBudgetVsExpensesByCategory(
-                new MonthlyAnalyticsQuery(accountId, year, month)
+                new MonthlyAnalyticsQuery(accountId, year, month, periodType, cycleStartDay)
         ));
     }
 }

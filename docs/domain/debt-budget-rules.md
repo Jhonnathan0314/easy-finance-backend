@@ -99,8 +99,10 @@ For each installment number `n`, starting at 1:
 
 ```text
 impactDate = startDate.plusMonths(n - 1)
-period = year/month of impactDate
+period = year/month of impactDate   (calendar accounts)
 ```
+
+EF-07: with a financial cycle configured, the impact goes to the budget whose immutable snapshot `[period_start, period_end]` contains `impactDate`; if none exists it is created with the operative period of the account for that date (its label is the month of closing). Calendar accounts behave exactly as before.
 
 For each period:
 

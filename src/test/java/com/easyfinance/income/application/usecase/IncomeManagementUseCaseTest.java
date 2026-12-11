@@ -55,7 +55,7 @@ class IncomeManagementUseCaseTest {
     private final IncomeRepositoryPort incomeRepository = mock(IncomeRepositoryPort.class);
     private final AccountAuthorizationService accountAuthorizationService = new AccountAuthorizationService(accountRepository, accountParticipantRepository);
     private final AssignedParticipantValidator assignedParticipantValidator = new AssignedParticipantValidator(accountParticipantRepository);
-    private final IncomeManagementUseCase useCase = new IncomeManagementUseCase(currentUserProvider, accountAuthorizationService, catalogValidationPort, assignedParticipantValidator, incomeRepository);
+    private final IncomeManagementUseCase useCase = new IncomeManagementUseCase(currentUserProvider, accountAuthorizationService, catalogValidationPort, assignedParticipantValidator, incomeRepository, new com.easyfinance.periods.application.service.PeriodResolutionService(mock(com.easyfinance.periods.application.port.out.PeriodConfigRepositoryPort.class), new com.easyfinance.shared.application.BusinessClock()));
 
     @BeforeEach
     void setUp() {

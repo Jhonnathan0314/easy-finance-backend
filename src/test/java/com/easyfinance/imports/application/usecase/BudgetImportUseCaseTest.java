@@ -78,6 +78,7 @@ class BudgetImportUseCaseTest {
             assignedParticipantValidator,
             accountParticipantRepository,
             participantLookupPort,
+            new com.easyfinance.periods.application.service.PeriodResolutionService(mock(com.easyfinance.periods.application.port.out.PeriodConfigRepositoryPort.class), new com.easyfinance.shared.application.BusinessClock()),
             5_242_880
     );
 

@@ -50,9 +50,14 @@ import com.easyfinance.catalogs.application.port.in.CatalogValidationPort;
 import com.easyfinance.catalogs.application.validation.CategoryValidationView;
 import com.easyfinance.catalogs.domain.model.CatalogStatus;
 import com.easyfinance.catalogs.domain.model.CategoryType;
+import com.easyfinance.periods.application.service.PeriodResolutionService;
+import com.easyfinance.periods.domain.PeriodResolver;
+import com.easyfinance.periods.domain.PeriodType;
+import com.easyfinance.periods.domain.ResolvedPeriod;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
+import com.easyfinance.shared.domain.ConflictException;
 import com.easyfinance.shared.domain.Money;
 import com.easyfinance.shared.domain.NotFoundException;
 import com.easyfinance.shared.domain.UnauthorizedOperationException;
@@ -96,6 +101,7 @@ public class BudgetManagementUseCase implements
     private final SubBudgetRepositoryPort subBudgetRepository;
     private final BudgetImpactRepositoryPort impactRepository;
     private final BudgetExpenseExecutionQueryPort expenseExecutionQueryPort;
+    private final PeriodResolutionService periodResolution;
 
     public BudgetManagementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -105,7 +111,8 @@ public class BudgetManagementUseCase implements
             BudgetRepositoryPort budgetRepository,
             SubBudgetRepositoryPort subBudgetRepository,
             BudgetImpactRepositoryPort impactRepository,
-            BudgetExpenseExecutionQueryPort expenseExecutionQueryPort
+            BudgetExpenseExecutionQueryPort expenseExecutionQueryPort,
+            PeriodResolutionService periodResolution
     ) {
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
@@ -115,25 +122,42 @@ public class BudgetManagementUseCase implements
         this.subBudgetRepository = subBudgetRepository;
         this.impactRepository = impactRepository;
         this.expenseExecutionQueryPort = expenseExecutionQueryPort;
+        this.periodResolution = periodResolution;
     }
 
     @Override
     @Transactional
     public BudgetResponse upsertBudget(UpsertBudgetCommand command) {
         accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), currentParticipantId());
-        Budget probe = Budget.create(command.accountId(), command.year(), command.month(), command.name());
-        Budget budget = budgetRepository.findByAccountIdAndYearAndMonth(command.accountId(), command.year(), command.month())
-                .map(existing -> existing.update(command.name(), command.status()))
-                .orElse(probe.update(command.name(), command.status()));
-        return toBudgetResponse(budgetRepository.save(budget));
+        if (command.periodType() == PeriodType.RETROSPECTIVE_CYCLE) {
+            throw new BusinessRuleViolationException("BUDGET_PERIOD_TYPE_INVALID", "Budget period type must be CALENDAR_MONTH or FINANCIAL_CYCLE.");
+        }
+        Optional<Budget> existing = budgetRepository.findByAccountIdAndYearAndMonth(command.accountId(), command.year(), command.month());
+        if (existing.isPresent()) {
+            if (command.periodType() != null && command.periodType() != existing.get().periodType()) {
+                throw typeConflict(existing.get(), command.periodType());
+            }
+            return toBudgetResponse(budgetRepository.save(existing.get().update(command.name(), command.status())));
+        }
+        YearMonth label = YearMonth.of(requireYear(command.year()), requireMonth(command.month()));
+        ResolvedPeriod period = creationPeriod(command.accountId(), label, command.periodType());
+        ensureNoOverlap(command.accountId(), period, null);
+        Budget probe = Budget.create(command.accountId(), command.year(), command.month(), command.name(), period.type(), period.start(), period.end());
+        return toBudgetResponse(budgetRepository.save(probe.update(command.name(), command.status())));
     }
 
     @Override
     @Transactional
     public AnnualBudgetResponse createAnnualBudget(CreateAnnualBudgetCommand command) {
         accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), currentParticipantId());
+        PeriodResolver operative = periodResolution.operative(command.accountId());
         for (int month = 1; month <= 12; month++) {
-            if (budgetRepository.findByAccountIdAndYearAndMonth(command.accountId(), command.year(), month).isPresent()) {
+            Optional<Budget> existing = budgetRepository.findByAccountIdAndYearAndMonth(command.accountId(), command.year(), month);
+            if (existing.isPresent()) {
+                ResolvedPeriod target = operative.resolve(YearMonth.of(requireYear(command.year()), month));
+                if (existing.get().periodType() != target.type()) {
+                    throw typeConflict(existing.get(), target.type());
+                }
                 throw new BusinessRuleViolationException("ANNUAL_BUDGET_MONTH_ALREADY_EXISTS", "At least one budget month already exists for the requested year.");
             }
         }
@@ -146,11 +170,16 @@ public class BudgetManagementUseCase implements
             }
             validateActiveCategory(command.accountId(), baseSubBudget.categoryId());
         });
+        List<ResolvedPeriod> targets = operative.range(YearMonth.of(requireYear(command.year()), 1), YearMonth.of(command.year(), 12));
+        for (ResolvedPeriod target : targets) {
+            ensureNoOverlap(command.accountId(), target, null);
+        }
 
         try {
             List<BudgetResponse> createdBudgets = new ArrayList<>();
             for (int month = 1; month <= 12; month++) {
-                Budget createdBudget = budgetRepository.save(Budget.create(command.accountId(), command.year(), month, command.name()).update(command.name(), status));
+                ResolvedPeriod target = targets.get(month - 1);
+                Budget createdBudget = budgetRepository.save(Budget.create(command.accountId(), command.year(), month, command.name(), target.type(), target.start(), target.end()).update(command.name(), status));
                 for (CreateAnnualSubBudgetBaseCommand baseSubBudget : baseSubBudgets) {
                     subBudgetRepository.save(SubBudget.createManual(
                             command.accountId(),
@@ -174,8 +203,15 @@ public class BudgetManagementUseCase implements
     @Override
     @Transactional(readOnly = true)
     public BudgetDetailResponse getBudget(Long accountId, Integer year, Integer month) {
+        return getBudget(accountId, year, month, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BudgetDetailResponse getBudget(Long accountId, Integer year, Integer month, PeriodType periodType) {
         accountAuthorizationService.requireActiveMember(accountId, currentParticipantId());
         Budget budget = budgetRepository.findByAccountIdAndYearAndMonth(accountId, year, month)
+                .filter(found -> periodType == null || found.periodType() == periodType)
                 .orElseThrow(() -> new NotFoundException("BUDGET_NOT_FOUND", "Budget was not found."));
         return detailResponse(budget);
     }
@@ -185,8 +221,9 @@ public class BudgetManagementUseCase implements
     public PageResponse<BudgetResponse> listBudgets(ListBudgetsQuery query) {
         accountAuthorizationService.requireActiveMember(query.accountId(), currentParticipantId());
         PageResponse<Budget> page = budgetRepository.findAll(query);
+        TransitionContext transitions = new TransitionContext(query.accountId());
         return new PageResponse<>(
-                page.content().stream().map(this::toBudgetResponse).toList(),
+                page.content().stream().map(budget -> toBudgetResponse(budget, transitions)).toList(),
                 page.page(),
                 page.size(),
                 page.totalElements(),
@@ -200,12 +237,20 @@ public class BudgetManagementUseCase implements
         accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), currentParticipantId());
         Budget source = budgetRepository.findByAccountIdAndYearAndMonth(command.accountId(), command.sourceYear(), command.sourceMonth())
                 .orElseThrow(() -> new NotFoundException("BUDGET_NOT_FOUND", "Budget was not found."));
-        if (budgetRepository.findByAccountIdAndYearAndMonth(command.accountId(), command.targetYear(), command.targetMonth()).isPresent()) {
+        YearMonth targetLabel = YearMonth.of(requireYear(command.targetYear()), requireMonth(command.targetMonth()));
+        ResolvedPeriod targetPeriod = periodResolution.operative(command.accountId()).resolve(targetLabel);
+        Optional<Budget> existingTarget = budgetRepository.findByAccountIdAndYearAndMonth(command.accountId(), command.targetYear(), command.targetMonth());
+        if (existingTarget.isPresent()) {
+            if (existingTarget.get().periodType() != targetPeriod.type()) {
+                throw typeConflict(existingTarget.get(), targetPeriod.type());
+            }
             throw new BusinessRuleViolationException("BUDGET_TARGET_ALREADY_EXISTS", "Target budget already exists.");
         }
+        ensureNoOverlap(command.accountId(), targetPeriod, null);
 
         String targetName = command.name() == null || command.name().isBlank() ? source.name() : command.name();
-        Budget target = budgetRepository.save(Budget.create(command.accountId(), command.targetYear(), command.targetMonth(), targetName));
+        Budget target = budgetRepository.save(Budget.create(command.accountId(), command.targetYear(), command.targetMonth(), targetName,
+                targetPeriod.type(), targetPeriod.start(), targetPeriod.end()));
         List<SubBudgetResponse> copiedSubBudgets = subBudgetRepository.findByAccountIdAndBudgetId(command.accountId(), source.id())
                 .stream()
                 .filter(subBudget -> subBudget.sourceType() == SubBudgetSourceType.MANUAL)
@@ -452,21 +497,26 @@ public class BudgetManagementUseCase implements
     @Transactional
     public void createImpactsForInstallmentDebt(CreateDebtBudgetImpactsCommand command) {
         validateInstallmentTotals(command);
+        Set<YearMonth> assignedLabels = new HashSet<>();
         for (int installmentIndex = 0; installmentIndex < command.installmentCount(); installmentIndex++) {
-            LocalDate period = command.firstInstallmentDate().plusMonths(installmentIndex);
-            Budget budget = getOrCreateBudget(command.accountId(), period.getYear(), period.getMonthValue());
+            LocalDate installmentDate = command.firstInstallmentDate().plusMonths(installmentIndex);
+            // EF-07: the installment goes to the budget whose snapshot CONTAINS its date (calendar mode: the budget of that calendar month, as before).
+            Budget budget = getOrCreateBudgetFor(command.accountId(), installmentDate);
+            if (!assignedLabels.add(budget.label())) {
+                throw new BusinessRuleViolationException("BUDGET_IMPACT_CREATION_FAILED", "Two installments fall in the same budget period (" + budget.label() + ").");
+            }
             String subBudgetName = "Debt: " + command.debtName();
             SubBudget subBudget = subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(command.accountId(), budget.id(), command.debtId())
                     .orElseGet(() -> subBudgetRepository.save(SubBudget.createDebtDerived(command.accountId(), budget.id(), command.categoryId(), command.participantId(), command.debtId(), subBudgetName, command.installmentAmount())));
-            if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), period.getYear(), period.getMonthValue()).isEmpty()) {
+            if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month()).isEmpty()) {
                 impactRepository.save(BudgetImpact.createDebtInstallment(
                         command.accountId(),
                         budget.id(),
                         subBudget.id(),
                         command.debtId(),
                         command.expenseId(),
-                        period.getYear(),
-                        period.getMonthValue(),
+                        budget.year(),
+                        budget.month(),
                         command.installmentAmount()
                 ));
             }
@@ -495,7 +545,7 @@ public class BudgetManagementUseCase implements
             throw new BusinessRuleViolationException("BUDGET_IMPACT_UPDATE_FAILED", "Debt payment could not be fully applied to budget impacts.");
         }
         if (command.debtFullySettled()) {
-            cancelUnreachedFutureImpacts(command.accountId(), command.debtId(), YearMonth.from(command.settlementDate()));
+            cancelUnreachedFutureImpacts(command.accountId(), command.debtId(), command.settlementDate());
         }
     }
 
@@ -518,12 +568,15 @@ public class BudgetManagementUseCase implements
         }
     }
 
-    private void cancelUnreachedFutureImpacts(Long accountId, Long debtId, YearMonth settlementPeriod) {
+    private void cancelUnreachedFutureImpacts(Long accountId, Long debtId, LocalDate settlementDate) {
         List<BudgetImpact> impacts = impactRepository.findNonCancelledByAccountIdAndDebtIdOrderByPeriod(accountId, debtId);
         Set<Long> futureSubBudgetIds = new HashSet<>();
         for (BudgetImpact impact : impacts) {
-            YearMonth impactPeriod = YearMonth.of(impact.periodYear(), impact.periodMonth());
-            if (impactPeriod.isAfter(settlementPeriod)) {
+            // an impact is in the future when its budget (snapshot) starts after the settlement day; calendar budgets: label after the settlement month
+            boolean future = budgetRepository.findByAccountIdAndId(accountId, impact.budgetId())
+                    .map(budget -> budget.periodStart().isAfter(settlementDate))
+                    .orElseGet(() -> YearMonth.of(impact.periodYear(), impact.periodMonth()).isAfter(YearMonth.from(settlementDate)));
+            if (future) {
                 impactRepository.save(impact.cancel());
                 futureSubBudgetIds.add(impact.subBudgetId());
             }
@@ -558,8 +611,59 @@ public class BudgetManagementUseCase implements
         return impactRepository.existsByAccountIdAndDebtId(accountId, debtId);
     }
 
-    private Budget getOrCreateBudget(Long accountId, Integer year, Integer month) {
-        return budgetRepository.getOrCreateMonthlyBudget(accountId, year, month, "Budget " + year + "-" + String.format("%02d", month));
+    /** The budget containing the date; otherwise a new one with the operative period of the date. Never a double assignment: conflicts are explicit 409s. */
+    private Budget getOrCreateBudgetFor(Long accountId, LocalDate date) {
+        Optional<Budget> containing = budgetRepository.findContaining(accountId, date);
+        if (containing.isPresent()) {
+            return containing.get();
+        }
+        ResolvedPeriod period = periodResolution.operative(accountId).resolveDate(date);
+        Optional<Budget> sameLabel = budgetRepository.findByAccountIdAndYearAndMonth(accountId, period.label().getYear(), period.label().getMonthValue());
+        if (sameLabel.isPresent()) {
+            if (sameLabel.get().periodType() != period.type()) {
+                throw typeConflict(sameLabel.get(), period.type());
+            }
+            throw new ConflictException("BUDGET_PERIOD_OVERLAP", "Budget " + period.label() + " exists with a different period range that does not contain " + date + ".");
+        }
+        ensureNoOverlap(accountId, period, null);
+        String name = "Budget " + period.label().getYear() + "-" + String.format("%02d", period.label().getMonthValue());
+        return budgetRepository.getOrCreate(Budget.create(accountId, period.label().getYear(), period.label().getMonthValue(), name,
+                period.type(), period.start(), period.end()));
+    }
+
+    private ResolvedPeriod creationPeriod(Long accountId, YearMonth label, PeriodType requested) {
+        if (requested == PeriodType.CALENDAR_MONTH) {
+            return PeriodResolver.calendar().resolve(label);
+        }
+        return periodResolution.operative(accountId).resolve(label);
+    }
+
+    /** Domain guard against double assignment (the database trigger is the last line of defence). */
+    private void ensureNoOverlap(Long accountId, ResolvedPeriod period, Long excludeBudgetId) {
+        List<Budget> overlapping = budgetRepository.findOverlapping(accountId, period.start(), period.end(), excludeBudgetId);
+        if (!overlapping.isEmpty()) {
+            Budget other = overlapping.getFirst();
+            throw new ConflictException("BUDGET_PERIOD_OVERLAP", "Period " + period.label() + " (" + period.start() + " to " + period.end()
+                    + ") overlaps budget " + other.label() + " (" + other.periodStart() + " to " + other.periodEnd() + ").");
+        }
+    }
+
+    private static ConflictException typeConflict(Budget existing, PeriodType wanted) {
+        return new ConflictException("BUDGET_PERIOD_TYPE_CONFLICT", "Budget " + existing.label() + " already exists as " + existing.periodType() + " and cannot be used as " + wanted + ".");
+    }
+
+    private static Integer requireYear(Integer year) {
+        if (year == null || year < 2000 || year > 2100) {
+            throw new BusinessRuleViolationException("BUDGET_PERIOD_INVALID", "Budget year is invalid.");
+        }
+        return year;
+    }
+
+    private static Integer requireMonth(Integer month) {
+        if (month == null || month < 1 || month > 12) {
+            throw new BusinessRuleViolationException("BUDGET_PERIOD_INVALID", "Budget month is invalid.");
+        }
+        return month;
     }
 
     private void validateInstallmentTotals(CreateDebtBudgetImpactsCommand command) {
@@ -625,7 +729,33 @@ public class BudgetManagementUseCase implements
     }
 
     private BudgetResponse toBudgetResponse(Budget budget) {
-        return new BudgetResponse(budget.id(), budget.accountId(), budget.year(), budget.month(), budget.name(), budget.status().name(), budget.createdAt(), budget.updatedAt());
+        return toBudgetResponse(budget, new TransitionContext(budget.accountId()));
+    }
+
+    private BudgetResponse toBudgetResponse(Budget budget, TransitionContext transitions) {
+        return new BudgetResponse(budget.id(), budget.accountId(), budget.year(), budget.month(), budget.name(), budget.status().name(),
+                budget.periodType().name(), budget.periodStart(), budget.periodEnd(), transitions.isTransition(budget), budget.createdAt(), budget.updatedAt());
+    }
+
+    /** Lazily loads the operative resolver once per request, and only when a FINANCIAL_CYCLE budget needs its transition flag. */
+    private final class TransitionContext {
+        private final Long accountId;
+        private PeriodResolver resolver;
+
+        private TransitionContext(Long accountId) {
+            this.accountId = accountId;
+        }
+
+        boolean isTransition(Budget budget) {
+            if (budget.periodType() != PeriodType.FINANCIAL_CYCLE) {
+                return false;
+            }
+            if (resolver == null) {
+                resolver = periodResolution.operative(accountId);
+            }
+            ResolvedPeriod resolved = resolver.resolve(budget.label());
+            return resolved.transition() && resolved.sameRange(budget.periodStart(), budget.periodEnd());
+        }
     }
 
     private SubBudgetResponse toSubBudgetResponse(SubBudget subBudget) {
@@ -685,11 +815,10 @@ public class BudgetManagementUseCase implements
         if (categoryIds.isEmpty()) {
             return Map.of();
         }
-        YearMonth period = YearMonth.of(budget.year(), budget.month());
         return expenseExecutionQueryPort.sumManualExecutionByCategory(
                 budget.accountId(),
-                period.atDay(1),
-                period.atEndOfMonth(),
+                budget.periodStart(),
+                budget.periodEnd(),
                 categoryIds
         );
     }
@@ -706,11 +835,10 @@ public class BudgetManagementUseCase implements
         if (keys.isEmpty()) {
             return Map.of();
         }
-        YearMonth period = YearMonth.of(budget.year(), budget.month());
         return expenseExecutionQueryPort.sumManualExecutionByCategoryAndParticipant(
                 budget.accountId(),
-                period.atDay(1),
-                period.atEndOfMonth(),
+                budget.periodStart(),
+                budget.periodEnd(),
                 keys
         );
     }

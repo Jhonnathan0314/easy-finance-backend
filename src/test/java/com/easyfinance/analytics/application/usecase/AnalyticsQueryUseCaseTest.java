@@ -49,7 +49,7 @@ class AnalyticsQueryUseCaseTest {
     private final AccountParticipantRepositoryPort accountParticipantRepository = mock(AccountParticipantRepositoryPort.class);
     private final AnalyticsQueryPort analyticsQueryPort = mock(AnalyticsQueryPort.class);
     private final AccountAuthorizationService accountAuthorizationService = new AccountAuthorizationService(accountRepository, accountParticipantRepository);
-    private final AnalyticsQueryUseCase useCase = new AnalyticsQueryUseCase(currentUserProvider, accountAuthorizationService, analyticsQueryPort);
+    private final AnalyticsQueryUseCase useCase = new AnalyticsQueryUseCase(currentUserProvider, accountAuthorizationService, analyticsQueryPort, new com.easyfinance.periods.application.service.PeriodResolutionService(mock(com.easyfinance.periods.application.port.out.PeriodConfigRepositoryPort.class), new com.easyfinance.shared.application.BusinessClock()));
 
     @BeforeEach
     void setUp() {

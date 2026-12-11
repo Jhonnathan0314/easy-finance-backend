@@ -21,10 +21,16 @@ import org.springframework.stereotype.Service;
 
 import com.easyfinance.expenses.application.service.InstallmentFinancialStateService;
 import com.easyfinance.expenses.domain.model.ExpenseStatus;
+import com.easyfinance.periods.application.service.PeriodResolutionService;
+import com.easyfinance.periods.domain.PeriodType;
+import com.easyfinance.periods.domain.ResolvedPeriod;
+import com.easyfinance.shared.domain.BusinessRuleViolationException;
 
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
@@ -36,15 +42,32 @@ public class ExportService {
     private final AccountAuthorizationService auth;
     private final CurrentUserProvider currentUser;
     private final InstallmentFinancialStateService installmentFinancialStateService;
+    private final PeriodResolutionService periodResolution;
 
-    public ExportService(EntityManager em, AccountAuthorizationService auth, CurrentUserProvider currentUser, InstallmentFinancialStateService installmentFinancialStateService) {
-        this.em = em; this.auth = auth; this.currentUser = currentUser; this.installmentFinancialStateService = installmentFinancialStateService;
+    public ExportService(EntityManager em, AccountAuthorizationService auth, CurrentUserProvider currentUser, InstallmentFinancialStateService installmentFinancialStateService, PeriodResolutionService periodResolution) {
+        this.em = em; this.auth = auth; this.currentUser = currentUser; this.installmentFinancialStateService = installmentFinancialStateService; this.periodResolution = periodResolution;
     }
 
     public ExportFile export(Long accountId, String module, Integer year, Integer month) {
+        return export(accountId, module, year, month, null, null);
+    }
+
+    /**
+     * EF-07: with a cycle {@code periodType} (FINANCIAL_CYCLE or RETROSPECTIVE_CYCLE) and year+month, incomes and expenses are filtered by the resolved range
+     * (budgets keep selecting by label) and the file name carries the effective range. Calendar (default) is unchanged.
+     */
+    public ExportFile export(Long accountId, String module, Integer year, Integer month, PeriodType periodType, Integer cycleStartDay) {
         auth.requireActiveAdminForActiveAccount(accountId, currentUser.currentUser().orElseThrow().participantId());
         if (year != null && (year < 2000 || year > 2100)) throw new IllegalArgumentException("Invalid year");
         if (month != null && (month < 1 || month > 12)) throw new IllegalArgumentException("Invalid month");
+        ResolvedPeriod cycle = null;
+        if (periodType != null || cycleStartDay != null) {
+            var resolver = periodResolution.resolver(accountId, periodType, cycleStartDay);
+            if (periodType != null && periodType != PeriodType.CALENDAR_MONTH) {
+                if (year == null || month == null) throw new BusinessRuleViolationException("EXPORT_PERIOD_INVALID", "A cycle period type requires year and month.");
+                cycle = resolver.resolve(YearMonth.of(year, month));
+            }
+        }
         try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             String sheetName = switch (module) { case "incomes" -> "Ingresos"; case "expenses" -> "Gastos"; case "debts" -> "Deudas"; case "categories" -> "Categorias"; case "payment-methods" -> "MediosPago"; case "budgets" -> "PresupuestoAnual"; default -> throw new IllegalArgumentException("Unknown export module"); };
             Sheet sheet = wb.createSheet(sheetName);
@@ -60,22 +83,23 @@ public class ExportService {
             dateStyle.setLocked(false);
             String[] headers = headers(module);
             Row h = sheet.createRow(0); for (int i=0;i<headers.length;i++) { var c=h.createCell(i); c.setCellValue(headers[i]); c.setCellStyle(headerStyle); }
-            List<Object[]> rows = rows(accountId, module, year, month);
+            List<Object[]> rows = rows(accountId, module, year, month, cycle);
             for (int i=0;i<rows.size();i++) { Row r=sheet.createRow(i+1); Object[] data=rows.get(i); for(int j=0;j<data.length;j++) if(data[j]!=null) { var c=r.createCell(j); if(data[j] instanceof Number n) c.setCellValue(n.doubleValue()); else if(data[j] instanceof LocalDate d) { c.setCellValue(d); c.setCellStyle(dateStyle); } else { c.setCellValue(data[j].toString()); var editable=wb.createCellStyle(); editable.setLocked(false); c.setCellStyle(editable); } } }
             for(int i=0;i<headers.length;i++) sheet.autoSizeColumn(i);
             sheet.createFreezePane(0, 1);
             if (!rows.isEmpty()) sheet.setAutoFilter(new CellRangeAddress(0, rows.size(), 0, headers.length - 1));
             addDynamicValidations(wb, sheet, accountId, module);
             wb.write(out);
-            return new ExportFile(filename(module, year, month), TYPE, out.toByteArray());
+            return new ExportFile(filename(module, year, month, cycle), TYPE, out.toByteArray());
         } catch (Exception e) { throw new IllegalStateException("Could not generate export", e); }
     }
 
-    private String filename(String module, Integer year, Integer month) {
+    private String filename(String module, Integer year, Integer month, ResolvedPeriod cycle) {
         String base = "easy-finance-" + module + "-export";
         if ((module.equals("incomes") || module.equals("expenses") || module.equals("budgets")) && year != null) {
             base += "-" + year;
             if (month != null) base += "-" + String.format("%02d", month);
+            if (cycle != null) base += "-ciclo_" + cycle.start().format(DateTimeFormatter.BASIC_ISO_DATE) + "-" + cycle.end().format(DateTimeFormatter.BASIC_ISO_DATE);
         }
         return base + ".xlsx";
     }
@@ -134,8 +158,10 @@ public class ExportService {
         };
     }
 
-    private List<Object[]> rows(Long a, String m, Integer y, Integer mo) {
-        String period = (y == null ? "" : " and extract(year from x_date)=:y") + (mo == null ? "" : " and extract(month from x_date)=:m");
+    private List<Object[]> rows(Long a, String m, Integer y, Integer mo, ResolvedPeriod cycle) {
+        boolean byCycle = cycle != null && (m.equals("incomes") || m.equals("expenses"));
+        String period = byCycle ? " and x_date between :ps and :pe"
+                : (y == null ? "" : " and extract(year from x_date)=:y") + (mo == null ? "" : " and extract(month from x_date)=:m");
         String sql;
         switch(m) {
             case "incomes" -> sql="select x.income_date,x.description,c.name,x.amount,p.display_name,x.status from incomes x join categories c on c.id=x.category_id join participants p on p.id=x.participant_id where x.account_id=:a" + period.replace("x_date","x.income_date") + " order by x.income_date,x.id";
@@ -146,7 +172,9 @@ public class ExportService {
             case "budgets" -> sql="select b.year,b.month,b.name,c.name,s.name,s.planned_amount,p.display_name,s.status from budgets b join sub_budgets s on s.budget_id=b.id left join categories c on c.id=s.category_id left join participants p on p.id=s.participant_id where b.account_id=:a" + (y==null?"":" and b.year=:y") + (mo==null?"":" and b.month=:m") + " order by b.year,b.month,s.id";
             default -> throw new IllegalArgumentException();
         }
-        var q=em.createNativeQuery(sql).setParameter("a",a); if(y!=null)q.setParameter("y",y); if(mo!=null)q.setParameter("m",mo);
+        var q=em.createNativeQuery(sql).setParameter("a",a);
+        if (byCycle) { q.setParameter("ps", cycle.start()); q.setParameter("pe", cycle.end()); }
+        else { if(y!=null)q.setParameter("y",y); if(mo!=null)q.setParameter("m",mo); }
         List<Object[]> result = q.getResultList();
         return m.equals("expenses") ? withInstallmentFinancialState(a, result) : result;
     }

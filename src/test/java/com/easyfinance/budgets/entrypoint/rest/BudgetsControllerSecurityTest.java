@@ -105,6 +105,7 @@ class BudgetsControllerSecurityTest {
         @Bean ListBudgetsPort listBudgetsPort() { return mock(ListBudgetsPort.class); }
         @Bean DuplicateBudgetPort duplicateBudgetPort() { return mock(DuplicateBudgetPort.class); }
         @Bean CreateAnnualBudgetPort createAnnualBudgetPort() { return mock(CreateAnnualBudgetPort.class); }
+        @Bean com.easyfinance.budgets.application.port.in.BudgetCycleAdaptationPort budgetCycleAdaptationPort() { return mock(com.easyfinance.budgets.application.port.in.BudgetCycleAdaptationPort.class); }
         @Bean CreateSubBudgetPort createSubBudgetPort() { return mock(CreateSubBudgetPort.class); }
         @Bean UpdateSubBudgetPort updateSubBudgetPort() { return mock(UpdateSubBudgetPort.class); }
         @Bean DeactivateSubBudgetPort deactivateSubBudgetPort() { return mock(DeactivateSubBudgetPort.class); }
