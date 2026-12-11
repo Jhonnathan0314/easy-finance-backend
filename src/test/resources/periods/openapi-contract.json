@@ -1,11 +1,53 @@
 {
   "paths" : {
     "/api/v1/accounts/{accountId}/budgets/cycle-adaptation-proposal" : [ "get" ],
+    "/api/v1/accounts/{accountId}/budgets/period-adaptation/apply" : [ "post" ],
+    "/api/v1/accounts/{accountId}/budgets/period-adaptation/preview" : [ "get" ],
     "/api/v1/accounts/{accountId}/period-config" : [ "get", "put" ],
     "/api/v1/accounts/{accountId}/periods" : [ "get" ],
     "/api/v1/accounts/{accountId}/periods/resolve" : [ "get" ]
   },
   "schemas" : {
+    "AdaptationApplyView" : {
+      "properties" : [ "accountId", "adapted", "adaptedCount", "appliedAt", "planHash", "status" ],
+      "required" : [ ]
+    },
+    "AdaptationBlockerView" : {
+      "properties" : [ "code", "message" ],
+      "required" : [ ]
+    },
+    "AdaptationConfigView" : {
+      "properties" : [ "cycleStartDay", "effectiveMonth", "effectiveYear" ],
+      "required" : [ ]
+    },
+    "AdaptationCountSum" : {
+      "properties" : [ "count", "sum" ],
+      "required" : [ ]
+    },
+    "AdaptationItemView" : {
+      "properties" : [ "action", "activeSubBudgets", "blockers", "budgetId", "currentEnd", "currentPeriodType", "currentStart", "expensesCurrentRange", "expensesTargetRange", "impactsByStatus", "month", "plannedTotal", "status", "targetEnd", "targetPeriodType", "targetStart", "transition", "year" ],
+      "required" : [ ]
+    },
+    "AdaptationPlanView" : {
+      "properties" : [ "accountId", "businessDate", "configs", "items", "planHash", "summary" ],
+      "required" : [ ]
+    },
+    "AdaptationRangeView" : {
+      "properties" : [ "end", "start", "type" ],
+      "required" : [ ]
+    },
+    "AdaptationSummaryView" : {
+      "properties" : [ "adapt", "blocked", "noChange" ],
+      "required" : [ ]
+    },
+    "AdaptedItemView" : {
+      "properties" : [ "budgetId", "from", "month", "to", "year" ],
+      "required" : [ ]
+    },
+    "ApplyPeriodAdaptationRequest" : {
+      "properties" : [ "planHash" ],
+      "required" : [ "planHash" ]
+    },
     "BudgetResponseDto" : {
       "properties" : [ "accountId", "createdAt", "id", "month", "name", "periodEnd", "periodStart", "periodType", "status", "transition", "updatedAt", "year" ],
       "required" : [ ]

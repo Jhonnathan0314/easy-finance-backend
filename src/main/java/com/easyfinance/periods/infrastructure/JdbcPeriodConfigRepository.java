@@ -42,4 +42,16 @@ public class JdbcPeriodConfigRepository implements PeriodConfigRepositoryPort {
     public void delete(Long accountId, Long configId) {
         jdbc.update("DELETE FROM account_period_configs WHERE account_id = ? AND id = ?", accountId, configId);
     }
+
+    @Override
+    public List<AdaptedBudget> findAdaptedBudgets(Long accountId) {
+        return jdbc.query("""
+                        SELECT b.year, b.month, b.period_type, b.period_start, b.period_end FROM budgets b
+                        WHERE b.account_id = ? AND b.id IN (
+                            SELECT (e ->> 'budgetId')::bigint FROM budget_period_adaptations a, jsonb_array_elements(a.summary_json -> 'adapted') e WHERE a.account_id = ?)
+                        ORDER BY b.year, b.month
+                        """,
+                (rs, n) -> new AdaptedBudget(rs.getInt("year"), rs.getInt("month"), rs.getString("period_type"), rs.getDate("period_start").toLocalDate(),
+                        rs.getDate("period_end").toLocalDate()), accountId, accountId);
+    }
 }

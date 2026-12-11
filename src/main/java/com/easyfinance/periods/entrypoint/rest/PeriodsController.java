@@ -32,7 +32,7 @@ import java.util.List;
         Auth: Bearer JWT. GET = miembro ACTIVO; PUT = ADMIN de una cuenta ACTIVA. Otra cuenta/no miembro -> 404 ACCOUNT_NOT_FOUND; MEMBER en PUT -> 403 ACCOUNT_ADMIN_REQUIRED.
         PUT /period-config: la vigencia solo puede empezar en una etiqueta ESTRICTAMENTE posterior a la etiqueta operativa del dia de negocio (America/Bogota) y su primer ciclo debe abrir despues de hoy, \
         si no -> 422 PERIOD_CONFIG_EFFECTIVE_IN_PAST; cycleStartDay fuera de 1..28 -> 422 PERIOD_CONFIG_INVALID_DAY. Reemplaza la vigencia pendiente (como maximo una); mismo contenido -> 200 sin cambios. \
-        NUNCA modifica presupuestos ni fechas de transacciones. Otros errores: 422 PERIOD_QUERY_INVALID, PERIOD_CYCLE_START_DAY_REQUIRED, PERIOD_CYCLE_START_DAY_NOT_ALLOWED. Errores: {code,message}.""")
+        NUNCA modifica presupuestos ni fechas de transacciones. Si la cuenta ya aplico una adaptacion COR-04B de presupuestos y la nueva configuracion resolveria otro tipo/rango para alguno de los presupuestos adaptados (reemplazar o revertir la vigencia pendiente, o una vigencia que alcance una etiqueta adaptada) -> 422 PERIOD_CONFIG_CONFLICTS_WITH_ADAPTED_BUDGETS; el mismo contenido sigue siendo 200. Otros errores: 422 PERIOD_QUERY_INVALID, PERIOD_CYCLE_START_DAY_REQUIRED, PERIOD_CYCLE_START_DAY_NOT_ALLOWED. Errores: {code,message}.""")
 @RestController
 @RequestMapping("/api/v1/accounts/{accountId}")
 public class PeriodsController {

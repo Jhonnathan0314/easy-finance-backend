@@ -12,8 +12,13 @@ import jakarta.persistence.Table;
 
 import java.time.LocalDate;
 
+/**
+ * COR-04B: dynamic update on purpose. A PUT of a budget (name/status) must write ONLY the columns it changed: a full-row UPDATE would write back the
+ * period snapshot it read earlier and silently revert a concurrently applied period adaptation (and would fire the overlap trigger needlessly).
+ */
 @Entity
 @Table(name = "budgets")
+@org.hibernate.annotations.DynamicUpdate
 public class BudgetJpaEntity extends AuditableJpaEntity {
 
     @Id

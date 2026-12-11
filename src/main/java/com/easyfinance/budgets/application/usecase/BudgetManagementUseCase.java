@@ -493,9 +493,20 @@ public class BudgetManagementUseCase implements
     private record ForwardMonthEntry(Integer year, Integer month, Budget budget, SubBudget current, SubBudgetForwardMonthStatus status) {
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.easyfinance.shared.infrastructure.lock.AccountWriteLock accountWriteLock;
+
+    /** COR-04B: impact writers share the account lock the period adaptation holds exclusively (see AccountWriteLock). Absent in plain unit tests. */
+    private void lockAccountShared(Long accountId) {
+        if (accountWriteLock != null) {
+            accountWriteLock.lockShared(accountId);
+        }
+    }
+
     @Override
     @Transactional
     public void createImpactsForInstallmentDebt(CreateDebtBudgetImpactsCommand command) {
+        lockAccountShared(command.accountId());
         validateInstallmentTotals(command);
         Set<YearMonth> assignedLabels = new HashSet<>();
         for (int installmentIndex = 0; installmentIndex < command.installmentCount(); installmentIndex++) {
@@ -526,6 +537,7 @@ public class BudgetManagementUseCase implements
     @Override
     @Transactional
     public void applyDebtPaymentToImpacts(ApplyDebtPaymentImpactCommand command) {
+        lockAccountShared(command.accountId());
         Money remainingPayment = command.amount();
         List<BudgetImpact> impacts = impactRepository.findActiveByAccountIdAndDebtIdOrderByPeriod(command.accountId(), command.debtId());
         for (BudgetImpact impact : impacts) {
@@ -552,6 +564,7 @@ public class BudgetManagementUseCase implements
     @Override
     @Transactional
     public void revertDebtPaymentFromImpacts(Long accountId, Long debtId, Money amount) {
+        lockAccountShared(accountId);
         Money remaining = amount;
         List<BudgetImpact> impacts = new ArrayList<>(impactRepository.findNonCancelledByAccountIdAndDebtIdOrderByPeriod(accountId, debtId));
         Collections.reverse(impacts);
@@ -595,6 +608,7 @@ public class BudgetManagementUseCase implements
     @Override
     @Transactional
     public void cancelActiveImpactsForDebt(Long accountId, Long debtId) {
+        lockAccountShared(accountId);
         List<BudgetImpact> impacts = impactRepository.findNonCancelledByAccountIdAndDebtIdOrderByPeriod(accountId, debtId);
         for (BudgetImpact impact : impacts) {
             impactRepository.save(impact.cancel());

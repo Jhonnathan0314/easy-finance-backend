@@ -67,7 +67,7 @@ class PeriodsOpenApiContractIT extends PeriodsITSupport {
     }
 
     private static boolean isPathOf(String path) {
-        return path.contains("/period-config") || path.contains("/periods") || path.contains("/cycle-adaptation-proposal");
+        return path.contains("/period-config") || path.contains("/periods") || path.contains("/cycle-adaptation-proposal") || path.contains("/period-adaptation");
     }
 
     private static boolean isPeriodsPath(String path) {
@@ -76,7 +76,9 @@ class PeriodsOpenApiContractIT extends PeriodsITSupport {
 
     private static boolean isPeriodsSchema(String name) {
         return List.of("PeriodConfigView", "ConfigItem", "PeriodView", "SetPeriodConfigRequest", "CycleAdaptationProposalResponse", "Item", "Conflict", "BudgetResponseDto",
-                "MonthlySummaryResponseDto", "BudgetSummaryResponseDto", "BudgetVsExpensesByCategoryResponseDto", "CashflowResponseDto", "CashflowItemDto").contains(name);
+                "MonthlySummaryResponseDto", "BudgetSummaryResponseDto", "BudgetVsExpensesByCategoryResponseDto", "CashflowResponseDto", "CashflowItemDto",
+                "ApplyPeriodAdaptationRequest", "AdaptationPlanView", "AdaptationItemView", "AdaptationConfigView", "AdaptationBlockerView", "AdaptationCountSum", "AdaptationSummaryView",
+                "AdaptationApplyView", "AdaptedItemView", "AdaptationRangeView").contains(name);
     }
 
     private static List<String> iterable(java.util.Iterator<?> it) {
@@ -126,8 +128,32 @@ class PeriodsOpenApiContractIT extends PeriodsITSupport {
         });
         assertThat(undocumented).isEmpty();
         assertThat(found).hasSize(4);
-        assertThat(docs.get("tags").toString()).contains("PERIOD_CONFIG_EFFECTIVE_IN_PAST").contains("PERIOD_CONFIG_INVALID_DAY");
+        assertThat(docs.get("tags").toString()).contains("PERIOD_CONFIG_EFFECTIVE_IN_PAST").contains("PERIOD_CONFIG_INVALID_DAY").contains("PERIOD_CONFIG_CONFLICTS_WITH_ADAPTED_BUDGETS");
         JsonNode request = docs.get("components").get("schemas").get("SetPeriodConfigRequest");
         assertThat(iterable(request.get("required").elements(), true)).contains("cycleStartDay", "effectiveYear", "effectiveMonth");
+    }
+
+    @Test
+    void periodAdaptationOperationsAreDocumented() throws Exception {
+        JsonNode docs = apiDocs();
+        String preview = "/api/v1/accounts/{accountId}/budgets/period-adaptation/preview";
+        String apply = "/api/v1/accounts/{accountId}/budgets/period-adaptation/apply";
+        assertThat(docs.get("paths").has(preview)).isTrue();
+        assertThat(docs.get("paths").has(apply)).isTrue();
+        assertThat(docs.get("paths").get(preview).has("get")).isTrue();
+        assertThat(docs.get("paths").get(apply).has("post")).isTrue();
+        for (String path : List.of(preview, apply)) {
+            docs.get("paths").get(path).fields().forEachRemaining(op -> {
+                assertThat(op.getValue().has("summary")).isTrue();
+                assertThat(op.getValue().get("tags").toString()).contains("Budget period adaptation (COR-04B)");
+            });
+        }
+        assertThat(docs.get("tags").toString()).contains("BUDGET_ADAPTATION_PLAN_STALE").contains("BUDGET_ADAPTATION_BLOCKED").contains("BUDGET_PERIOD_CLOSED");
+        assertThat(iterable(docs.get("components").get("schemas").get("ApplyPeriodAdaptationRequest").get("required").elements(), true)).contains("planHash");
+        assertThat(iterable(docs.get("components").get("schemas").get("AdaptationPlanView").get("properties").fieldNames())).contains("accountId", "businessDate", "configs", "planHash", "items", "summary");
+        assertThat(iterable(docs.get("components").get("schemas").get("AdaptationItemView").get("properties").fieldNames()))
+                .contains("budgetId", "year", "month", "status", "currentPeriodType", "currentStart", "currentEnd", "targetPeriodType", "targetStart", "targetEnd", "transition", "action",
+                        "blockers", "activeSubBudgets", "plannedTotal", "impactsByStatus", "expensesCurrentRange", "expensesTargetRange");
+        assertThat(iterable(docs.get("components").get("schemas").get("AdaptationApplyView").get("properties").fieldNames())).contains("status", "planHash", "appliedAt", "adapted");
     }
 }

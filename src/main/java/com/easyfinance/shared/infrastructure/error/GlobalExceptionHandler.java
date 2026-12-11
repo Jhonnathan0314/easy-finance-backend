@@ -2,6 +2,7 @@ package com.easyfinance.shared.infrastructure.error;
 
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
 import com.easyfinance.shared.domain.ConflictException;
+import com.easyfinance.shared.domain.DetailedBusinessRuleViolationException;
 import com.easyfinance.shared.domain.ForbiddenOperationException;
 import com.easyfinance.shared.domain.NotFoundException;
 import com.easyfinance.shared.domain.UnauthorizedOperationException;
@@ -77,6 +78,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiErrorResponse> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException ex, HttpServletRequest request) {
         return build(HttpStatus.PAYLOAD_TOO_LARGE, "IMPORT_FILE_TOO_LARGE", "Import file is too large.", request, List.of());
+    }
+
+    @ExceptionHandler(DetailedBusinessRuleViolationException.class)
+    public ResponseEntity<ApiErrorResponse> handleDetailedBusinessRule(DetailedBusinessRuleViolationException ex, HttpServletRequest request) {
+        return build(HttpStatus.UNPROCESSABLE_ENTITY, ex.code(), ex.getMessage(), request,
+                ex.details().stream().map(d -> new FieldErrorResponse(d.field(), d.message())).toList());
     }
 
     @ExceptionHandler(BusinessRuleViolationException.class)

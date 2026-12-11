@@ -4,6 +4,7 @@ import com.easyfinance.accounts.application.service.AccountAuthorizationService;
 import com.easyfinance.periods.application.command.PeriodCommands.SetPeriodConfig;
 import com.easyfinance.periods.application.port.in.PeriodPorts.PeriodConfigPort;
 import com.easyfinance.periods.application.port.out.PeriodConfigRepositoryPort;
+import com.easyfinance.periods.application.port.out.PeriodConfigRepositoryPort;
 import com.easyfinance.periods.application.port.out.PeriodConfigRepositoryPort.StoredConfig;
 import com.easyfinance.periods.application.response.PeriodResponses.ConfigItem;
 import com.easyfinance.periods.application.response.PeriodResponses.PeriodConfigView;
@@ -99,6 +100,11 @@ public class PeriodConfigUseCase implements PeriodConfigPort {
         if (pending.isEmpty() && redundant) {
             return view(accountId, stored); // same start day already in force at that label: nothing to record
         }
+        List<CycleConfig> resulting = new java.util.ArrayList<>(started);
+        if (!redundant) {
+            resulting.add(requested);
+        }
+        rejectIfItWouldUndoAnAdaptation(accountId, resulting);
         for (StoredConfig p : pending) {
             repository.delete(accountId, p.id());
         }
@@ -112,6 +118,28 @@ public class PeriodConfigUseCase implements PeriodConfigPort {
                     meta(label, day, today), state(before), inserted == null ? null : state(inserted)));
         }
         return view(accountId, repository.findByAccount(accountId));
+    }
+
+    /**
+     * COR-04B: once budgets were adapted to a validity, a configuration that would resolve ANY of them to a different type/range (replacing or reverting the
+     * pending validity, or one that starts earlier than an adapted label) is rejected. Rule: for every budget listed in an applied adaptation of the account,
+     * the operative resolver of the RESULTING configuration (started validities + the requested one) must give exactly its stored type and range.
+     * Accounts without applied adaptations are not affected.
+     */
+    private void rejectIfItWouldUndoAnAdaptation(Long accountId, List<CycleConfig> resulting) {
+        List<PeriodConfigRepositoryPort.AdaptedBudget> adapted = repository.findAdaptedBudgets(accountId);
+        if (adapted.isEmpty()) {
+            return;
+        }
+        PeriodResolver resolver = PeriodResolver.operative(resulting);
+        for (PeriodConfigRepositoryPort.AdaptedBudget b : adapted) {
+            ResolvedPeriod target = resolver.resolve(YearMonth.of(b.year(), b.month()));
+            if (!target.type().name().equals(b.periodType()) || !target.sameRange(b.periodStart(), b.periodEnd())) {
+                throw new BusinessRuleViolationException("PERIOD_CONFIG_CONFLICTS_WITH_ADAPTED_BUDGETS",
+                        "The configuration would change the range of budget " + b.year() + "-" + String.format("%02d", b.month()) + " (" + b.periodStart() + ".." + b.periodEnd()
+                                + "), which was already adapted; adapted budgets must keep matching the operative configuration.");
+            }
+        }
     }
 
     private PeriodConfigView view(Long accountId, List<StoredConfig> stored) {

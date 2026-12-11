@@ -34,3 +34,7 @@ Analytics: `monthly-summary`, `budget-summary`, `budget-vs-expenses` accept `per
 | 409 | BUDGET_PERIOD_OVERLAP | a new budget range would overlap another budget of the account |
 | 409 | BUDGET_PERIOD_TYPE_CONFLICT | explicit `periodType` differs from the stored budget of that label |
 | 422 | ANALYTICS_GROUP_BY_INVALID | groupBy=CYCLE on debt analytics |
+
+## COR-04B: nuevo error en `PUT /period-config`
+
+`422 PERIOD_CONFIG_CONFLICTS_WITH_ADAPTED_BUDGETS` cuando la cuenta ya aplicó una adaptación de presupuestos y la nueva configuración resolvería otro tipo/rango para alguno de los presupuestos adaptados (reemplazar/revertir la vigencia pendiente adaptada o una vigencia que alcance una etiqueta adaptada). El PUT idéntico sigue siendo 200. Cuentas sin adaptaciones: sin cambios. Ver `budget-period-adaptation-cor04b.md`.
