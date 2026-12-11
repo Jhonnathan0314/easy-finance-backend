@@ -310,6 +310,46 @@ class PeriodConfigUseCaseTest {
         assertCode(() -> queries.list(new ListPeriods(1L, 3, null, null, 2027, null)), "PERIOD_QUERY_INVALID");
     }
 
+    // ---- COR-04B: a configuration cannot undo an adaptation already applied
+
+    private void adaptedDecemberAndJanuary() {
+        repository.adapted.add(new PeriodConfigRepositoryPort.AdaptedBudget(2026, 12, "FINANCIAL_CYCLE", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 14)));
+        repository.adapted.add(new PeriodConfigRepositoryPort.AdaptedBudget(2027, 1, "FINANCIAL_CYCLE", LocalDate.of(2026, 12, 15), LocalDate.of(2027, 1, 14)));
+    }
+
+    @Test
+    void withoutAppliedAdaptationsReplacingOrRevertingThePendingValidityStillWorks() {
+        access(AccountParticipantRole.ACCOUNT_ADMIN, AccountStatus.ACTIVE);
+        useCase.set(set(15, 2027, 1));
+        useCase.set(set(20, 2027, 2)); // replacement
+        useCase.set(set(1, 2027, 2));  // revert to day 1: redundant, the pending one is just removed
+        assertThat(repository.rows).isEmpty();
+    }
+
+    @Test
+    void replacingThePendingValidityOfAdaptedBudgetsIsRejectedAndNothingChanges() {
+        access(AccountParticipantRole.ACCOUNT_ADMIN, AccountStatus.ACTIVE);
+        useCase.set(set(15, 2027, 1));
+        adaptedDecemberAndJanuary();
+        int eventsBefore = events.size();
+        assertCode(() -> useCase.set(set(20, 2027, 1)), "PERIOD_CONFIG_CONFLICTS_WITH_ADAPTED_BUDGETS");
+        assertCode(() -> useCase.set(set(15, 2027, 2)), "PERIOD_CONFIG_CONFLICTS_WITH_ADAPTED_BUDGETS");
+        assertCode(() -> useCase.set(set(1, 2027, 1)), "PERIOD_CONFIG_CONFLICTS_WITH_ADAPTED_BUDGETS"); // reversion
+        assertThat(repository.rows).hasSize(1);
+        assertThat(repository.rows.getFirst().cycleStartDay()).isEqualTo(15);
+        assertThat(events).hasSize(eventsBefore);
+    }
+
+    @Test
+    void theIdenticalPutIsStillIdempotentAfterAnAdaptation() {
+        access(AccountParticipantRole.ACCOUNT_ADMIN, AccountStatus.ACTIVE);
+        useCase.set(set(15, 2027, 1));
+        adaptedDecemberAndJanuary();
+        PeriodConfigView view = useCase.set(set(15, 2027, 1));
+        assertThat(view.pendingConfig().cycleStartDay()).isEqualTo(15);
+        assertThat(repository.rows).hasSize(1);
+    }
+
     private static void assertCode(Runnable action, String code) {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(DomainException.class, ex -> assertThat(ex.code()).isEqualTo(code));
     }
@@ -317,6 +357,12 @@ class PeriodConfigUseCaseTest {
     /** Behaves like the SQL repository: ordered by label, unique per (account, label). */
     private static final class InMemoryConfigs implements PeriodConfigRepositoryPort {
         final List<StoredConfig> rows = new ArrayList<>();
+        final List<AdaptedBudget> adapted = new ArrayList<>();
+
+        @Override
+        public List<AdaptedBudget> findAdaptedBudgets(Long accountId) {
+            return List.copyOf(adapted);
+        }
         private final AtomicLong ids = new AtomicLong(100);
 
         @Override

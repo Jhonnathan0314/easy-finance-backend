@@ -1,6 +1,7 @@
 package com.easyfinance.periods.application.port.out;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 public interface PeriodConfigRepositoryPort {
@@ -17,4 +18,13 @@ public interface PeriodConfigRepositoryPort {
     StoredConfig insert(Long accountId, int cycleStartDay, int effectiveYear, int effectiveMonth, Long createdBy);
 
     void delete(Long accountId, Long configId);
+
+    /** A budget that an applied COR-04B adaptation moved, with the range it has now. */
+    record AdaptedBudget(int year, int month, String periodType, LocalDate periodStart, LocalDate periodEnd) {
+    }
+
+    /** Budgets still existing that appear in any applied adaptation of the account (empty when the account never applied one). */
+    default List<AdaptedBudget> findAdaptedBudgets(Long accountId) {
+        return List.of();
+    }
 }

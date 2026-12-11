@@ -24,6 +24,9 @@ public class JpaDebtRepositoryAdapter implements DebtRepositoryPort {
     private final SpringDataDebtRepository repository;
     private final DebtPersistenceMapper mapper = new DebtPersistenceMapper();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.easyfinance.shared.infrastructure.lock.AccountWriteLock accountWriteLock;
+
     public JpaDebtRepositoryAdapter(SpringDataDebtRepository repository) {
         this.repository = repository;
     }
@@ -47,6 +50,9 @@ public class JpaDebtRepositoryAdapter implements DebtRepositoryPort {
 
     @Override
     public Optional<Debt> findByAccountIdAndIdForUpdate(Long accountId, Long debtId) {
+        if (accountWriteLock != null) {
+            accountWriteLock.lockShared(accountId); // COR-04B: account lock BEFORE the debt row (global order), shared with other debt/impact writers
+        }
         return repository.findByAccountIdAndIdForUpdate(accountId, debtId).map(mapper::toDomain);
     }
 
