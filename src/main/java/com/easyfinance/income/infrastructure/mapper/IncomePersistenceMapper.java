@@ -18,6 +18,7 @@ public class IncomePersistenceMapper {
                 Money.cop(entity.getAmount()),
                 entity.getIncomeDate(),
                 IncomeStatus.valueOf(entity.getStatus().name()),
+                entity.getFinancialAccountId(),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
@@ -39,5 +40,6 @@ public class IncomePersistenceMapper {
         entity.setCurrency(income.amount().currency().name());
         entity.setIncomeDate(income.incomeDate());
         entity.setStatus(IncomeStatusJpa.valueOf(income.status().name()));
+        entity.setFinancialAccountId(income.financialAccountId());
     }
 }

@@ -1,0 +1,300 @@
+{
+  "/analytics/cashflow-summary?from=2026-11-01&to=2026-12-31" : {
+    "status" : 200,
+    "body" : {
+      "from" : "2026-11-01",
+      "to" : "2026-12-31",
+      "totalIncome" : 2510000.0,
+      "totalSimpleExpenseOutflow" : 627000.0,
+      "totalDebtPaymentOutflow" : 600000.0,
+      "totalOutflow" : 1227000.0,
+      "netCashflow" : 1283000.0,
+      "totalDebtPaymentAlreadyWithheld" : 80000.0,
+      "reconciliation" : {
+        "reconciledExpensesAmount" : 450000.0,
+        "cashDuplicateRemovedAmount" : 400000.0,
+        "excessPaidAmount" : 50000.0,
+        "recordDifferenceAmount" : 0.0,
+        "paymentAboveExpenseAmount" : 0.0
+      }
+    }
+  },
+  "/analytics/cashflow?from=2026-11-01&to=2026-12-31&groupBy=MONTH" : {
+    "status" : 200,
+    "body" : {
+      "from" : "2026-11-01",
+      "to" : "2026-12-31",
+      "groupBy" : "MONTH",
+      "items" : [ {
+        "period" : "2026-11",
+        "totalIncome" : 0.0,
+        "simpleExpenseOutflow" : 40000.0,
+        "debtPaymentOutflow" : 0.0,
+        "totalOutflow" : 40000.0,
+        "netCashflow" : -40000.0
+      }, {
+        "period" : "2026-12",
+        "totalIncome" : 2510000.0,
+        "simpleExpenseOutflow" : 587000.0,
+        "debtPaymentOutflow" : 600000.0,
+        "totalOutflow" : 1187000.0,
+        "netCashflow" : 1323000.0
+      } ],
+      "periodType" : "CALENDAR_MONTH"
+    }
+  },
+  "/analytics/cashflow?from=2026-12-01&to=2026-12-31&groupBy=DAY" : {
+    "status" : 200,
+    "body" : {
+      "from" : "2026-12-01",
+      "to" : "2026-12-31",
+      "groupBy" : "DAY",
+      "items" : [ {
+        "period" : "2026-12-01",
+        "totalIncome" : 500000.0,
+        "simpleExpenseOutflow" : 0.0,
+        "debtPaymentOutflow" : 0.0,
+        "totalOutflow" : 0.0,
+        "netCashflow" : 500000.0
+      }, {
+        "period" : "2026-12-05",
+        "totalIncome" : 0.0,
+        "simpleExpenseOutflow" : 80000.0,
+        "debtPaymentOutflow" : 0.0,
+        "totalOutflow" : 80000.0,
+        "netCashflow" : -80000.0
+      }, {
+        "period" : "2026-12-14",
+        "totalIncome" : 0.0,
+        "simpleExpenseOutflow" : 30000.0,
+        "debtPaymentOutflow" : 0.0,
+        "totalOutflow" : 30000.0,
+        "netCashflow" : -30000.0
+      }, {
+        "period" : "2026-12-16",
+        "totalIncome" : 2000000.0,
+        "simpleExpenseOutflow" : 100000.0,
+        "debtPaymentOutflow" : 0.0,
+        "totalOutflow" : 100000.0,
+        "netCashflow" : 1900000.0
+      }, {
+        "period" : "2026-12-17",
+        "totalIncome" : 10000.0,
+        "simpleExpenseOutflow" : 320000.0,
+        "debtPaymentOutflow" : 0.0,
+        "totalOutflow" : 320000.0,
+        "netCashflow" : -310000.0
+      }, {
+        "period" : "2026-12-18",
+        "totalIncome" : 0.0,
+        "simpleExpenseOutflow" : 57000.0,
+        "debtPaymentOutflow" : 600000.0,
+        "totalOutflow" : 657000.0,
+        "netCashflow" : -657000.0
+      } ],
+      "periodType" : "CALENDAR_MONTH"
+    }
+  },
+  "/analytics/cashflow?from=2026-11-01&to=2026-12-31&groupBy=MONTH&periodType=RETROSPECTIVE_CYCLE&cycleStartDay=15" : {
+    "status" : 200,
+    "body" : {
+      "from" : "2026-11-01",
+      "to" : "2026-12-31",
+      "groupBy" : "MONTH",
+      "items" : [ {
+        "period" : "2026-11",
+        "totalIncome" : 0.0,
+        "simpleExpenseOutflow" : 40000.0,
+        "debtPaymentOutflow" : 0.0,
+        "totalOutflow" : 40000.0,
+        "netCashflow" : -40000.0
+      }, {
+        "period" : "2026-12",
+        "totalIncome" : 2510000.0,
+        "simpleExpenseOutflow" : 587000.0,
+        "debtPaymentOutflow" : 600000.0,
+        "totalOutflow" : 1187000.0,
+        "netCashflow" : 1323000.0
+      } ],
+      "periodType" : "CALENDAR_MONTH"
+    }
+  },
+  "/analytics/monthly-summary?year=2026&month=12" : {
+    "status" : 200,
+    "body" : {
+      "year" : 2026,
+      "month" : 12,
+      "totalIncome" : 2510000.0,
+      "totalExpenses" : 1886999.0,
+      "netBalance" : 623001.0,
+      "netCashBalance" : 1323000.0,
+      "totalDebtRemaining" : 5600000.0,
+      "totalDebtPaidInMonth" : 680000.0,
+      "activeDebtsCount" : 2,
+      "paidDebtsCount" : 0,
+      "budgetExpected" : 0.0,
+      "budgetPending" : 0.0,
+      "reconciliation" : {
+        "reconciledExpensesAmount" : 450000.0,
+        "cashDuplicateRemovedAmount" : 400000.0,
+        "excessPaidAmount" : 50000.0,
+        "recordDifferenceAmount" : 0.0,
+        "paymentAboveExpenseAmount" : 0.0
+      },
+      "periodType" : "CALENDAR_MONTH",
+      "periodStart" : "2026-12-01",
+      "periodEnd" : "2026-12-31"
+    }
+  },
+  "/analytics/monthly-summary?year=2026&month=12&periodType=RETROSPECTIVE_CYCLE&cycleStartDay=15" : {
+    "status" : 200,
+    "body" : {
+      "year" : 2026,
+      "month" : 12,
+      "totalIncome" : 500000.0,
+      "totalExpenses" : 150000.0,
+      "netBalance" : 350000.0,
+      "netCashBalance" : 350000.0,
+      "totalDebtRemaining" : 5600000.0,
+      "totalDebtPaidInMonth" : 0.0,
+      "activeDebtsCount" : 2,
+      "paidDebtsCount" : 0,
+      "budgetExpected" : 0.0,
+      "budgetPending" : 0.0,
+      "reconciliation" : {
+        "reconciledExpensesAmount" : 0.0,
+        "cashDuplicateRemovedAmount" : 0.0,
+        "excessPaidAmount" : 0.0,
+        "recordDifferenceAmount" : 0.0,
+        "paymentAboveExpenseAmount" : 0.0
+      },
+      "periodType" : "RETROSPECTIVE_CYCLE",
+      "periodStart" : "2026-11-15",
+      "periodEnd" : "2026-12-14",
+      "cycleStartDay" : 15
+    }
+  },
+  "/analytics/expense-summary?from=2026-11-01&to=2026-12-31" : {
+    "status" : 200,
+    "body" : {
+      "from" : "2026-11-01",
+      "to" : "2026-12-31",
+      "totalSimpleExpenses" : 1326999.0,
+      "totalInstallmentPurchases" : 600000.0,
+      "totalExpensesConceptual" : 1926999.0,
+      "expensesCount" : 11
+    }
+  },
+  "/analytics/expenses-by-payment-method?from=2026-11-01&to=2026-12-31" : {
+    "status" : 200,
+    "body" : {
+      "from" : "2026-11-01",
+      "to" : "2026-12-31",
+      "items" : [ {
+        "amount" : 959999.0,
+        "count" : 6
+      }, {
+        "amount" : 940000.0,
+        "count" : 3
+      }, {
+        "amount" : 20000.0,
+        "count" : 1
+      }, {
+        "amount" : 7000.0,
+        "count" : 1
+      } ]
+    }
+  },
+  "/analytics/expenses-by-payment-method-type?from=2026-11-01&to=2026-12-31" : {
+    "status" : 200,
+    "body" : {
+      "from" : "2026-11-01",
+      "to" : "2026-12-31",
+      "items" : [ {
+        "paymentMethodType" : "DEBIT_CARD",
+        "amount" : 959999.0,
+        "count" : 6
+      }, {
+        "paymentMethodType" : "CREDIT_CARD",
+        "amount" : 940000.0,
+        "count" : 3
+      }, {
+        "paymentMethodType" : "CASH",
+        "amount" : 20000.0,
+        "count" : 1
+      }, {
+        "paymentMethodType" : "DIGITAL_WALLET",
+        "amount" : 7000.0,
+        "count" : 1
+      } ]
+    }
+  },
+  "/analytics/expenses-by-category?from=2026-11-01&to=2026-12-31" : {
+    "status" : 200,
+    "body" : {
+      "from" : "2026-11-01",
+      "to" : "2026-12-31",
+      "items" : [ {
+        "amount" : 1926999.0,
+        "count" : 11
+      } ]
+    }
+  },
+  "/analytics/incomes-by-category?from=2026-11-01&to=2026-12-31" : {
+    "status" : 200,
+    "body" : {
+      "from" : "2026-11-01",
+      "to" : "2026-12-31",
+      "items" : [ {
+        "amount" : 2510000.0,
+        "count" : 3
+      } ]
+    }
+  },
+  "/analytics/debt-summary" : {
+    "status" : 200,
+    "body" : {
+      "activeDebtsCount" : 2,
+      "paidDebtsCount" : 0,
+      "cancelledDebtsCount" : 0,
+      "totalDebtAmount" : 5600000.0,
+      "totalRemainingBalance" : 5600000.0,
+      "totalPaidAmount" : 680000.0,
+      "manualDebtsCount" : 1,
+      "installmentExpenseDebtsCount" : 1
+    }
+  },
+  "/analytics/debts?from=2026-11-01&to=2026-12-31&groupBy=MONTH" : {
+    "status" : 200,
+    "body" : {
+      "from" : "2026-11-01",
+      "to" : "2026-12-31",
+      "groupBy" : "MONTH",
+      "state" : "ACTIVE",
+      "summary" : {
+        "originalAmount" : 5600000.0,
+        "remainingAmount" : 5600000.0,
+        "activeDebtsCount" : 2,
+        "paidDebtsCount" : 0,
+        "cancelledDebtsCount" : 0,
+        "debtsCount" : 2
+      },
+      "periods" : [ {
+        "period" : "2026-12"
+      } ],
+      "debts" : [ {
+        "state" : "ACTIVE",
+        "originalAmount" : 600000.0,
+        "remainingAmount" : 600000.0,
+        "paidPercentage" : 33.33,
+        "paymentsCount" : 1
+      }, {
+        "state" : "ACTIVE",
+        "originalAmount" : 5000000.0,
+        "remainingAmount" : 5000000.0,
+        "paidPercentage" : 9.6,
+        "paymentsCount" : 2
+      } ]
+    }
+  }
+}

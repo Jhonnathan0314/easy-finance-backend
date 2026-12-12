@@ -42,6 +42,9 @@ public class IncomeJpaEntity extends AuditableJpaEntity {
     @Column(name = "income_date", nullable = false)
     private LocalDate incomeDate;
 
+    @Column(name = "financial_account_id")
+    private Long financialAccountId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private IncomeStatusJpa status;
@@ -62,6 +65,8 @@ public class IncomeJpaEntity extends AuditableJpaEntity {
     public void setCurrency(String currency) { this.currency = currency; }
     public LocalDate getIncomeDate() { return incomeDate; }
     public void setIncomeDate(LocalDate incomeDate) { this.incomeDate = incomeDate; }
+    public Long getFinancialAccountId() { return financialAccountId; }
+    public void setFinancialAccountId(Long financialAccountId) { this.financialAccountId = financialAccountId; }
     public IncomeStatusJpa getStatus() { return status; }
     public void setStatus(IncomeStatusJpa status) { this.status = status; }
 }

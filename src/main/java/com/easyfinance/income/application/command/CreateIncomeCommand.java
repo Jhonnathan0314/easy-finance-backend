@@ -10,6 +10,11 @@ public record CreateIncomeCommand(
         Long categoryId,
         String description,
         Money amount,
-        LocalDate incomeDate
+        LocalDate incomeDate,
+        Long financialAccountId
 ) {
+
+    public CreateIncomeCommand(Long accountId, Long participantId, Long categoryId, String description, Money amount, LocalDate incomeDate) {
+        this(accountId, participantId, categoryId, description, amount, incomeDate, null);
+    }
 }

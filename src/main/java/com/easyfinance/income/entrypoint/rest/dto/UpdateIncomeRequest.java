@@ -12,6 +12,11 @@ public record UpdateIncomeRequest(
         Long participantId,
         @NotBlank String description,
         @NotNull @DecimalMin(value = "0.01") BigDecimal amount,
-        @NotNull LocalDate incomeDate
+        @NotNull LocalDate incomeDate,
+        Long financialAccountId
 ) {
+
+    public UpdateIncomeRequest(Long categoryId, Long participantId, String description, BigDecimal amount, LocalDate incomeDate) {
+        this(categoryId, participantId, description, amount, incomeDate, null);
+    }
 }

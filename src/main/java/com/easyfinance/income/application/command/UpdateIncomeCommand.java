@@ -11,6 +11,11 @@ public record UpdateIncomeCommand(
         Long categoryId,
         String description,
         Money amount,
-        LocalDate incomeDate
+        LocalDate incomeDate,
+        Long financialAccountId
 ) {
+
+    public UpdateIncomeCommand(Long accountId, Long incomeId, Long participantId, Long categoryId, String description, Money amount, LocalDate incomeDate) {
+        this(accountId, incomeId, participantId, categoryId, description, amount, incomeDate, null);
+    }
 }

@@ -17,6 +17,7 @@ import com.easyfinance.income.application.port.in.DuplicateIncomePort;
 import com.easyfinance.income.application.port.in.GetIncomePort;
 import com.easyfinance.income.application.port.in.ListIncomesPort;
 import com.easyfinance.income.application.port.in.UpdateIncomePort;
+import com.easyfinance.income.application.port.out.IncomeDestinationPort;
 import com.easyfinance.income.application.port.out.IncomeRepositoryPort;
 import com.easyfinance.income.application.query.ListIncomesQuery;
 import com.easyfinance.income.application.response.IncomeResponse;
@@ -54,6 +55,7 @@ public class IncomeManagementUseCase implements
     private final AssignedParticipantValidator assignedParticipantValidator;
     private final IncomeRepositoryPort incomeRepository;
     private final PeriodResolutionService periodResolution;
+    private final IncomeDestinationPort destinationPort;
 
     public IncomeManagementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -63,12 +65,31 @@ public class IncomeManagementUseCase implements
             IncomeRepositoryPort incomeRepository,
             PeriodResolutionService periodResolution
     ) {
+        this(currentUserProvider, accountAuthorizationService, catalogValidationPort, assignedParticipantValidator, incomeRepository, periodResolution, (accountId, financialAccountId, incomeDate, owner) -> {
+        });
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public IncomeManagementUseCase(
+            CurrentUserProvider currentUserProvider,
+            AccountAuthorizationService accountAuthorizationService,
+            CatalogValidationPort catalogValidationPort,
+            AssignedParticipantValidator assignedParticipantValidator,
+            IncomeRepositoryPort incomeRepository,
+            PeriodResolutionService periodResolution,
+            IncomeDestinationPort destinationPort
+    ) {
+        this.destinationPort = destinationPort;
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
         this.catalogValidationPort = catalogValidationPort;
         this.assignedParticipantValidator = assignedParticipantValidator;
         this.incomeRepository = incomeRepository;
         this.periodResolution = periodResolution;
+    }
+
+    private static Long memberOwnerOrNull(AccountAccess access) {
+        return access.membership().role() == com.easyfinance.accounts.domain.model.AccountParticipantRole.ACCOUNT_ADMIN ? null : access.membership().participantId();
     }
 
     @Override
@@ -78,7 +99,10 @@ public class IncomeManagementUseCase implements
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
         Long assignedParticipantId = assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         validateCategory(command.accountId(), command.categoryId());
-        Income income = Income.create(command.accountId(), command.categoryId(), assignedParticipantId, command.description(), command.amount(), command.incomeDate());
+        if (command.financialAccountId() != null) {
+            destinationPort.validate(command.accountId(), command.financialAccountId(), command.incomeDate(), memberOwnerOrNull(access));
+        }
+        Income income = Income.create(command.accountId(), command.categoryId(), assignedParticipantId, command.description(), command.amount(), command.incomeDate(), command.financialAccountId());
         return toResponse(incomeRepository.save(income));
     }
 
@@ -133,6 +157,13 @@ public class IncomeManagementUseCase implements
                 ? income.participantId()
                 : assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         Income updated = income.update(command.categoryId(), assignedParticipantId, command.description(), command.amount(), command.incomeDate());
+        if (command.financialAccountId() != null) {
+            updated = updated.withFinancialAccount(command.financialAccountId());
+        }
+        if (updated.financialAccountId() != null && (command.financialAccountId() != null || !updated.incomeDate().equals(income.incomeDate()))) {
+            // EF-08: a new destination, or a moved date, must stay after the opening day of the destination (untouched destinations are not re-validated)
+            destinationPort.validate(command.accountId(), updated.financialAccountId(), updated.incomeDate(), command.financialAccountId() != null ? memberOwnerOrNull(access) : null);
+        }
         return toResponse(incomeRepository.save(updated));
     }
 
@@ -220,7 +251,8 @@ public class IncomeManagementUseCase implements
                 income.incomeDate(),
                 income.status().name(),
                 income.createdAt(),
-                income.updatedAt()
+                income.updatedAt(),
+                income.financialAccountId()
         );
     }
 }

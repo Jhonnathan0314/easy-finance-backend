@@ -62,6 +62,41 @@ class IncomeManagementUseCaseTest {
         when(currentUserProvider.currentUser()).thenReturn(Optional.of(new CurrentUser(1L, 10L, "user@example.com", Set.of("USER"), true)));
     }
 
+    private IncomeManagementUseCase useCaseWith(com.easyfinance.income.application.port.out.IncomeDestinationPort port) {
+        return new IncomeManagementUseCase(currentUserProvider, accountAuthorizationService, catalogValidationPort, assignedParticipantValidator, incomeRepository,
+                new com.easyfinance.periods.application.service.PeriodResolutionService(mock(com.easyfinance.periods.application.port.out.PeriodConfigRepositoryPort.class), new com.easyfinance.shared.application.BusinessClock()), port);
+    }
+
+    private static CreateIncomeCommand withDestination(Long fa) {
+        return new CreateIncomeCommand(1L, null, 2L, "Salary", Money.cop(new BigDecimal("2500000")), LocalDate.of(2026, 5, 10), fa);
+    }
+
+    @Test
+    void memberDestinationIsCheckedAgainstItsOwnership() {
+        var port = mock(com.easyfinance.income.application.port.out.IncomeDestinationPort.class);
+        org.mockito.Mockito.doThrow(new ForbiddenOperationException("INCOME_DESTINATION_NOT_ALLOWED", "no")).when(port).validate(1L, 77L, LocalDate.of(2026, 5, 10), 10L);
+        givenMemberAccess(AccountStatus.ACTIVE, 10L);
+        givenIncomeCategory(CatalogStatus.ACTIVE);
+
+        assertThatThrownBy(() -> useCaseWith(port).createIncome(withDestination(77L)))
+                .isInstanceOfSatisfying(ForbiddenOperationException.class, ex -> assertThat(ex.code()).isEqualTo("INCOME_DESTINATION_NOT_ALLOWED"));
+        verify(port).validate(1L, 77L, LocalDate.of(2026, 5, 10), 10L);
+        verify(incomeRepository, never()).save(any());
+    }
+
+    @Test
+    void adminDestinationHasNoOwnershipConstraintAndNoDestinationMeansNoCheck() {
+        var port = mock(com.easyfinance.income.application.port.out.IncomeDestinationPort.class);
+        givenAdminAccess(AccountStatus.ACTIVE, 10L);
+        givenIncomeCategory(CatalogStatus.ACTIVE);
+        when(incomeRepository.save(any(Income.class))).thenAnswer(invocation -> persisted(invocation.getArgument(0)));
+
+        useCaseWith(port).createIncome(withDestination(77L));
+        verify(port).validate(1L, 77L, LocalDate.of(2026, 5, 10), null);
+        useCaseWith(port).createIncome(withDestination(null));
+        verify(port, org.mockito.Mockito.times(1)).validate(any(), any(), any(), any());
+    }
+
     @Test
     void memberCreatesIncome() {
         givenMemberAccess(AccountStatus.ACTIVE, 10L);
