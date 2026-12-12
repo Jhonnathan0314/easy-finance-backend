@@ -23,6 +23,7 @@ public final class DebtPayment {
     private final DebtPaymentCashflowTreatment cashflowTreatment;
     private final Instant createdAt;
     private final Instant updatedAt;
+    private final Long paymentMethodId;
 
     private DebtPayment(
             Long id,
@@ -37,7 +38,8 @@ public final class DebtPayment {
             DebtPaymentStatus status,
             DebtPaymentCashflowTreatment cashflowTreatment,
             Instant createdAt,
-            Instant updatedAt
+            Instant updatedAt,
+            Long paymentMethodId
     ) {
         this.id = id;
         this.accountId = requireId(accountId, "DEBT_PAYMENT_ACCOUNT_REQUIRED", "Account id is required.");
@@ -54,6 +56,10 @@ public final class DebtPayment {
         this.cashflowTreatment = cashflowTreatment == null ? DebtPaymentCashflowTreatment.CASH_OUTFLOW : cashflowTreatment;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
+        if (paymentMethodId != null && this.cashflowTreatment != DebtPaymentCashflowTreatment.CASH_OUTFLOW) {
+            throw new BusinessRuleViolationException("DEBT_PAYMENT_METHOD_NOT_ALLOWED", "A payment already withheld from the income has no cash movement, so it cannot carry a payment method.");
+        }
+        this.paymentMethodId = paymentMethodId;
     }
 
     public static DebtPayment create(
@@ -80,7 +86,23 @@ public final class DebtPayment {
             String notes,
             DebtPaymentCashflowTreatment cashflowTreatment
     ) {
-        return new DebtPayment(null, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, DebtPaymentStatus.ACTIVE, cashflowTreatment, null, null);
+        return new DebtPayment(null, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, DebtPaymentStatus.ACTIVE, cashflowTreatment, null, null, null);
+    }
+
+    /** EF-09: the payment carries its own payment method (a payment WITHOUT an associated or reconciled expense), so its cash movement has a financial account. */
+    public static DebtPayment create(
+            Long accountId,
+            Long debtId,
+            Long participantId,
+            DebtPaymentType paymentType,
+            Money capitalAmount,
+            Money interestAmount,
+            LocalDate paymentDate,
+            String notes,
+            DebtPaymentCashflowTreatment cashflowTreatment,
+            Long paymentMethodId
+    ) {
+        return new DebtPayment(null, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, DebtPaymentStatus.ACTIVE, cashflowTreatment, null, null, paymentMethodId);
     }
 
     public static DebtPayment restore(
@@ -115,20 +137,40 @@ public final class DebtPayment {
             Instant createdAt,
             Instant updatedAt
     ) {
-        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, cashflowTreatment, createdAt, updatedAt);
+        return restore(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, cashflowTreatment, createdAt, updatedAt, null);
+    }
+
+    public static DebtPayment restore(
+            Long id,
+            Long accountId,
+            Long debtId,
+            Long participantId,
+            DebtPaymentType paymentType,
+            Money capitalAmount,
+            Money interestAmount,
+            LocalDate paymentDate,
+            String notes,
+            DebtPaymentStatus status,
+            DebtPaymentCashflowTreatment cashflowTreatment,
+            Instant createdAt,
+            Instant updatedAt,
+            Long paymentMethodId
+    ) {
+        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, cashflowTreatment, createdAt, updatedAt, paymentMethodId);
     }
 
     public DebtPayment update(DebtPaymentType paymentType, Money capitalAmount, Money interestAmount, LocalDate paymentDate, String notes) {
-        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, cashflowTreatment, createdAt, updatedAt);
+        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, cashflowTreatment, createdAt, updatedAt, paymentMethodId);
     }
 
     /** Changes only the cash-flow treatment; every other attribute (amounts, date, status) is preserved. */
     public DebtPayment reclassifyCashflowTreatment(DebtPaymentCashflowTreatment treatment) {
-        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, treatment, createdAt, updatedAt);
+        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, treatment, createdAt, updatedAt,
+                treatment == DebtPaymentCashflowTreatment.CASH_OUTFLOW ? paymentMethodId : null);
     }
 
     public DebtPayment cancel() {
-        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, DebtPaymentStatus.CANCELLED, cashflowTreatment, createdAt, updatedAt);
+        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, DebtPaymentStatus.CANCELLED, cashflowTreatment, createdAt, updatedAt, paymentMethodId);
     }
 
     public Long id() { return id; }
@@ -145,6 +187,8 @@ public final class DebtPayment {
     public DebtPaymentCashflowTreatment cashflowTreatment() { return cashflowTreatment; }
     public Instant createdAt() { return createdAt; }
     public Instant updatedAt() { return updatedAt; }
+    /** EF-09: explicit payment method of the payment (null when the method is the one of its expense, or none). */
+    public Long paymentMethodId() { return paymentMethodId; }
 
     private static Long requireId(Long value, String code, String message) {
         if (value == null) {

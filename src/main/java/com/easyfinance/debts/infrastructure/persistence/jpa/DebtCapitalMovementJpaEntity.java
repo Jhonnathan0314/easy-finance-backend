@@ -52,6 +52,31 @@ public class DebtCapitalMovementJpaEntity extends AuditableJpaEntity {
     @Column(name = "idempotency_key", length = 100)
     private String idempotencyKey;
 
+    @Column(name = "payment_method_id")
+    private Long paymentMethodId;
+
+    @Column(name = "participant_id")
+    private Long participantId;
+
+    @Column(name = "cash_none_reason", length = 30)
+    private String cashNoneReason;
+
+    @Column(name = "cash_reference_kind", length = 20)
+    private String cashReferenceKind;
+
+    @Column(name = "cash_reference_id")
+    private Long cashReferenceId;
+
+    public Long getPaymentMethodId() { return paymentMethodId; }
+    public void setPaymentMethodId(Long paymentMethodId) { this.paymentMethodId = paymentMethodId; }
+    public Long getParticipantId() { return participantId; }
+    public void setParticipantId(Long participantId) { this.participantId = participantId; }
+    public String getCashNoneReason() { return cashNoneReason; }
+    public void setCashNoneReason(String cashNoneReason) { this.cashNoneReason = cashNoneReason; }
+    public String getCashReferenceKind() { return cashReferenceKind; }
+    public void setCashReferenceKind(String cashReferenceKind) { this.cashReferenceKind = cashReferenceKind; }
+    public Long getCashReferenceId() { return cashReferenceId; }
+    public void setCashReferenceId(Long cashReferenceId) { this.cashReferenceId = cashReferenceId; }
     public String getIdempotencyKey() { return idempotencyKey; }
     public void setIdempotencyKey(String idempotencyKey) { this.idempotencyKey = idempotencyKey; }
     public Long getId() { return id; }

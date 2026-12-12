@@ -1,5 +1,6 @@
 package com.easyfinance.debts.application.command;
 
+import com.easyfinance.debts.domain.model.CapitalMovementCash;
 import com.easyfinance.debts.domain.model.CapitalMovementCashEffect;
 import com.easyfinance.debts.domain.model.CapitalMovementDatePrecision;
 import com.easyfinance.debts.domain.model.CapitalMovementType;
@@ -17,6 +18,13 @@ public record RegisterCapitalMovementCommand(
         CapitalMovementDatePrecision datePrecision,
         CapitalMovementCashEffect cashEffect,
         String notes,
-        String idempotencyKey
+        String idempotencyKey,
+        CapitalMovementCash cash
 ) {
+    public RegisterCapitalMovementCommand(
+            Long accountId, Long debtId, CapitalMovementType movementType, Money amount, LocalDate movementDate,
+            CapitalMovementDatePrecision datePrecision, CapitalMovementCashEffect cashEffect, String notes, String idempotencyKey
+    ) {
+        this(accountId, debtId, movementType, amount, movementDate, datePrecision, cashEffect, notes, idempotencyKey, CapitalMovementCash.EMPTY);
+    }
 }

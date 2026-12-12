@@ -32,3 +32,6 @@ Income create/update accept an optional `financialAccountId` (`INCOME_DESTINATIO
 
 ## Lock order
 Account row `FOR SHARE` (`AccountWriteLock.lockShared`) -> idempotency advisory lock -> `financial_accounts` rows `FOR UPDATE` ascending id; payment method row `FOR NO KEY UPDATE` for links. No budget locks are taken, so it is compatible with the COR-04B adaptation (`FOR NO KEY UPDATE` on the account row).
+
+## EF-09 clarification: net position (additive)
+`GET /liquidity` now also returns `liquidNetPosition` (= `liquidTotal - liabilityTotal`). `financialNetPosition` keeps its EF-08 value and is **deprecated**: it is only liquidity minus card liabilities, not the financial net worth of `/analytics/financial-position` (which adds receivables and subtracts debts; see `reconciliationToLiquidity` in `financial-flows-ef09.md`).

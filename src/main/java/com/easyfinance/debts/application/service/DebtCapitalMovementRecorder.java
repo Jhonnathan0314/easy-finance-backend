@@ -43,7 +43,8 @@ public class DebtCapitalMovementRecorder {
     public static DebtCapitalMovementResponse toResponse(DebtCapitalMovement m) {
         return new DebtCapitalMovementResponse(
                 m.id(), m.debtId(), m.movementType().name(), m.amount().amount(), m.amount().currency().name(),
-                m.movementDate(), m.datePrecision().name(), m.cashEffect().name(), m.status().name(), m.notes(), m.createdAt(), m.idempotencyKey()
+                m.movementDate(), m.datePrecision().name(), m.cashEffect().name(), m.status().name(), m.notes(), m.createdAt(), m.idempotencyKey(),
+                m.cash().paymentMethodId(), m.cash().participantId(), m.cash().noneReason() == null ? null : m.cash().noneReason().name(), m.cash().incomeReferenceId()
         );
     }
 
@@ -55,6 +56,17 @@ public class DebtCapitalMovementRecorder {
         metadata.put("amount", m.amount().amount().toPlainString());
         metadata.put("datePrecision", m.datePrecision().name());
         metadata.put("cashEffect", m.cashEffect().name());
+        if (m.movementDate() != null) {
+            metadata.put("movementDate", m.movementDate().toString());
+        }
+        if (m.cash().paymentMethodId() != null) {
+            metadata.put("paymentMethodId", m.cash().paymentMethodId());
+            metadata.put("participantId", m.cash().participantId());
+        }
+        if (m.cash().noneReason() != null) {
+            metadata.put("cashNoneReason", m.cash().noneReason().name());
+            metadata.put("cashReferenceIncomeId", m.cash().incomeReferenceId());
+        }
         auditEventPort.record(new AuditEvent(
                 type, AGGREGATE, m.id(), m.accountId(), user.userId(), user.participantId(), metadata,
                 Map.of("totalAmount", totalBefore.toPlainString()),

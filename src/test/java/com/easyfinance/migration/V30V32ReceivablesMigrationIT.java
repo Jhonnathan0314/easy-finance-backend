@@ -21,10 +21,10 @@ class V30V32ReceivablesMigrationIT {
     static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:17-alpine");
 
     private static final String STRUCTURE = "SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns "
-            + "WHERE table_schema = 'public' AND table_name NOT LIKE 'v\\_%' AND table_name NOT IN ('counterparties','receivables','receivable_movements','receivable_terms','receivable_idempotency_keys','budgets','account_period_configs','budget_period_adaptations','incomes','financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations') "
+            + "WHERE table_schema = 'public' AND table_name NOT LIKE 'v\\_%' AND table_name NOT IN ('counterparties','receivables','receivable_movements','receivable_terms','receivable_idempotency_keys','budgets','account_period_configs','budget_period_adaptations','incomes','financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations','debt_capital_movements','debt_payments') "
             + "ORDER BY table_name, ordinal_position";
     private static final String CONSTRAINTS = "SELECT conrelid::regclass::text || ':' || conname || ':' || pg_get_constraintdef(oid) FROM pg_constraint "
-            + "WHERE connamespace = 'public'::regnamespace AND conrelid::regclass::text NOT IN ('counterparties','receivables','receivable_movements','receivable_terms','receivable_idempotency_keys','budgets','account_period_configs','budget_period_adaptations','incomes','financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations') "
+            + "WHERE connamespace = 'public'::regnamespace AND conrelid::regclass::text NOT IN ('counterparties','receivables','receivable_movements','receivable_terms','receivable_idempotency_keys','budgets','account_period_configs','budget_period_adaptations','incomes','financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations','debt_capital_movements','debt_payments') "
             + "ORDER BY 1";
 
     @Test

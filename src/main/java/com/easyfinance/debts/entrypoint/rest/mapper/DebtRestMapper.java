@@ -65,22 +65,34 @@ public final class DebtRestMapper {
                 parse(CapitalMovementDatePrecision.class, request.datePrecision(), "CAPITAL_MOVEMENT_DATE_PRECISION_INVALID", CapitalMovementDatePrecision.UNKNOWN),
                 parse(CapitalMovementCashEffect.class, request.cashEffect(), "CAPITAL_MOVEMENT_CASH_EFFECT_INVALID", CapitalMovementCashEffect.NONE),
                 request.notes(),
-                request.idempotencyKey() == null ? null : request.idempotencyKey().trim()
+                request.idempotencyKey() == null ? null : request.idempotencyKey().trim(),
+                new com.easyfinance.debts.domain.model.CapitalMovementCash(request.paymentMethodId(), request.participantId(),
+                        parse(com.easyfinance.debts.domain.model.CapitalMovementNoneReason.class, request.cashNoneReason(), "CAPITAL_MOVEMENT_CASH_NONE_REASON_INVALID", null),
+                        request.cashReference() == null ? null : cashReferenceId(request.cashReference()))
         );
     }
 
     public static DebtCapitalMovementDto toDto(DebtCapitalMovementResponse r) {
         return new DebtCapitalMovementDto(r.id(), r.debtId(), r.movementType(), r.amount(), r.currency(), r.movementDate(),
-                r.datePrecision(), r.cashEffect(), r.status(), r.notes(), r.createdAt(), r.idempotencyKey());
+                r.datePrecision(), r.cashEffect(), r.status(), r.notes(), r.createdAt(), r.idempotencyKey(),
+                r.paymentMethodId(), r.participantId(), r.cashNoneReason(),
+                r.cashReferenceIncomeId() == null ? null : new RegisterCapitalMovementRequest.CashReference("EF_INCOME", r.cashReferenceIncomeId()));
     }
 
     public static RegisterCapitalMovementResponseDto toDto(RegisterCapitalMovementResponse r) {
-        return new RegisterCapitalMovementResponseDto(toDto(r.movement()), toDto(r.debt()));
+        return new RegisterCapitalMovementResponseDto(toDto(r.movement()), toDto(r.debt()), r.replayed());
     }
 
     public static InterestProjectionResponseDto toDto(InterestProjectionResponse r) {
         return new InterestProjectionResponseDto(r.currentBalance(), r.periodicInterestRate(), r.expectedInterest(),
                 r.extraCapital(), r.balanceAfter(), r.expectedInterestAfter(), r.monthlySaving());
+    }
+
+    private static Long cashReferenceId(com.easyfinance.debts.entrypoint.rest.dto.RegisterCapitalMovementRequest.CashReference reference) {
+        if (reference.kind() == null || !"EF_INCOME".equals(reference.kind().trim().toUpperCase(java.util.Locale.ROOT)) || reference.id() == null) {
+            throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_CASH_REFERENCE_INVALID", "cashReference must be {kind: EF_INCOME, id}.");
+        }
+        return reference.id();
     }
 
     private static <E extends Enum<E>> E parse(Class<E> type, String value, String code, E defaultValue) {

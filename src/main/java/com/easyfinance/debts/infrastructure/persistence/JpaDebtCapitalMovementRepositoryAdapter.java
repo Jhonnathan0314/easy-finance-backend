@@ -1,7 +1,9 @@
 package com.easyfinance.debts.infrastructure.persistence;
 
 import com.easyfinance.debts.application.port.out.DebtCapitalMovementRepositoryPort;
+import com.easyfinance.debts.domain.model.CapitalMovementCash;
 import com.easyfinance.debts.domain.model.CapitalMovementCashEffect;
+import com.easyfinance.debts.domain.model.CapitalMovementNoneReason;
 import com.easyfinance.debts.domain.model.CapitalMovementDatePrecision;
 import com.easyfinance.debts.domain.model.CapitalMovementStatus;
 import com.easyfinance.debts.domain.model.CapitalMovementType;
@@ -42,6 +44,11 @@ public class JpaDebtCapitalMovementRepositoryAdapter implements DebtCapitalMovem
         entity.setStatus(movement.status().name());
         entity.setNotes(movement.notes());
         entity.setIdempotencyKey(movement.idempotencyKey());
+        entity.setPaymentMethodId(movement.cash().paymentMethodId());
+        entity.setParticipantId(movement.cash().participantId());
+        entity.setCashNoneReason(movement.cash().noneReason() == null ? null : movement.cash().noneReason().name());
+        entity.setCashReferenceKind(movement.cash().incomeReferenceId() == null ? null : "EF_INCOME");
+        entity.setCashReferenceId(movement.cash().incomeReferenceId());
         return toDomain(repository.saveAndFlush(entity));
     }
 
@@ -65,7 +72,9 @@ public class JpaDebtCapitalMovementRepositoryAdapter implements DebtCapitalMovem
                 e.getId(), e.getAccountId(), e.getDebtId(), CapitalMovementType.valueOf(e.getMovementType()),
                 new Money(e.getAmount(), CurrencyCode.valueOf(e.getCurrency())), e.getMovementDate(),
                 CapitalMovementDatePrecision.valueOf(e.getDatePrecision()), CapitalMovementCashEffect.valueOf(e.getCashEffect()),
-                CapitalMovementStatus.valueOf(e.getStatus()), e.getNotes(), e.getCreatedAt(), e.getIdempotencyKey()
+                CapitalMovementStatus.valueOf(e.getStatus()), e.getNotes(), e.getCreatedAt(), e.getIdempotencyKey(),
+                new CapitalMovementCash(e.getPaymentMethodId(), e.getParticipantId(),
+                        e.getCashNoneReason() == null ? null : CapitalMovementNoneReason.valueOf(e.getCashNoneReason()), e.getCashReferenceId())
         );
     }
 }

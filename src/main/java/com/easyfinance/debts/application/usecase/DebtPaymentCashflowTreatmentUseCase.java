@@ -45,6 +45,9 @@ public class DebtPaymentCashflowTreatmentUseCase implements ReclassifyDebtPaymen
     private final DebtPaymentExpenseQueryPort debtPaymentExpenseQueryPort;
     private final AuditEventPort auditEventPort;
     private final ExpenseReconciliationPort expenseReconciliationPort;
+    /** EF-09: MEMBERs cannot change the cash effect of a payment that moves a financial account they do not own. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.easyfinance.shared.application.FinancialAccountOwnershipPort ownership;
 
     public DebtPaymentCashflowTreatmentUseCase(
             CurrentUserProvider currentUserProvider,
@@ -68,7 +71,7 @@ public class DebtPaymentCashflowTreatmentUseCase implements ReclassifyDebtPaymen
     @Transactional
     public DebtPaymentResponse reclassifyCashflowTreatment(ReclassifyDebtPaymentCashflowTreatmentCommand command) {
         CurrentUser currentUser = currentUser();
-        accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        com.easyfinance.accounts.application.service.AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
         if (command.cashflowTreatment() == null) {
             throw new BusinessRuleViolationException("DEBT_PAYMENT_CASHFLOW_TREATMENT_REQUIRED", "Cash-flow treatment is required.");
         }
@@ -105,6 +108,10 @@ public class DebtPaymentCashflowTreatmentUseCase implements ReclassifyDebtPaymen
             );
         }
 
+        if (ownership != null && payment.paymentMethodId() != null
+                && access.membership().role() != com.easyfinance.accounts.domain.model.AccountParticipantRole.ACCOUNT_ADMIN) {
+            ownership.requireOwnedByMember(payment.accountId(), payment.paymentMethodId(), payment.paymentDate(), access.membership().participantId(), DebtCapitalMovementUseCase.FORBIDDEN_CODE);
+        }
         DebtPayment saved = paymentRepository.save(payment.reclassifyCashflowTreatment(requested));
 
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -148,7 +155,9 @@ public class DebtPaymentCashflowTreatmentUseCase implements ReclassifyDebtPaymen
                 payment.amount().amount(), payment.capitalAmount().amount(), payment.interestAmount().amount(),
                 payment.amount().currency().name(), payment.paymentDate(), payment.notes(), payment.status().name(),
                 payment.createdAt(), payment.updatedAt(), hasAssociatedExpense, payment.cashflowTreatment().name(),
-                expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(com.easyfinance.expenses.application.response.ExpenseResponse::id).orElse(null)
+                expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(com.easyfinance.expenses.application.response.ExpenseResponse::id).orElse(null),
+                null,
+                payment.paymentMethodId()
         );
     }
 }

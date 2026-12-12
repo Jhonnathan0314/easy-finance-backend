@@ -91,6 +91,7 @@ public class ReceivableMovementUseCase implements ReceivableMovementsPort {
         planner.requireConsistent(rec, active);
         requireFreshPreview(c.previewHash(), hasher.hash(rec, "REGISTER", null, c.spec(), null));
         MovementRecord draft = rules.draft(c.accountId(), rec.id(), c.spec(), Set.of(MovementType.DISBURSEMENT, MovementType.COLLECTION), null);
+        requireOwnFinancialAccount(c.accountId(), user, draft);
         Plan plan = planner.planRegister(rec, active, draft);
         MovementRecord saved = movements.insert(draft, user.userId());
         receivables.updateLedger(c.accountId(), rec.id(), plan.aggregates(), plan.state(), user.userId());
@@ -99,6 +100,10 @@ public class ReceivableMovementUseCase implements ReceivableMovementsPort {
                 ReceivableAuditor.map("state", plan.state(), "principalOutstanding", plan.aggregates().outstanding()));
         idempotency.complete(claim, ResourceType.RECEIVABLE_MOVEMENT, saved.id());
         return new MovementResult(ReceivableViews.movement(saved), null, views.detail(receivables.find(c.accountId(), rec.id()).orElseThrow()), plan.warnings(), false);
+    }
+
+    private void requireOwnFinancialAccount(Long accountId, CurrentUser user, MovementRecord m) {
+        access.requireOwnFinancialAccount(accountId, user, m.cashEffect(), m.paymentMethodId(), m.when() == null ? null : m.when().date());
     }
 
     @Override
@@ -140,6 +145,7 @@ public class ReceivableMovementUseCase implements ReceivableMovementsPort {
         MovementRecord target = movements.find(c.accountId(), c.receivableId(), c.movementId()).orElseThrow(MOVEMENT_NOT_FOUND);
         List<MovementRecord> active = movements.findActive(c.accountId(), c.receivableId());
         planner.requireConsistent(rec, active);
+        requireOwnFinancialAccount(c.accountId(), user, target);
         Plan plan = planner.planCancel(rec, active, target);
         movements.cancel(c.accountId(), target.id(), CancelKind.CANCEL, reason, user.userId());
         receivables.updateLedger(c.accountId(), rec.id(), plan.aggregates(), plan.state(), user.userId());
@@ -170,6 +176,8 @@ public class ReceivableMovementUseCase implements ReceivableMovementsPort {
         requireFreshPreview(c.previewHash(), hasher.hash(rec, "REPLACE", target.id(), c.spec(), reason));
         requireReplaceable(rec, target);
         MovementRecord draft = rules.draft(c.accountId(), rec.id(), c.spec(), Set.of(target.type()), target.id());
+        requireOwnFinancialAccount(c.accountId(), user, target);
+        requireOwnFinancialAccount(c.accountId(), user, draft);
         Plan plan = planner.planReplace(rec, active, target, draft);
         // order matters: cancel first (frees the unique active opening balance and satisfies the replacement guard), then insert
         movements.cancel(c.accountId(), target.id(), CancelKind.REPLACE, reason, user.userId());

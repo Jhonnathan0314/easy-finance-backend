@@ -1,0 +1,73 @@
+{
+  "paths" : {
+    "/api/v1/accounts/{accountId}/analytics/financial-events" : [ "get" ],
+    "/api/v1/accounts/{accountId}/analytics/financial-flows" : [ "get" ],
+    "/api/v1/accounts/{accountId}/analytics/financial-position" : [ "get" ],
+    "/api/v1/accounts/{accountId}/debts/{debtId}/capital-movements" : [ "get", "post" ]
+  },
+  "schemas" : {
+    "BalanceView" : {
+      "properties" : [ "accountClass", "asOf", "balanceDate", "charges", "collections", "completeness", "computedBalance", "dataWarnings", "financialAccountId", "inflows", "kind", "limitations", "loanProceeds", "moneyLent", "name", "openingAmount", "outflows", "payments", "status", "structuralWarnings", "transfersIn", "transfersOut", "unassigned" ]
+    },
+    "ByFlows" : {
+      "properties" : [ "incomes", "monetaryConsumption", "total", "withheldPrincipal" ]
+    },
+    "BySnapshots" : {
+      "properties" : [ "delta", "end", "start" ]
+    },
+    "Cash" : {
+      "properties" : [ "cardLiabilityChange", "financialIncome", "financing", "lending", "netLiquidityChange", "operating", "transfersNet" ]
+    },
+    "Consumption" : {
+      "properties" : [ "financialCost", "monetaryTotal", "nonFinancial", "total" ]
+    },
+    "DataQualityView" : {
+      "properties" : [ "asOf", "completeness", "cutoffDate", "incomesWithoutDestination", "limitations", "possibleWithdrawalsRegisteredAsExpense", "structuralWarnings", "unassigned", "unassignedMovements", "unlinkedPaymentMethods" ]
+    },
+    "DebtCapitalMovementDto" : {
+      "properties" : [ "amount", "cashEffect", "cashNoneReason", "cashReference", "createdAt", "currency", "datePrecision", "debtId", "id", "idempotencyKey", "movementDate", "movementType", "notes", "participantId", "paymentMethodId", "status" ]
+    },
+    "DebtPaymentResponseDto" : {
+      "properties" : [ "accountId", "amount", "capitalAmount", "cashflowTreatment", "createdAt", "currency", "debtId", "hasAssociatedExpense", "id", "interestAmount", "notes", "participantId", "paymentDate", "paymentKind", "paymentMethodId", "paymentType", "reconciledExpenseId", "status", "updatedAt" ]
+    },
+    "FinancialEventView" : {
+      "properties" : [ "amount", "cardLiabilityDelta", "cashSection", "component", "consumptionAmount", "date", "debtDelta", "domain", "economicClass", "eventId", "financialAccountId", "financialNetWorthDelta", "financingCostAmount", "flags", "liquidityDelta", "monetary", "participantId", "paymentMethodId", "receivableDelta", "sourceId", "sourceType" ]
+    },
+    "FinancialEventsPage" : {
+      "properties" : [ "content", "countsByClass", "page", "size", "totalElements", "totalPages" ]
+    },
+    "FinancialFlowsView" : {
+      "properties" : [ "accountId", "completeness", "coverage", "dataWarnings", "from", "groupBy", "legacyBridge", "limitations", "periodType", "periods", "scope", "structuralWarnings", "to", "total", "totalNetWorth" ]
+    },
+    "FinancialNetWorthChange" : {
+      "properties" : [ "byFlows", "bySnapshots", "difference", "explanations", "unexplained" ]
+    },
+    "FinancialPositionView" : {
+      "properties" : [ "accountId", "asOf", "completeness", "components", "coverage", "dataWarnings", "financialNetPosition", "limitations", "reconciliationToLiquidity", "scope", "structuralWarnings", "totalNetWorth" ]
+    },
+    "Income" : {
+      "properties" : [ "financial", "operating", "total" ]
+    },
+    "LiquidityView" : {
+      "properties" : [ "asOf", "byOwner", "cardLiabilities", "completeness", "dataWarnings", "financialNetPosition", "household", "householdTotal", "liabilityTotal", "limitations", "liquid", "liquidNetPosition", "liquidTotal", "participantId", "period", "structuralWarnings", "unassigned", "unassignedCardCharges", "view" ]
+    },
+    "NonMonetary" : {
+      "properties" : [ "withheldInterestCost", "withheldPrincipal" ]
+    },
+    "PeriodFlows" : {
+      "properties" : [ "cash", "consumption", "economicResult", "financialNetWorthChange", "income", "nonMonetary", "period" ]
+    },
+    "PositionComponents" : {
+      "properties" : [ "cardLiabilities", "debtsPrincipal", "liquidity", "otherAssets", "otherLiabilities", "receivablesPrincipal" ]
+    },
+    "ReconciliationView" : {
+      "properties" : [ "asOfDate", "causeCode", "completeness", "computedBalance", "createdAt", "dataWarnings", "declaredBalance", "difference", "differenceAfterUnassigned", "financialAccountId", "id", "limitations", "note", "replayed", "stale", "status", "structuralWarnings", "unassignedAmount", "unassignedCount" ]
+    },
+    "RegisterCapitalMovementRequest" : {
+      "properties" : [ "amount", "cashEffect", "cashNoneReason", "cashReference", "datePrecision", "idempotencyKey", "movementDate", "movementType", "notes", "participantId", "paymentMethodId" ]
+    },
+    "RegisterDebtPaymentRequest" : {
+      "properties" : [ "capitalAmount", "cashflowTreatment", "categoryId", "createExpense", "expenseDescription", "interestAmount", "notes", "paymentDate", "paymentMethodId", "paymentType", "reconcileExpense" ]
+    }
+  }
+}

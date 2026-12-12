@@ -27,10 +27,10 @@ class V36V38LiquidityMigrationIT {
     static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:17-alpine");
 
     private static final String STRUCTURE = "SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' "
-            + "AND table_name NOT LIKE 'v\\_%' AND table_name NOT IN ('financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations') ORDER BY table_name, ordinal_position";
+            + "AND table_name NOT LIKE 'v\\_%' AND table_name NOT IN ('financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations','debt_capital_movements','debt_payments') ORDER BY table_name, ordinal_position";
     private static final String CONSTRAINTS = "SELECT conrelid::regclass::text || ':' || conname || ':' || pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'public'::regnamespace "
-            + "AND conrelid::regclass::text NOT IN ('financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations') ORDER BY 1";
-    private static final String INDEXES = "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename NOT IN ('financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations') ORDER BY 1";
+            + "AND conrelid::regclass::text NOT IN ('financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations','debt_capital_movements','debt_payments') ORDER BY 1";
+    private static final String INDEXES = "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename NOT IN ('financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations','debt_capital_movements','debt_payments') ORDER BY 1";
     private static final String TRIGGERS = "SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgname <> 'trg_pm_links_no_overlap' ORDER BY 1";
 
     private static List<String> without(List<String> lines, String needle) {

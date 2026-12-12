@@ -10,6 +10,7 @@ import com.easyfinance.debts.application.port.in.GetDebtPaymentPort;
 import com.easyfinance.debts.application.port.in.ListDebtPaymentsPort;
 import com.easyfinance.debts.application.port.in.ReconcileNewDebtPaymentPort;
 import com.easyfinance.debts.application.port.in.RegisterDebtPaymentPort;
+import com.easyfinance.debts.application.port.out.DebtCashSupportPort;
 import com.easyfinance.debts.application.port.out.DebtPaymentRepositoryPort;
 import com.easyfinance.debts.application.port.out.DebtRepositoryPort;
 import com.easyfinance.debts.application.query.ListDebtPaymentsQuery;
@@ -55,6 +56,12 @@ public class DebtPaymentManagementUseCase implements
     private final ExpenseReconciliationPort expenseReconciliationPort;
     private final DebtResponseAssembler debtResponseAssembler;
     private final InterestOnlyConsistencyGuard consistencyGuard;
+    /** EF-09 (explicit payment method). Field-injected so the plain-constructor unit tests keep working; always present in the application. */
+    @Autowired(required = false)
+    private DebtCashSupportPort cashSupport;
+    /** EF-09: MEMBERs cannot pay from a financial account they do not own (same rule as EF-08 incomes). */
+    @Autowired(required = false)
+    private com.easyfinance.shared.application.FinancialAccountOwnershipPort ownership;
 
     public DebtPaymentManagementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -115,6 +122,8 @@ public class DebtPaymentManagementUseCase implements
         if (command.shouldReconcileExpense()) {
             reconcileNewDebtPaymentPort.validateBeforeRegistration(debt, command.reconcileExpense());
         }
+        Long explicitPaymentMethodId = resolveExplicitPaymentMethod(command);
+        requireOwnFinancialAccount(access, command);
         DebtPayment payment = DebtPayment.create(
                 command.accountId(),
                 command.debtId(),
@@ -124,7 +133,8 @@ public class DebtPaymentManagementUseCase implements
                 command.interestAmount(),
                 command.paymentDate(),
                 command.notes(),
-                command.resolvedCashflowTreatment()
+                command.resolvedCashflowTreatment(),
+                explicitPaymentMethodId
         );
         Debt updatedDebt = debt.applyPayment(payment.capitalAmount());
         DebtPayment savedPayment = paymentRepository.save(payment);
@@ -226,6 +236,36 @@ public class DebtPaymentManagementUseCase implements
         }
     }
 
+    /**
+     * EF-09: the payment method of a payment WITHOUT an associated or reconciled expense is the payment's own (its cash movement then lands in the financial
+     * account of that method). With an expense the method is the expense's (unchanged behavior). A payment already withheld has no cash movement: 422.
+     */
+    private Long resolveExplicitPaymentMethod(RegisterDebtPaymentCommand command) {
+        if (command.paymentMethodId() == null) {
+            return null;
+        }
+        if (command.resolvedCashflowTreatment() == DebtPaymentCashflowTreatment.ALREADY_WITHHELD) {
+            throw new BusinessRuleViolationException("DEBT_PAYMENT_METHOD_NOT_ALLOWED", "A payment already withheld from the income has no cash movement, so it cannot carry a payment method.");
+        }
+        if (command.shouldCreateExpense() || command.shouldReconcileExpense() || cashSupport == null) {
+            return null;
+        }
+        var method = cashSupport.lockPaymentMethod(command.accountId(), command.paymentMethodId()).orElse(null);
+        if (method == null || !"ACTIVE".equals(method.status())) {
+            throw new BusinessRuleViolationException("DEBT_PAYMENT_METHOD_INVALID", "The payment method must be an active payment method of the account.");
+        }
+        return command.paymentMethodId();
+    }
+
+    /** The method that moves the money (explicit, or the one of the associated expense) must not resolve to a financial account of another participant for a MEMBER. */
+    private void requireOwnFinancialAccount(AccountAccess access, RegisterDebtPaymentCommand command) {
+        if (ownership == null || command.paymentMethodId() == null || command.resolvedCashflowTreatment() == DebtPaymentCashflowTreatment.ALREADY_WITHHELD
+                || command.shouldReconcileExpense() || access.membership().role() == com.easyfinance.accounts.domain.model.AccountParticipantRole.ACCOUNT_ADMIN) {
+            return;
+        }
+        ownership.requireOwnedByMember(command.accountId(), command.paymentMethodId(), command.paymentDate(), access.membership().participantId(), DebtCapitalMovementUseCase.FORBIDDEN_CODE);
+    }
+
     private static void validateAssociatedExpenseRequest(RegisterDebtPaymentCommand command) {
         if (command.categoryId() == null) {
             throw new BusinessRuleViolationException("DEBT_PAYMENT_EXPENSE_CATEGORY_REQUIRED", "Category is required when creating an associated expense.");
@@ -256,7 +296,9 @@ public class DebtPaymentManagementUseCase implements
                 payment.updatedAt(),
                 payment.id() != null && debtPaymentExpenseQueryPort.hasActiveExpenseForDebtPayment(payment.accountId(), payment.id()),
                 payment.cashflowTreatment().name(),
-                payment.id() == null ? null : expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(ExpenseResponse::id).orElse(null)
+                payment.id() == null ? null : expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(ExpenseResponse::id).orElse(null),
+                null,
+                payment.paymentMethodId()
         );
     }
 

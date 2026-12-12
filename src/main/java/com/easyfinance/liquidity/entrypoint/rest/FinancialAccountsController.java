@@ -39,7 +39,7 @@ import java.util.List;
         Cuentas financieras (efectivo, bancos, billeteras, tarjetas de credito como pasivo), saldo de apertura, historial de vinculos medio de pago -> cuenta y saldos calculados. \
         Lectura: cualquier miembro activo; escritura: ADMIN de una cuenta ACTIVA (MEMBER -> 403 ACCOUNT_ADMIN_REQUIRED, archivada -> 403 ACCOUNT_NOT_ACTIVE, no miembro -> 404 ACCOUNT_NOT_FOUND). \
         Saldo = apertura (al CIERRE de balanceDate) + movimientos con fecha posterior. Los movimientos sin cuenta no se imputan: se muestran en unassigned/dataWarnings (UNASSIGNED_MOVEMENTS). \
-        completeness=PARTIAL_EF09_PENDING y structuralWarnings (BALANCE_PARTIAL_EF09_PENDING) indican prestamos/cobros aun no integrados (estructural, distinto de los datos sin cuenta). \
+        completeness=COMPLETE solo sin limitaciones; si no PARTIAL con limitations[] concretas (EF-09: prestamos recibidos, dinero prestado y cobros ya estan integrados; los datos sin cuenta van en dataWarnings). \
         Errores: FINANCIAL_ACCOUNT_NOT_FOUND, FINANCIAL_ACCOUNT_NAME_DUPLICATED, FINANCIAL_ACCOUNT_HAS_BALANCE, FINANCIAL_ACCOUNT_IN_USE, FINANCIAL_ACCOUNT_INACTIVE, FINANCIAL_ACCOUNT_NOT_INITIALIZED, \
         OPENING_BALANCE_DATE_IN_FUTURE, OPENING_BALANCE_COVERS_TRANSFERS, IDEMPOTENCY_KEY_REUSED, PAYMENT_METHOD_KIND_MISMATCH, LINK_EFFECTIVE_FROM_BEFORE_OPENING, LINK_EFFECTIVE_FROM_NOT_AFTER_CURRENT, \
         ASOF_IN_FUTURE, ASOF_BEFORE_OPENING. Errores: {code,message}.""")

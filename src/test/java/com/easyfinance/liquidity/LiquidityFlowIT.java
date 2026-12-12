@@ -45,14 +45,16 @@ class LiquidityFlowIT extends LiquidityITSupport {
         assertThat(bd(b.get("financialNetPosition"))).isEqualByComparingTo("1530000");
         assertThat(bd(b.get("householdTotal"))).isEqualByComparingTo("130000");
         // structural (EF-09) and data (unassigned) warnings are DIFFERENT things
-        assertThat(b.get("completeness").asText()).isEqualTo("PARTIAL_EF09_PENDING");
-        assertThat(b.get("structuralWarnings").get(0).get("code").asText()).isEqualTo("BALANCE_PARTIAL_EF09_PENDING");
+        // EF-09: completeness is COMPLETE|PARTIAL with concrete limitations; the EF-08 "pending" structural notice is gone
+        assertThat(b.get("completeness").asText()).isEqualTo("PARTIAL");
+        assertThat(b.get("structuralWarnings").size()).isZero();
+        assertThat(b.get("limitations").toString()).contains("UNASSIGNED_MOVEMENTS");
         assertThat(b.get("dataWarnings").get(0).get("code").asText()).isEqualTo("UNASSIGNED_MOVEMENTS");
         assertThat(b.get("unassigned").get("count").asLong()).isEqualTo(2);
         assertThat(bd(b.get("unassigned").get("amount"))).isEqualByComparingTo("3000");
         assertThat(bd(b.get("unassigned").get("inflows"))).isEqualByComparingTo("10000");
         assertThat(bd(b.get("unassigned").get("outflows"))).isEqualByComparingTo("7000");
-        assertThat(b.get("dataWarnings").toString()).doesNotContain("PARTIAL_EF09");
+        assertThat(b.get("dataWarnings").toString()).doesNotContain("PARTIAL");
         assertThat(b.get("structuralWarnings").toString()).doesNotContain("UNASSIGNED");
 
         // a balance of an account without movements stays NOT_INITIALIZED when it has no opening
@@ -377,8 +379,8 @@ class LiquidityFlowIT extends LiquidityITSupport {
         assertThat(preview.status()).as(preview.body().toString()).isEqualTo(200);
         assertThat(preview.body().get("status").asText()).isEqualTo("MATCHED");
         assertThat(bd(preview.body().get("difference"))).isEqualByComparingTo("0");
-        assertThat(preview.body().get("completeness").asText()).isEqualTo("PARTIAL_EF09_PENDING");
-        assertThat(preview.body().get("structuralWarnings").get(0).get("code").asText()).isEqualTo("BALANCE_PARTIAL_EF09_PENDING");
+        assertThat(preview.body().get("completeness").asText()).isEqualTo("PARTIAL");
+        assertThat(preview.body().get("limitations").toString()).contains("UNASSIGNED_MOVEMENTS");
         assertThat(preview.body().get("dataWarnings").get(0).get("code").asText()).isEqualTo("UNASSIGNED_MOVEMENTS");
 
         // a difference, decomposed: the unassigned bucket (net +3000) is shown apart and not applied
@@ -394,10 +396,11 @@ class LiquidityFlowIT extends LiquidityITSupport {
         assertThat(created.status()).as(created.body().toString()).isEqualTo(201);
         assertThat(created.body().get("status").asText()).isEqualTo("DIFFERENCE_OPEN");
         assertThat(created.body().get("stale").asBoolean()).isFalse();
-        // structural and data warnings are persisted apart
-        String structural = jdbc.queryForObject("SELECT structural_warnings_json::text FROM balance_reconciliations WHERE id = ?", String.class, created.body().get("id").asLong());
+        // limitations and data warnings are persisted apart (EF-09)
+        String structural = jdbc.queryForObject("SELECT limitations_json::text FROM balance_reconciliations WHERE id = ?", String.class, created.body().get("id").asLong());
         String data = jdbc.queryForObject("SELECT data_warnings_json::text FROM balance_reconciliations WHERE id = ?", String.class, created.body().get("id").asLong());
-        assertThat(structural).contains("BALANCE_PARTIAL_EF09_PENDING").doesNotContain("UNASSIGNED");
+        assertThat(structural).contains("UNASSIGNED_MOVEMENTS");
+        assertThat(jdbc.queryForObject("SELECT completeness FROM balance_reconciliations WHERE id = ?", String.class, created.body().get("id").asLong())).isEqualTo("PARTIAL");
         assertThat(data).contains("UNASSIGNED_MOVEMENTS").doesNotContain("PARTIAL_EF09");
         // replay: 200, nothing written, nothing audited
         int audits = auditCount(a, "BALANCE_RECONCILIATION_CREATED");
@@ -467,22 +470,31 @@ class LiquidityFlowIT extends LiquidityITSupport {
     }
 
     @Test
-    void structuralCountsOfPendingEf09AreInformationOnly() throws Exception {
+    void loansAndLendingAfterTheOpeningAreIntegratedOrReportedAsLimitations() throws Exception {
         Fx fx = fixture();
         Ef08 e = setupEf08(fx);
         long a = fx.accountId();
         long debt = debt(a, e.legacy().p1(), "MANUAL", null, "Loan received", 1_000_000, "ACTIVE");
         jdbc.update("INSERT INTO debt_capital_movements (account_id, debt_id, movement_type, amount, movement_date, date_precision) VALUES (?,?,'INITIAL_PRINCIPAL',1000000,?,'EXACT')", a, debt, d("2026-12-16"));
-        // a receivable disbursed from the debit card: a cash effect EF-09 will integrate, NOT counted by EF-08
+        // a receivable disbursed from the debit card: EF-09 integrates it into the balance
         long cp = jdbc.queryForObject("INSERT INTO counterparties (account_id, name, normalized_name) VALUES (?,?,?) RETURNING id", Long.class, a, "Third party", "third party");
         long rec = jdbc.queryForObject("INSERT INTO receivables (account_id, counterparty_id, owner_participant_id, name, state, opening_principal, principal_outstanding) VALUES (?,?,?,'Loan to third','ACTIVE',100000,100000) RETURNING id",
                 Long.class, a, cp, e.legacy().p1());
         jdbc.update("INSERT INTO receivable_movements (account_id, receivable_id, movement_type, capital_amount, movement_date, date_precision, cash_effect, payment_method_id, participant_id) "
                 + "VALUES (?,?,'DISBURSEMENT',100000,?,'EXACT','CASH_OUTFLOW',?,?)", a, rec, d("2026-12-17"), e.legacy().pmDebit(), e.legacy().p1());
-        JsonNode warning = liquidity(fx.admin(), a, null).body().get("structuralWarnings").get(0);
-        assertThat(warning.get("details").get("debtCapitalMovementsAfterOpening").asLong()).isEqualTo(1);
-        assertThat(warning.get("details").get("receivableCashMovementsAfterOpening").asLong()).isEqualTo(1);
-        // the loan is NOT cash in EF-08: balances do not move
-        assertThat(balanceOf(fx.admin(), a, e.bank(), null)).isEqualByComparingTo("2000000");
+        JsonNode body = liquidity(fx.admin(), a, null).body();
+        // the debt movement has no cash effect nor reason and is dated after the cutoff: reported as a concrete limitation (never silent), no more EF-08 structural notice
+        assertThat(body.get("structuralWarnings").size()).isZero();
+        JsonNode limitation = null;
+        for (JsonNode l : body.get("limitations")) {
+            if (l.get("code").asText().equals("UNDATED_FINANCING_MOVEMENTS")) {
+                limitation = l;
+            }
+        }
+        assertThat(limitation).isNotNull();
+        assertThat(limitation.get("details").get("count").asLong()).isEqualTo(1);
+        assertThat(bd(limitation.get("details").get("amount"))).isEqualByComparingTo("1000000");
+        // the money lent IS cash now (EF-09); the loan without cash effect still does not move the balance
+        assertThat(balanceOf(fx.admin(), a, e.bank(), null)).isEqualByComparingTo("1900000");
     }
 }

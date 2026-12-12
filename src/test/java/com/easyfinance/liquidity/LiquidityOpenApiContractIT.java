@@ -114,7 +114,7 @@ class LiquidityOpenApiContractIT extends LiquidityITSupport {
                 "PUT /api/v1/accounts/{accountId}/financial-accounts/{id}/opening-balance", "POST /api/v1/accounts/{accountId}/financial-accounts/{financialAccountId}/reconciliations/preview",
                 "GET /api/v1/accounts/{accountId}/liquidity/data-quality");
         String tags = docs.get("tags").toString();
-        assertThat(tags).contains("UNASSIGNED_MOVEMENTS", "BALANCE_PARTIAL_EF09_PENDING", "PARTIAL_EF09_PENDING", "RECONCILIATION_PREVIEW_STALE", "IDEMPOTENCY_KEY_REUSED", "TRANSFER_BEFORE_OPENING",
+        assertThat(tags).contains("UNASSIGNED_MOVEMENTS", "UNDATED_FINANCING_MOVEMENTS", "COVERAGE_BEFORE_OPENING", "RECONCILIATION_PREVIEW_STALE", "IDEMPOTENCY_KEY_REUSED", "TRANSFER_BEFORE_OPENING",
                 "TRANSFER_SOURCE_NOT_LIQUID", "PAYMENT_METHOD_KIND_MISMATCH", "ACCOUNT_ADMIN_REQUIRED");
         var schemas = docs.get("components").get("schemas");
         assertThat(list(schemas.get("CreateTransferRequest").get("required").elements(), true)).contains("fromFinancialAccountId", "toFinancialAccountId", "amount", "transferDate", "idempotencyKey");

@@ -30,7 +30,8 @@ public class DebtPaymentPersistenceMapper {
                         ? DebtPaymentCashflowTreatment.CASH_OUTFLOW
                         : DebtPaymentCashflowTreatment.valueOf(entity.getCashflowTreatment().name()),
                 entity.getCreatedAt(),
-                entity.getUpdatedAt()
+                entity.getUpdatedAt(),
+                entity.getPaymentMethodId()
         );
     }
 
@@ -54,5 +55,6 @@ public class DebtPaymentPersistenceMapper {
         entity.setNotes(payment.notes());
         entity.setStatus(DebtPaymentStatusJpa.valueOf(payment.status().name()));
         entity.setCashflowTreatment(DebtPaymentCashflowTreatmentJpa.valueOf(payment.cashflowTreatment().name()));
+        entity.setPaymentMethodId(payment.paymentMethodId());
     }
 }
