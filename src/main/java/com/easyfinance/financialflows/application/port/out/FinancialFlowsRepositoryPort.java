@@ -40,4 +40,25 @@ public interface FinancialFlowsRepositoryPort {
     }
 
     MovementsWithoutCash movementsWithoutCash(long accountId);
+
+    /**
+     * Informative data-quality findings about cash references (ALREADY_RECORDED_ELSEWHERE) that already exist. {@code exceeding}: the ACTIVE references add up to more than the
+     * record (the classification keeps capping them, figures unchanged); {@code unavailable}: the referenced expense / income is cancelled, deleted or cannot be reclassified.
+     * {@code amount} = excess (exceeding) or referenced amount (unavailable).
+     */
+    record ReferenceFindings(List<Long> expenseIds, List<Long> incomeIds, BigDecimal amount) {
+        public long count() {
+            return (long) expenseIds.size() + incomeIds.size();
+        }
+    }
+
+    ReferenceFindings exceedingReferences(long accountId);
+
+    ReferenceFindings unavailableReferences(long accountId);
+
+    /** Debts / receivables with a positive balance whose date of origin is uncertain (never dated, so they are counted in full at every past date). */
+    record UncertainOrigins(long debts, long receivables, BigDecimal debtsPrincipal, BigDecimal receivablesPrincipal) {
+    }
+
+    UncertainOrigins uncertainOrigins(long accountId);
 }

@@ -123,7 +123,7 @@ class ReceivablesBehaviorIT extends ReceivablesITSupport {
         var r = newReceivable(fx);
         long cat = jdbc.queryForObject("INSERT INTO categories (account_id, name, normalized_name, type, status) VALUES (?,?,?,?,?) RETURNING id", Long.class, fx.accountId(), "Ing", "ing", "INCOME", "ACTIVE");
         long income = jdbc.queryForObject("INSERT INTO incomes (account_id, category_id, participant_id, description, amount, currency, income_date, status) VALUES (?,?,?,?,?,?,?,?) RETURNING id",
-                Long.class, fx.accountId(), cat, fx.partA(), "Cobro ya registrado", 1, "COP", LocalDate.of(2025, 5, 5), "ACTIVE");
+                Long.class, fx.accountId(), cat, fx.partA(), "Cobro ya registrado", 5, "COP", LocalDate.of(2025, 5, 5), "ACTIVE");
         long otherCat = jdbc.queryForObject("INSERT INTO categories (account_id, name, normalized_name, type, status) VALUES (?,?,?,?,?) RETURNING id", Long.class, other.accountId(), "Ing", "ing", "INCOME", "ACTIVE");
         long foreignIncome = jdbc.queryForObject("INSERT INTO incomes (account_id, category_id, participant_id, description, amount, currency, income_date, status) VALUES (?,?,?,?,?,?,?,?) RETURNING id",
                 Long.class, other.accountId(), otherCat, other.partA(), "Otro", 1, "COP", LocalDate.of(2025, 5, 5), "ACTIVE");

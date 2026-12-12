@@ -8,6 +8,7 @@ import com.easyfinance.debts.application.port.in.RegisterCapitalMovementPort;
 import com.easyfinance.debts.application.port.out.DebtCapitalMovementRepositoryPort;
 import com.easyfinance.debts.application.port.out.DebtCashSupportPort;
 import com.easyfinance.shared.application.BusinessClock;
+import com.easyfinance.shared.application.CashReferenceGuardPort;
 import com.easyfinance.shared.application.FinancialAccountOwnershipPort;
 import com.easyfinance.accounts.application.service.AccountAccess;
 import com.easyfinance.accounts.domain.model.AccountParticipantRole;
@@ -55,6 +56,7 @@ public class DebtCapitalMovementUseCase implements RegisterCapitalMovementPort, 
     private final DebtCashSupportPort cashSupport;
     private final BusinessClock clock;
     private final FinancialAccountOwnershipPort ownership;
+    private final CashReferenceGuardPort referenceGuard;
 
     public DebtCapitalMovementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -66,8 +68,10 @@ public class DebtCapitalMovementUseCase implements RegisterCapitalMovementPort, 
             InterestOnlyConsistencyGuard consistencyGuard,
             DebtCashSupportPort cashSupport,
             BusinessClock clock,
-            FinancialAccountOwnershipPort ownership
+            FinancialAccountOwnershipPort ownership,
+            CashReferenceGuardPort referenceGuard
     ) {
+        this.referenceGuard = referenceGuard;
         this.ownership = ownership;
         this.cashSupport = cashSupport;
         this.clock = clock;
@@ -172,6 +176,10 @@ public class DebtCapitalMovementUseCase implements RegisterCapitalMovementPort, 
             }
         } else if (cash.incomeReferenceId() != null && !cashSupport.activeIncomeExists(accountId, cash.incomeReferenceId())) {
             throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_CASH_REFERENCE_INVALID", "cashReference must point to an ACTIVE income of the account.");
+        } else if (cash.incomeReferenceId() != null && movement.cashEffect() == CapitalMovementCashEffect.NONE) {
+            // EF-09 integrity: all the ACTIVE movements (loans and collections) that point to the income cannot add up to more than its amount. Locks the income row
+            // FOR UPDATE after the debt row (order: account (shared) -> debt -> income).
+            referenceGuard.requireCapacity(accountId, CashReferenceGuardPort.RecordKind.INCOME, cash.incomeReferenceId(), movement.amount().amount(), null);
         }
     }
 

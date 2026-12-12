@@ -24,11 +24,13 @@ import com.easyfinance.receivables.application.service.ReceivableViews;
 import com.easyfinance.receivables.application.service.ReceivablesClock;
 import com.easyfinance.receivables.domain.CancelKind;
 import com.easyfinance.receivables.domain.CashEffect;
+import com.easyfinance.receivables.domain.CashReferenceKind;
 import com.easyfinance.receivables.domain.IdempotentOperation;
 import com.easyfinance.receivables.domain.MovementRecord;
 import com.easyfinance.receivables.domain.MovementType;
 import com.easyfinance.receivables.domain.ReceivableRecord;
 import com.easyfinance.receivables.domain.ResourceType;
+import com.easyfinance.shared.application.CashReferenceGuardPort;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
 import com.easyfinance.shared.domain.ConflictException;
@@ -60,10 +62,12 @@ public class ReceivableMovementUseCase implements ReceivableMovementsPort {
     private final PreviewHasher hasher;
     private final ReceivableViews views;
     private final ReceivablesClock clock;
+    private final CashReferenceGuardPort referenceGuard;
 
     public ReceivableMovementUseCase(ReceivableAccess access, ReceivableRepositoryPort receivables, MovementRepositoryPort movements,
                                      IdempotencyService idempotency, ReceivableAuditor auditor, MovementRules rules, LedgerPlanner planner,
-                                     PreviewHasher hasher, ReceivableViews views, ReceivablesClock clock) {
+                                     PreviewHasher hasher, ReceivableViews views, ReceivablesClock clock, CashReferenceGuardPort referenceGuard) {
+        this.referenceGuard = referenceGuard;
         this.access = access;
         this.receivables = receivables;
         this.movements = movements;
@@ -92,6 +96,7 @@ public class ReceivableMovementUseCase implements ReceivableMovementsPort {
         requireFreshPreview(c.previewHash(), hasher.hash(rec, "REGISTER", null, c.spec(), null));
         MovementRecord draft = rules.draft(c.accountId(), rec.id(), c.spec(), Set.of(MovementType.DISBURSEMENT, MovementType.COLLECTION), null);
         requireOwnFinancialAccount(c.accountId(), user, draft);
+        requireReferenceCapacity(c.accountId(), draft, null, true);
         Plan plan = planner.planRegister(rec, active, draft);
         MovementRecord saved = movements.insert(draft, user.userId());
         receivables.updateLedger(c.accountId(), rec.id(), plan.aggregates(), plan.state(), user.userId());
@@ -106,6 +111,34 @@ public class ReceivableMovementUseCase implements ReceivableMovementsPort {
         access.requireOwnFinancialAccount(accountId, user, m.cashEffect(), m.paymentMethodId(), m.when() == null ? null : m.when().date());
     }
 
+    /**
+     * EF-09 integrity: the ACTIVE movements that point to the same expense / income (ALREADY_RECORDED_ELSEWHERE) cannot add up to more than its amount. Money lent
+     * (DISBURSEMENT) counts its capital against an EF_EXPENSE; a collection counts capital + interest against an EF_INCOME. Locks the record FOR UPDATE after the
+     * receivable row (order: receivable -> record). The movement being replaced is excluded (it is still ACTIVE here).
+     */
+    private void requireReferenceCapacity(Long accountId, MovementRecord draft, Long replacedMovementId, boolean lock) {
+        var ref = draft.reference();
+        if (ref == null || ref.recordId() == null || draft.cashEffect() != CashEffect.NONE) {
+            return;
+        }
+        CashReferenceGuardPort.RecordKind kind;
+        java.math.BigDecimal adding;
+        if (draft.type() == MovementType.DISBURSEMENT && ref.kind() == CashReferenceKind.EF_EXPENSE) {
+            kind = CashReferenceGuardPort.RecordKind.EXPENSE;
+            adding = draft.capitalAmount();
+        } else if (draft.type() == MovementType.COLLECTION && ref.kind() == CashReferenceKind.EF_INCOME) {
+            kind = CashReferenceGuardPort.RecordKind.INCOME;
+            adding = draft.capitalAmount().add(draft.interestAmount());
+        } else {
+            return;                          // combinations the classification never reads (e.g. a collection pointing to an expense)
+        }
+        if (lock) {
+            referenceGuard.requireCapacity(accountId, kind, ref.recordId(), adding, replacedMovementId);
+        } else {
+            referenceGuard.previewCapacity(accountId, kind, ref.recordId(), adding, replacedMovementId);
+        }
+    }
+
     @Override
     @Transactional(readOnly = true)
     public PreviewResult preview(PreviewMovement c) {
@@ -116,6 +149,7 @@ public class ReceivableMovementUseCase implements ReceivableMovementsPort {
         String hash;
         if (c.targetMovementId() == null) {
             MovementRecord draft = rules.draft(c.accountId(), rec.id(), c.spec(), Set.of(MovementType.DISBURSEMENT, MovementType.COLLECTION), null);
+            requireReferenceCapacity(c.accountId(), draft, null, false);
             plan = planner.planRegister(rec, active, draft);
             hash = hasher.hash(rec, "REGISTER", null, c.spec(), null);
         } else {
@@ -123,6 +157,7 @@ public class ReceivableMovementUseCase implements ReceivableMovementsPort {
             MovementRecord target = movements.find(c.accountId(), c.receivableId(), c.targetMovementId()).orElseThrow(MOVEMENT_NOT_FOUND);
             requireReplaceable(rec, target);
             MovementRecord draft = rules.draft(c.accountId(), rec.id(), c.spec(), Set.of(target.type()), target.id());
+            requireReferenceCapacity(c.accountId(), draft, target.id(), false);
             plan = planner.planReplace(rec, active, target, draft);
             hash = hasher.hash(rec, "REPLACE", target.id(), c.spec(), reason);
         }
@@ -178,6 +213,7 @@ public class ReceivableMovementUseCase implements ReceivableMovementsPort {
         MovementRecord draft = rules.draft(c.accountId(), rec.id(), c.spec(), Set.of(target.type()), target.id());
         requireOwnFinancialAccount(c.accountId(), user, target);
         requireOwnFinancialAccount(c.accountId(), user, draft);
+        requireReferenceCapacity(c.accountId(), draft, target.id(), true);
         Plan plan = planner.planReplace(rec, active, target, draft);
         // order matters: cancel first (frees the unique active opening balance and satisfies the replacement guard), then insert
         movements.cancel(c.accountId(), target.id(), CancelKind.REPLACE, reason, user.userId());

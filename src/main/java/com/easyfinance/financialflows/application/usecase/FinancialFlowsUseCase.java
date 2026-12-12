@@ -123,9 +123,45 @@ public class FinancialFlowsUseCase {
             data.add(new Warning("HISTORICAL_MOVEMENTS_WITHOUT_CASH_EFFECT", "Loan capital movements registered without cash effect exist; they do not enter the cash flows and do not degrade completeness by themselves.",
                     Map.of("debtMovements", gaps.debtMovements(), "debtAmount", gaps.debtAmount(), "undated", gaps.debtMovementsUndated(), "receivableMovements", gaps.receivableMovements())));
         }
+        addReferenceWarnings(accountId, data);
+        if (total.financialNetWorthChange().bySnapshots() != null) {
+            addOriginWarnings(accountId, data);
+        }
         Coverage coverage = new Coverage("FULL_RANGE", cutoff == null ? "NONE" : "FROM_CUTOFF", cutoff, total.financialNetWorthChange().bySnapshots() == null ? "UNAVAILABLE" : "AVAILABLE", "EXACT_DATED_CHANGES_ONLY");
         return new FinancialFlowsView(accountId, from, to, group, effectiveType.name(), SCOPE, null, items, total, coverage, FlowsMath.bridge(rows), done.status(), done.limitations(),
                 structural(total.consumption().total().signum() != 0), data);
+    }
+
+    /**
+     * Informative findings about cash references that ALREADY exist (they cannot be created any more: CASH_REFERENCE_EXCEEDS_RECORD). Nothing is rewritten and the
+     * classification keeps capping them (LEAST), so no figure changes; they never degrade completeness (decision: they are data findings, not missing balances).
+     */
+    private void addReferenceWarnings(long accountId, List<Warning> data) {
+        var exceeding = repository.exceedingReferences(accountId);
+        if (exceeding.count() > 0) {
+            data.add(new Warning("REFERENCE_AMOUNT_EXCEEDS_RECORD", "Movements registered as ALREADY_RECORDED_ELSEWHERE reference expenses / incomes for more than their amount; the excess is not reclassified "
+                    + "(the classification is capped at the amount of the record). Review or cancel the movements.",
+                    Map.of("count", exceeding.count(), "excessAmount", exceeding.amount(), "expenseIds", exceeding.expenseIds(), "incomeIds", exceeding.incomeIds())));
+        }
+        var unavailable = repository.unavailableReferences(accountId);
+        if (unavailable.count() > 0) {
+            data.add(new Warning("REFERENCE_RECORD_UNAVAILABLE", "Movements registered as ALREADY_RECORDED_ELSEWHERE reference an expense / income that is cancelled, deleted or cannot be reclassified; "
+                    + "those references have no effect on the classification.",
+                    Map.of("count", unavailable.count(), "referencedAmount", unavailable.amount(), "expenseIds", unavailable.expenseIds(), "incomeIds", unavailable.incomeIds())));
+        }
+    }
+
+    /** Debts / receivables whose origin has no EXACT date are never dated: they are counted in full at every past date (informative, completeness is not degraded). */
+    private void addOriginWarnings(long accountId, List<Warning> data) {
+        var u = repository.uncertainOrigins(accountId);
+        if (u.debts() > 0) {
+            data.add(new Warning("DEBT_ORIGIN_DATE_UNCERTAIN", "Some loans have an initial principal without an exact date, so they are counted in full at every past date.",
+                    Map.of("count", u.debts(), "currentPrincipal", u.debtsPrincipal())));
+        }
+        if (u.receivables() > 0) {
+            data.add(new Warning("RECEIVABLE_ORIGIN_DATE_UNCERTAIN", "Some receivables have an opening balance without an exact date, so they are counted in full at every past date.",
+                    Map.of("count", u.receivables(), "currentPrincipal", u.receivablesPrincipal())));
+        }
     }
 
     private PeriodFlows period(long accountId, String label, LocalDate start, LocalDate end, List<EventAgg> all, LocalDate cutoff, Long participantId) {
@@ -168,8 +204,12 @@ public class FinancialFlowsUseCase {
         var reconciliation = new com.easyfinance.financialflows.application.response.FlowViews.ReconciliationToLiquidity(
                 s.liquidityAvailable() ? s.liquidity() : null, card, s.liquidityAvailable() ? s.liquidity().subtract(card) : null, p.receivables(), p.debts(), net,
                 "liquidNetPosition (liquidity - cardLiabilities) + receivablesPrincipal - debtsPrincipal = financialNetPosition");
+        List<Warning> data = new ArrayList<>();
+        if (asOf.isBefore(ctx.today())) {
+            addOriginWarnings(accountId, data);
+        }
         return new FinancialPositionView(accountId, asOf, SCOPE, components, net, null, new PositionCoverage(s.liquidityAvailable() ? "AVAILABLE" : "UNAVAILABLE", cutoff, "EXACT_DATED_CHANGES_ONLY", "EXACT_DATED_CHANGES_ONLY"),
-                done.status(), done.limitations(), structural(false), List.of(), reconciliation);
+                done.status(), done.limitations(), structural(false), data, reconciliation);
     }
 
     @Transactional(readOnly = true)

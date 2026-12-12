@@ -56,3 +56,34 @@ Create response: `{movement, debt, replayed}`; `replayed=true` (HTTP 200) on an 
 
 ### CASH_INFLOW with a method without a linked account (D7, documented decision)
 It is accepted (201). The movement cannot be assigned to any financial account, so it appears as `UNASSIGNED_MOVEMENTS` and completeness is `PARTIAL` until the method is linked (the same treatment as expenses). Not rejected on purpose: no money, security or contract integrity is at stake (the figure is never imputed to a balance, and the MEMBER rule above does not depend on it), and blocking it would reject legitimate loans received before the method is configured. `UNRESOLVED_CASH_REFERENCE` is a different limitation (an unverifiable `cashReference`).
+
+## Integrity correction (V42)
+
+### 1. Historical reconstruction (`financial-position?asOf`, `bySnapshots`)
+`principalAt(asOf) = current balance - SUM(exact-dated changes after asOf)`. A debt / receivable that did not exist yet contributes 0 and one that existed contributes its rebuilt balance; cancelled ones stay excluded. What "existence" is, per kind (reversed exactly once, never two components at once):
+
+| Kind | Existence (date, amount) |
+|---|---|
+| Debt `INSTALLMENT_EXPENSE` | `DEBT_CREATION`: date of the origin expense, total amount (unchanged since V41). No other origin row is added. |
+| MANUAL debt with an `INITIAL_PRINCIPAL` movement | that movement, **only with `datePrecision = EXACT`**: its date and amount. |
+| MANUAL debt without `INITIAL_PRINCIPAL` | `debts.start_date` (moved back to the first active payment if one predates it, so a balance is never negative); amount = remaining + active capital payments = the principal it had at the start. |
+| Receivable | its `OPENING_BALANCE` movement, **only with `datePrecision = EXACT`**. |
+
+Origins with a NULL / APPROXIMATE / MONTH / YEAR / UNKNOWN date are **never dated**: they keep the previous treatment (counted in full at every past date), the figures do not change (e.g. a 50M debt with an undated initial principal and an APPROXIMATE additional disbursement) and they are announced in `dataWarnings` as `DEBT_ORIGIN_DATE_UNCERTAIN` / `RECEIVABLE_ORIGIN_DATE_UNCERTAIN` (`count`, `currentPrincipal`; in `financial-flows` when `bySnapshots` is computed, in `financial-position` only when `asOf` is before today). They do not degrade `completeness` (informative). A debt with a future `start_date` is not part of today's position until that date.
+The same origin appears in `financial-events` as a `NON_CASH_OR_UNDATED` row (`DEBT_ORIGIN` flag for debts without initial principal movement; the existing `DEBT_CAPITAL_MOVEMENT` / `RECEIVABLE_MOVEMENT` rows now carry the delta for `INITIAL_PRINCIPAL` / `OPENING_BALANCE` with EXACT date) with `debtDelta` / `receivableDelta`, so a debt or receivable created inside a period is explained as `NON_CASH_MOVEMENTS` and `unexplained` stays 0.
+
+### 2. Accumulated cash references (`ALREADY_RECORDED_ELSEWHERE`)
+The sum of the ACTIVE movements that reference the same expense / income cannot exceed its effective amount: expense = EF-03 net amount (as in the classification); income = `amount`. Counted against an **expense**: receivable `DISBURSEMENT` capital (`EF_EXPENSE`). Against an **income**: loans received (`debt_capital_movements`, `EF_INCOME`) + receivable `COLLECTION` capital + interest (`EF_INCOME`). Cancelled movements do not count; a replacement excludes the movement it replaces; an idempotent replay returns before validating (never validated against itself); previews report the same error without locking.
+- `422 CASH_REFERENCE_EXCEEDS_RECORD` (same code for receivables and debts): `The referenced expense|income has an amount of X, of which Y is already referenced by other active movements; this movement adds Z.` (no personal data).
+- `422 CASH_REFERENCE_NOT_FOUND` also when the referenced record is not ACTIVE (cancelled, not a simple expense).
+- Concurrency / lock order: the referenced row is locked `FOR UPDATE` after the debt / receivable row and **before** the sums are read. Order: account row (shared, debts only) -> debt or receivable row -> referenced income / expense row. Income / expense writers lock only their own row first, so there is no cycle. Two simultaneous registrations against the same record serialize: only what fits is accepted.
+
+### 3. Existing inconsistent data (never modified)
+`dataWarnings` of `financial-flows`: `REFERENCE_AMOUNT_EXCEEDS_RECORD` (`count`, `excessAmount`, `expenseIds[]`, `incomeIds[]`: active references add up to more than the record; the classification keeps capping them, figures unchanged) and `REFERENCE_RECORD_UNAVAILABLE` (`count`, `referencedAmount`, `expenseIds[]`, `incomeIds[]`: the referenced expense / income is cancelled, deleted, or not a reclassifiable simple expense; the reference has no effect). Decision: they are data findings, they do **not** degrade `completeness`.
+
+### 4. Editing / cancelling the referenced record
+`409 RECORD_REFERENCED_BY_CASH_MOVEMENTS` when the change leaves active references invalid; changes that do not affect them (description, date, category, payment state, raising the amount) work as before; records nobody references behave exactly as before.
+- Cancel an income (`PATCH /incomes/{id}/cancel`) or an expense (`PATCH /expenses/{id}/cancel`) referenced by active movements.
+- `PUT` an income / expense with an amount lower than the referenced sum.
+- Reconcile (EF-03) an expense referenced by active money-lent movements (reconciling changes its effective amount; the referenced expense must be freed first).
+Not implemented (not ambiguous enough to block): changing the payment method / paid state of a referenced expense (does not alter the reference), and references that combine kinds the classification never reads (a collection pointing to an expense).

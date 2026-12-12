@@ -97,4 +97,55 @@ public class JdbcFinancialFlowsRepository implements FinancialFlowsRepositoryPor
                 + "(SELECT COUNT(*) FROM receivable_movements WHERE account_id = ? AND status = 'ACTIVE' AND cash_effect = 'NONE') AS rec",
                 (rs, n) -> new MovementsWithoutCash(rs.getLong("n"), rs.getBigDecimal("amount"), rs.getLong("undated"), rs.getLong("rec")), accountId, accountId, accountId, accountId);
     }
+
+    private static final String EXPENSE_EFFECTIVE = "CROSS JOIN LATERAL (SELECT (CASE WHEN e.reconciled_debt_payment_id IS NULL THEN e.amount "
+            + "WHEN e.reconciliation_difference_treatment = 'PAYMENT_PLUS_EXCESS' THEN e.amount - COALESCE((SELECT p.amount FROM debt_payments p WHERE p.account_id = e.account_id AND p.id = e.reconciled_debt_payment_id), 0) "
+            + "ELSE 0 END)::numeric(19, 2) AS amount) eff ";
+
+    private ReferenceFindings findings(String expenseSql, String incomeSql, long accountId) {
+        List<Long> expenseIds = new ArrayList<>();
+        List<Long> incomeIds = new ArrayList<>();
+        BigDecimal[] amount = {BigDecimal.ZERO};
+        jdbc.query(expenseSql, rs -> {
+            expenseIds.add(rs.getLong("id"));
+            amount[0] = amount[0].add(rs.getBigDecimal("amount"));
+        }, accountId);
+        jdbc.query(incomeSql, rs -> {
+            incomeIds.add(rs.getLong("id"));
+            amount[0] = amount[0].add(rs.getBigDecimal("amount"));
+        }, accountId);
+        return new ReferenceFindings(expenseIds, incomeIds, amount[0]);
+    }
+
+    private static final String EXPENSE_USABLE = "e.status = 'ACTIVE' AND e.expense_type = 'SIMPLE' AND e.source_type <> 'DEBT_PAYMENT'";
+
+    @Override
+    public ReferenceFindings exceedingReferences(long accountId) {
+        return findings("SELECT e.id, (refs.lent - eff.amount) AS amount FROM v_fe_expense_refs refs JOIN expenses e ON e.account_id = refs.account_id AND e.id = refs.expense_id "
+                        + EXPENSE_EFFECTIVE + "WHERE refs.account_id = ? AND " + EXPENSE_USABLE + " AND refs.lent > eff.amount ORDER BY e.id",
+                "SELECT i.id, (refs.loan + refs.recovered + refs.interest - i.amount) AS amount FROM v_fe_income_refs refs JOIN incomes i ON i.account_id = refs.account_id AND i.id = refs.income_id "
+                        + "WHERE refs.account_id = ? AND i.status = 'ACTIVE' AND refs.loan + refs.recovered + refs.interest > i.amount ORDER BY i.id", accountId);
+    }
+
+    @Override
+    public ReferenceFindings unavailableReferences(long accountId) {
+        return findings("SELECT refs.expense_id AS id, refs.lent AS amount FROM v_fe_expense_refs refs LEFT JOIN expenses e ON e.account_id = refs.account_id AND e.id = refs.expense_id "
+                        + "WHERE refs.account_id = ? AND (e.id IS NULL OR NOT (" + EXPENSE_USABLE + ")) ORDER BY refs.expense_id",
+                "SELECT refs.income_id AS id, (refs.loan + refs.recovered + refs.interest) AS amount FROM v_fe_income_refs refs LEFT JOIN incomes i ON i.account_id = refs.account_id AND i.id = refs.income_id "
+                        + "WHERE refs.account_id = ? AND (i.id IS NULL OR i.status <> 'ACTIVE') ORDER BY refs.income_id", accountId);
+    }
+
+    @Override
+    public UncertainOrigins uncertainOrigins(long accountId) {
+        return jdbc.queryForObject("SELECT (SELECT COUNT(*) FROM debts d WHERE d.account_id = ? AND d.source_type = 'MANUAL' AND d.state = 'ACTIVE' AND EXISTS (SELECT 1 FROM debt_capital_movements m "
+                        + "WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.movement_type = 'INITIAL_PRINCIPAL' AND m.status = 'ACTIVE' AND m.date_precision <> 'EXACT')) AS debts, "
+                        + "(SELECT COALESCE(SUM(d.remaining_amount), 0) FROM debts d WHERE d.account_id = ? AND d.source_type = 'MANUAL' AND d.state = 'ACTIVE' AND EXISTS (SELECT 1 FROM debt_capital_movements m "
+                        + "WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.movement_type = 'INITIAL_PRINCIPAL' AND m.status = 'ACTIVE' AND m.date_precision <> 'EXACT')) AS debts_amount, "
+                        + "(SELECT COUNT(*) FROM receivables r WHERE r.account_id = ? AND r.state = 'ACTIVE' AND EXISTS (SELECT 1 FROM receivable_movements m WHERE m.account_id = r.account_id "
+                        + "AND m.receivable_id = r.id AND m.movement_type = 'OPENING_BALANCE' AND m.status = 'ACTIVE' AND m.date_precision <> 'EXACT')) AS receivables, "
+                        + "(SELECT COALESCE(SUM(r.principal_outstanding), 0) FROM receivables r WHERE r.account_id = ? AND r.state = 'ACTIVE' AND EXISTS (SELECT 1 FROM receivable_movements m WHERE m.account_id = r.account_id "
+                        + "AND m.receivable_id = r.id AND m.movement_type = 'OPENING_BALANCE' AND m.status = 'ACTIVE' AND m.date_precision <> 'EXACT')) AS receivables_amount",
+                (rs, n) -> new UncertainOrigins(rs.getLong("debts"), rs.getLong("receivables"), rs.getBigDecimal("debts_amount"), rs.getBigDecimal("receivables_amount")),
+                accountId, accountId, accountId, accountId);
+    }
 }
