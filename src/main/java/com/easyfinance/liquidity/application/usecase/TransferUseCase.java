@@ -39,6 +39,13 @@ public class TransferUseCase implements Transfers {
 
     private final LiquidityContext ctx;
     private final LiquidityRepositoryPort repository;
+    private com.easyfinance.shared.application.FundReferenceGuardPort fundGuard;
+
+    /** EF-10: a transfer that active fund contributions reference cannot be cancelled. Absent in plain unit tests. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFundGuard(com.easyfinance.shared.application.FundReferenceGuardPort fundGuard) {
+        this.fundGuard = fundGuard;
+    }
 
     public TransferUseCase(LiquidityContext ctx, LiquidityRepositoryPort repository) {
         this.ctx = ctx;
@@ -132,6 +139,9 @@ public class TransferUseCase implements Transfers {
         requireMayTransfer(access, from, to, "TRANSFER_CANCEL_NOT_ALLOWED");
         if ("CANCELLED".equals(transfer.status())) {
             return view(transfer, true);
+        }
+        if (fundGuard != null) {
+            fundGuard.requireTransferNotReferenced(accountId, transferId);
         }
         repository.cancelTransfer(accountId, transferId, reason.trim(), user.userId());
         TransferRow cancelled = repository.findTransfer(accountId, transferId).orElseThrow();

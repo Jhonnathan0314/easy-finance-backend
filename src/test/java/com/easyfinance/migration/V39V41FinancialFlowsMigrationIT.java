@@ -28,9 +28,9 @@ class V39V41FinancialFlowsMigrationIT {
 
     private static final List<String> TOUCHED = List.of("debt_capital_movements", "debt_payments", "balance_reconciliations");
     private static final String STRUCTURE = "SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' "
-            + "AND table_name NOT LIKE 'v\\_%' AND table_name NOT IN ('debt_capital_movements','debt_payments','balance_reconciliations') ORDER BY table_name, ordinal_position";
+            + "AND table_name NOT LIKE 'v\\_%' AND table_name NOT IN ('debt_capital_movements','debt_payments','balance_reconciliations','funds','fund_movements','fund_target_history') ORDER BY table_name, ordinal_position";
     private static final String CONSTRAINTS = "SELECT conrelid::regclass::text || ':' || conname || ':' || pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'public'::regnamespace "
-            + "AND conrelid::regclass::text NOT IN ('debt_capital_movements','debt_payments','balance_reconciliations') ORDER BY 1";
+            + "AND conrelid::regclass::text NOT IN ('debt_capital_movements','debt_payments','balance_reconciliations','funds','fund_movements','fund_target_history') ORDER BY 1";
 
     @Test
     void migratesFromV38AdditivelyAndKeepsExistingRowsIntact() throws Exception {

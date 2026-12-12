@@ -26,3 +26,8 @@ Each item is its own requirement; none was started inside EF-02.
 ## Technical debt registered by EF-09 (for EF-15, not fixed)
 - **D8 - debt payments write no audit event** (pre-existing since the first debt phase; verified with `audit_events` after payments with and without payment method). Registering, editing and cancelling a debt payment (the money movement of a loan repayment) should emit functional audit events like capital movements, receivables and EF-08 operations; the EF-09 contract did not require it. Planned inside EF-15 (general audit and idempotency). Debt payments also still have no idempotency key.
 - Debt/receivable permission rule: EF-09 only mirrors the EF-08 income rule (a MEMBER cannot move financial accounts it does not own). Expense-backed debt payments still follow the expense rules; unifying "who may touch whose financial account" across expenses/transfers/debts/receivables is a candidate for EF-15.
+
+## Registered by EF-10 (funds)
+- Privacy limit: for a viewer that is not ADMIN/owner the others' individual funds appear only as `individualReservedAggregate`; if a single foreign fund exists, its balance can be inferred from the aggregate (documented, accepted).
+- A fund balance backstop trigger violation (unreachable through the API) would surface as a 500, not a mapped 422.
+- Funds do not alter budgets (COR-04B), analytics or EF-09 flows; integrating reserves into budgets is not planned.
