@@ -1,0 +1,89 @@
+{
+  "paths" : {
+    "/api/v1/accounts/{accountId}/expenses/{expenseId}/fund-coverage" : [ "get" ],
+    "/api/v1/accounts/{accountId}/funds" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/funds/availability" : [ "get" ],
+    "/api/v1/accounts/{accountId}/funds/summary" : [ "get" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}" : [ "get", "patch" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}/archive" : [ "post" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}/close" : [ "post" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}/eligible-transfers" : [ "get" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}/movements" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}/movements/{movementId}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}/movements/{movementId}/replace" : [ "post" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}/renew" : [ "post" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}/reopen" : [ "post" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}/target-history" : [ "get" ]
+  },
+  "schemas" : {
+    "CancelFundMovementRequest" : {
+      "properties" : [ "reason" ]
+    },
+    "CreateFundRequest" : {
+      "properties" : [ "expectedAmount", "heldFinancialAccountId", "idempotencyKey", "kind", "name", "notes", "ownerParticipantId", "recurrenceMonths", "scope", "targetAmount", "targetDate", "targetDatePrecision" ]
+    },
+    "FundAccountAvailability" : {
+      "properties" : [ "availableToSpend", "balance", "financialAccountId", "free", "kind", "name", "ownerParticipantId", "reservedHeld" ]
+    },
+    "FundAvailabilityView" : {
+      "properties" : [ "asOf", "availability", "availableToSpend", "byAccount", "completeness", "dataWarnings", "familyReserved", "free", "individualReserved", "individualReservedAggregate", "limitations", "participantId", "reserved", "reservedLabel", "scope", "total" ]
+    },
+    "FundEligibleTransfer" : {
+      "properties" : [ "amount", "date", "description", "fromFinancialAccountId", "fromFinancialAccountName", "referenced", "remaining", "transferId" ]
+    },
+    "FundEligibleTransfersView" : {
+      "properties" : [ "fundId", "heldFinancialAccountId", "replacingMovementId", "transfers" ]
+    },
+    "FundExpenseCoverageLine" : {
+      "properties" : [ "amount", "fundId", "fundName", "movementDate", "movementId" ]
+    },
+    "FundExpenseCoverageView" : {
+      "properties" : [ "covered", "dataWarnings", "effectiveAmount", "expenseId", "funds", "hiddenCovered", "uncovered" ]
+    },
+    "FundHeld" : {
+      "properties" : [ "accountStatus", "financialAccountId", "kind", "name", "ownerParticipantId", "reconciliation" ]
+    },
+    "FundMovementResult" : {
+      "properties" : [ "fund", "movement", "replayed" ]
+    },
+    "FundMovementView" : {
+      "properties" : [ "amount", "cancelReason", "createdAt", "expenseId", "fundId", "fundingMode", "id", "movementDate", "movementType", "participantId", "reason", "replacesMovementId", "status", "transferId" ]
+    },
+    "FundReconciliation" : {
+      "properties" : [ "accountBalance", "difference", "expectedAccountShare", "note", "status" ]
+    },
+    "FundRenewalResult" : {
+      "properties" : [ "fund", "renewal", "replayed" ]
+    },
+    "FundStateChangeRequest" : {
+      "properties" : [ "confirmReleaseBalance", "reason" ]
+    },
+    "FundSuggestedContribution" : {
+      "properties" : [ "approximate", "currentCycleEnd", "currentCycleLabel", "currentCycleStart", "cycleSource", "cycleStartDay", "cycleTransition", "perCycle", "periodType", "rangeMax", "rangeMin", "remainingCycles", "remainingCyclesMax", "shortfall", "status" ]
+    },
+    "FundSummaryLine" : {
+      "properties" : [ "balance", "fundId", "kind", "name", "ownerParticipantId", "scope", "shortfall", "suggestedContribution", "target" ]
+    },
+    "FundSummaryView" : {
+      "properties" : [ "asOf", "currentCycleEnd", "currentCycleLabel", "currentCycleStart", "cycleSource", "cycleStartDay", "cycleTransition", "funds", "fundsWithoutSuggestion", "periodType", "totalPerCycle", "totalPerCycleMax", "totalPerCycleMin" ]
+    },
+    "FundTarget" : {
+      "properties" : [ "amount", "date", "datePrecision", "expectedAmount", "recurrenceMonths" ]
+    },
+    "FundTargetHistoryView" : {
+      "properties" : [ "balanceAtChange", "changeType", "changedAt", "changedBy", "id", "newTarget", "previousState", "previousTarget", "reason", "sequenceNumber" ]
+    },
+    "FundView" : {
+      "properties" : [ "balance", "balanceAsOf", "coverage", "createdAt", "dataWarnings", "declaredOpeningBalance", "held", "heldFinancialAccountId", "id", "kind", "name", "notes", "overFunded", "ownerParticipantId", "renewalCount", "replayed", "scope", "shortfall", "state", "suggestedContribution", "target", "updatedAt", "version" ]
+    },
+    "RegisterFundMovementRequest" : {
+      "properties" : [ "amount", "expenseId", "fundingMode", "idempotencyKey", "movementDate", "movementType", "participantId", "reason", "transferId" ]
+    },
+    "RenewFundRequest" : {
+      "properties" : [ "expectedAmount", "idempotencyKey", "reason", "recurrenceMonths", "targetAmount", "targetDate", "targetDatePrecision" ]
+    },
+    "UpdateFundRequest" : {
+      "properties" : [ "clearTarget", "expectedAmount", "name", "notes", "recurrenceMonths", "targetAmount", "targetDate", "targetDatePrecision", "version" ]
+    }
+  }
+}

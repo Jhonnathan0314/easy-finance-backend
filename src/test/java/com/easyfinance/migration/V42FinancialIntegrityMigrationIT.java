@@ -52,7 +52,7 @@ class V42FinancialIntegrityMigrationIT {
 
         String dataBefore = jdbc.queryForList("SELECT to_jsonb(d) j FROM debts d ORDER BY id").toString() + jdbc.queryForList("SELECT to_jsonb(m) j FROM debt_capital_movements m ORDER BY id").toString()
                 + jdbc.queryForList("SELECT to_jsonb(r) j FROM receivable_movements r ORDER BY id").toString();
-        String structureBefore = jdbc.queryForList("SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name NOT LIKE 'v\\_%' ORDER BY 1, 2").toString();
+        String structureBefore = jdbc.queryForList("SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name NOT LIKE 'v\\_%' AND table_name NOT IN ('funds','fund_movements','fund_target_history') ORDER BY 1, 2").toString();
         int v41ChangeRows = jdbc.queryForObject("SELECT COUNT(*) FROM v_debt_principal_changes", Integer.class);   // payments only
         assertThat(v41ChangeRows).isEqualTo(1);
 
@@ -71,7 +71,7 @@ class V42FinancialIntegrityMigrationIT {
         // views only: no data and no table changed
         assertThat(jdbc.queryForList("SELECT to_jsonb(d) j FROM debts d ORDER BY id").toString() + jdbc.queryForList("SELECT to_jsonb(m) j FROM debt_capital_movements m ORDER BY id").toString()
                 + jdbc.queryForList("SELECT to_jsonb(r) j FROM receivable_movements r ORDER BY id").toString()).isEqualTo(dataBefore);
-        assertThat(jdbc.queryForList("SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name NOT LIKE 'v\\_%' ORDER BY 1, 2").toString()).isEqualTo(structureBefore);
+        assertThat(jdbc.queryForList("SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name NOT LIKE 'v\\_%' AND table_name NOT IN ('funds','fund_movements','fund_target_history') ORDER BY 1, 2").toString()).isEqualTo(structureBefore);
 
         // re-runnable (twice) with the same results
         String changes = jdbc.queryForList(CHANGES).toString();

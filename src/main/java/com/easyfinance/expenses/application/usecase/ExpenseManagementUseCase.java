@@ -72,6 +72,13 @@ public class ExpenseManagementUseCase implements
     private final ExpenseRepositoryPort expenseRepository;
     private final InstallmentFinancialStateService installmentFinancialStateService;
     private CashReferenceGuardPort referenceGuard;
+    private com.easyfinance.shared.application.FundReferenceGuardPort fundGuard;
+
+    /** EF-10: an expense that fund utilizations reference cannot be cancelled or reduced below what is covered. Absent in plain unit tests. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFundGuard(com.easyfinance.shared.application.FundReferenceGuardPort fundGuard) {
+        this.fundGuard = fundGuard;
+    }
 
     /** EF-09: an expense that money-lent movements reference cannot be cancelled or reduced below what is referenced. Absent in plain unit tests. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -229,6 +236,9 @@ public class ExpenseManagementUseCase implements
         if (referenceGuard != null && command.amount() != null && command.amount().amount().compareTo(expense.amount().amount()) < 0) {
             referenceGuard.requireRecordCanChange(command.accountId(), CashReferenceGuardPort.RecordKind.EXPENSE, expense.id(), command.amount().amount());
         }
+        if (fundGuard != null && command.amount() != null && command.amount().amount().compareTo(expense.amount().amount()) < 0) {
+            fundGuard.requireExpenseAmountChange(command.accountId(), expense.id(), command.amount().amount());
+        }
         validateCategory(command.accountId(), command.categoryId());
         validatePaymentMethod(command.accountId(), command.paymentMethodId());
         Long assignedParticipantId = command.participantId() == null
@@ -287,6 +297,9 @@ public class ExpenseManagementUseCase implements
         ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_CANCEL_NOT_ALLOWED");
         if (referenceGuard != null) {
             referenceGuard.requireRecordCanChange(accountId, CashReferenceGuardPort.RecordKind.EXPENSE, expense.id(), BigDecimal.ZERO);
+        }
+        if (fundGuard != null) {
+            fundGuard.requireExpenseCanChange(accountId, expense.id(), BigDecimal.ZERO);
         }
         expenseRepository.save(expense.cancel());
     }
