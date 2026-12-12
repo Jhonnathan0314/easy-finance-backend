@@ -155,7 +155,7 @@ public abstract class PeriodsJwtITSupport {
     }
 
     public static class MutableClock extends Clock {
-        final AtomicReference<LocalDate> today = new AtomicReference<>(LocalDate.of(2026, 12, 10));
+        public final AtomicReference<LocalDate> today = new AtomicReference<>(LocalDate.of(2026, 12, 10));
 
         @Override public ZoneId getZone() { return ZoneId.of("America/Bogota"); }
         @Override public Clock withZone(ZoneId zone) { return this; }

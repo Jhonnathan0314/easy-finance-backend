@@ -18,10 +18,11 @@ public final class Income {
     private final Money amount;
     private final LocalDate incomeDate;
     private final IncomeStatus status;
+    private final Long financialAccountId;
     private final Instant createdAt;
     private final Instant updatedAt;
 
-    private Income(Long id, Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, IncomeStatus status, Instant createdAt, Instant updatedAt) {
+    private Income(Long id, Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, IncomeStatus status, Long financialAccountId, Instant createdAt, Instant updatedAt) {
         this.id = id;
         this.accountId = requireId(accountId, "INCOME_ACCOUNT_REQUIRED", "Account id is required.");
         this.categoryId = requireId(categoryId, "INCOME_CATEGORY_REQUIRED", "Income category is required.");
@@ -30,26 +31,40 @@ public final class Income {
         this.amount = requirePositiveAmount(amount);
         this.incomeDate = requireIncomeDate(incomeDate);
         this.status = requireStatus(status);
+        this.financialAccountId = financialAccountId;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
     }
 
     public static Income create(Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate) {
-        return new Income(null, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.ACTIVE, null, null);
+        return new Income(null, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.ACTIVE, null, null, null);
+    }
+
+    public static Income create(Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, Long financialAccountId) {
+        return new Income(null, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.ACTIVE, financialAccountId, null, null);
     }
 
     public static Income restore(Long id, Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, IncomeStatus status, Instant createdAt, Instant updatedAt) {
-        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, createdAt, updatedAt);
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, null, createdAt, updatedAt);
+    }
+
+    public static Income restore(Long id, Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, IncomeStatus status, Long financialAccountId, Instant createdAt, Instant updatedAt) {
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, financialAccountId, createdAt, updatedAt);
     }
 
     public Income update(Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate) {
         ensureActive();
-        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, createdAt, updatedAt);
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, financialAccountId, createdAt, updatedAt);
+    }
+
+    /** Same income with another destination financial account (EF-08). */
+    public Income withFinancialAccount(Long newFinancialAccountId) {
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, newFinancialAccountId, createdAt, updatedAt);
     }
 
     public Income cancel() {
         ensureActive();
-        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.CANCELLED, createdAt, updatedAt);
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.CANCELLED, financialAccountId, createdAt, updatedAt);
     }
 
     public void ensureActive() {
@@ -69,6 +84,7 @@ public final class Income {
     public Money amount() { return amount; }
     public LocalDate incomeDate() { return incomeDate; }
     public IncomeStatus status() { return status; }
+    public Long financialAccountId() { return financialAccountId; }
     public Instant createdAt() { return createdAt; }
     public Instant updatedAt() { return updatedAt; }
 

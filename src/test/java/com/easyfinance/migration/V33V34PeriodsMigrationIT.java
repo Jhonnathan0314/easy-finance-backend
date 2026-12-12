@@ -29,9 +29,9 @@ class V33V34PeriodsMigrationIT {
     static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:17-alpine");
 
     private static final String UNRELATED_STRUCTURE = "SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns "
-            + "WHERE table_schema = 'public' AND table_name NOT IN ('account_period_configs','budgets','budget_period_adaptations') ORDER BY table_name, ordinal_position";
+            + "WHERE table_schema = 'public' AND table_name NOT LIKE 'v\\_%' AND table_name NOT IN ('account_period_configs','budgets','budget_period_adaptations','incomes','financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations') ORDER BY table_name, ordinal_position";
     private static final String UNRELATED_CONSTRAINTS = "SELECT conrelid::regclass::text || ':' || conname || ':' || pg_get_constraintdef(oid) FROM pg_constraint "
-            + "WHERE connamespace = 'public'::regnamespace AND conrelid::regclass::text NOT IN ('account_period_configs','budgets','budget_period_adaptations') ORDER BY 1";
+            + "WHERE connamespace = 'public'::regnamespace AND conrelid::regclass::text NOT IN ('account_period_configs','budgets','budget_period_adaptations','incomes','financial_accounts','financial_account_opening_balances','payment_method_account_links','account_transfers','balance_reconciliations') ORDER BY 1";
     private static final String BUDGET_BUSINESS_DATA = "SELECT id, account_id, year, month, name, status, created_at, updated_at FROM budgets ORDER BY id";
 
     @Test

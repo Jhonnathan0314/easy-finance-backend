@@ -29,7 +29,8 @@ public final class IncomeRestMapper {
                 request.categoryId(),
                 request.description(),
                 toPositiveCop(request.amount()),
-                request.incomeDate()
+                request.incomeDate(),
+                request.financialAccountId()
         );
     }
 
@@ -41,7 +42,8 @@ public final class IncomeRestMapper {
                 request.categoryId(),
                 request.description(),
                 toPositiveCop(request.amount()),
-                request.incomeDate()
+                request.incomeDate(),
+                request.financialAccountId()
         );
     }
 
@@ -67,7 +69,8 @@ public final class IncomeRestMapper {
                 response.incomeDate(),
                 response.status(),
                 response.createdAt(),
-                response.updatedAt()
+                response.updatedAt(),
+                response.financialAccountId()
         );
     }
 

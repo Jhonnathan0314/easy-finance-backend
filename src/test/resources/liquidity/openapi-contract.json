@@ -1,0 +1,161 @@
+{
+  "paths" : {
+    "/api/v1/accounts/{accountId}/financial-accounts" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/financial-accounts/{financialAccountId}/reconciliations" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/financial-accounts/{financialAccountId}/reconciliations/preview" : [ "post" ],
+    "/api/v1/accounts/{accountId}/financial-accounts/{financialAccountId}/reconciliations/{reconciliationId}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/financial-accounts/{financialAccountId}/reconciliations/{reconciliationId}/explain" : [ "post" ],
+    "/api/v1/accounts/{accountId}/financial-accounts/{id}" : [ "get", "patch" ],
+    "/api/v1/accounts/{accountId}/financial-accounts/{id}/balance" : [ "get" ],
+    "/api/v1/accounts/{accountId}/financial-accounts/{id}/movements" : [ "get" ],
+    "/api/v1/accounts/{accountId}/financial-accounts/{id}/opening-balance" : [ "put" ],
+    "/api/v1/accounts/{accountId}/liquidity" : [ "get" ],
+    "/api/v1/accounts/{accountId}/liquidity/data-quality" : [ "get" ],
+    "/api/v1/accounts/{accountId}/payment-methods/{paymentMethodId}/financial-account" : [ "put" ],
+    "/api/v1/accounts/{accountId}/payment-methods/{paymentMethodId}/financial-account/history" : [ "get" ],
+    "/api/v1/accounts/{accountId}/transfers" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/transfers/{transferId}/cancel" : [ "post" ]
+  },
+  "schemas" : {
+    "AccountLine" : {
+      "properties" : [ "balance", "balanceDate", "financialAccountId", "kind", "name", "ownerParticipantId", "status" ],
+      "required" : [ ]
+    },
+    "BalanceView" : {
+      "properties" : [ "accountClass", "asOf", "balanceDate", "charges", "completeness", "computedBalance", "dataWarnings", "financialAccountId", "inflows", "kind", "name", "openingAmount", "outflows", "payments", "status", "structuralWarnings", "transfersIn", "transfersOut", "unassigned" ],
+      "required" : [ ]
+    },
+    "CancelReconciliationRequest" : {
+      "properties" : [ "reason" ],
+      "required" : [ ]
+    },
+    "CancelRequest" : {
+      "properties" : [ "reason" ],
+      "required" : [ "reason" ]
+    },
+    "CreateFinancialAccountRequest" : {
+      "properties" : [ "kind", "name", "ownerParticipantId" ],
+      "required" : [ "kind", "name" ]
+    },
+    "CreateIncomeRequest" : {
+      "properties" : [ "amount", "categoryId", "description", "financialAccountId", "incomeDate", "participantId" ],
+      "required" : [ "amount", "categoryId", "description", "incomeDate" ]
+    },
+    "CreateReconciliationRequest" : {
+      "properties" : [ "asOfDate", "declaredBalance", "idempotencyKey", "planHash" ],
+      "required" : [ "asOfDate", "declaredBalance", "idempotencyKey", "planHash" ]
+    },
+    "CreateTransferRequest" : {
+      "properties" : [ "amount", "description", "fromFinancialAccountId", "idempotencyKey", "toFinancialAccountId", "transferDate" ],
+      "required" : [ "amount", "fromFinancialAccountId", "idempotencyKey", "toFinancialAccountId", "transferDate" ]
+    },
+    "DataQualityView" : {
+      "properties" : [ "asOf", "completeness", "cutoffDate", "incomesWithoutDestination", "possibleWithdrawalsRegisteredAsExpense", "structuralWarnings", "unassigned", "unassignedMovements", "unlinkedPaymentMethods" ],
+      "required" : [ ]
+    },
+    "ExplainReconciliationRequest" : {
+      "properties" : [ "causeCode", "note" ],
+      "required" : [ "causeCode", "note" ]
+    },
+    "FinancialAccountView" : {
+      "properties" : [ "accountClass", "accountId", "createdAt", "id", "kind", "name", "ownerParticipantId", "status", "updatedAt" ],
+      "required" : [ ]
+    },
+    "IncomeResponseDto" : {
+      "properties" : [ "accountId", "amount", "categoryId", "createdAt", "currency", "description", "financialAccountId", "id", "incomeDate", "participantId", "status", "updatedAt" ],
+      "required" : [ ]
+    },
+    "IncomesWithoutDestination" : {
+      "properties" : [ "amount", "count" ],
+      "required" : [ ]
+    },
+    "LedgerEntry" : {
+      "properties" : [ "date", "description", "paymentMethodId", "runningBalance", "signedAmount", "sourceId", "sourceType" ],
+      "required" : [ ]
+    },
+    "LedgerPage" : {
+      "properties" : [ "balanceDate", "content", "financialAccountId", "openingAmount", "page", "size", "totalElements", "totalPages" ],
+      "required" : [ ]
+    },
+    "LinkView" : {
+      "properties" : [ "backdated", "createdAt", "effectiveFrom", "effectiveTo", "financialAccountId", "id", "status" ],
+      "required" : [ ]
+    },
+    "LiquidityView" : {
+      "properties" : [ "asOf", "byOwner", "cardLiabilities", "completeness", "dataWarnings", "financialNetPosition", "household", "householdTotal", "liabilityTotal", "liquid", "liquidTotal", "participantId", "period", "structuralWarnings", "unassigned", "unassignedCardCharges", "view" ],
+      "required" : [ ]
+    },
+    "OpeningBalanceRequest" : {
+      "properties" : [ "amount", "balanceDate", "idempotencyKey", "note" ],
+      "required" : [ "amount", "balanceDate", "idempotencyKey" ]
+    },
+    "OpeningBalanceView" : {
+      "properties" : [ "amount", "balanceDate", "createdAt", "financialAccountId", "id", "note", "replacedPrevious", "replayed", "status" ],
+      "required" : [ ]
+    },
+    "OwnerTotal" : {
+      "properties" : [ "ownerParticipantId", "total" ],
+      "required" : [ ]
+    },
+    "PageViewTransferView" : {
+      "properties" : [ "content", "page", "size", "totalElements", "totalPages" ],
+      "required" : [ ]
+    },
+    "PaymentMethodLinkRequest" : {
+      "properties" : [ "effectiveFrom", "financialAccountId" ],
+      "required" : [ ]
+    },
+    "PaymentMethodLinkView" : {
+      "properties" : [ "change", "current", "paymentMethodId", "previous" ],
+      "required" : [ ]
+    },
+    "PeriodInfo" : {
+      "properties" : [ "clamped", "end", "periodType", "start" ],
+      "required" : [ ]
+    },
+    "PossibleWithdrawal" : {
+      "properties" : [ "amount", "date", "description", "expenseId", "paymentMethodId" ],
+      "required" : [ ]
+    },
+    "ReconciliationPreviewRequest" : {
+      "properties" : [ "asOfDate", "declaredBalance" ],
+      "required" : [ "asOfDate", "declaredBalance" ]
+    },
+    "ReconciliationPreviewView" : {
+      "properties" : [ "asOfDate", "completeness", "computedBalance", "dataWarnings", "declaredBalance", "difference", "differenceAfterUnassigned", "financialAccountId", "movementsHash", "planHash", "status", "structuralWarnings", "unassignedAmount", "unassignedCount" ],
+      "required" : [ ]
+    },
+    "ReconciliationView" : {
+      "properties" : [ "asOfDate", "causeCode", "completeness", "computedBalance", "createdAt", "dataWarnings", "declaredBalance", "difference", "differenceAfterUnassigned", "financialAccountId", "id", "note", "replayed", "stale", "status", "structuralWarnings", "unassignedAmount", "unassignedCount" ],
+      "required" : [ ]
+    },
+    "TransferView" : {
+      "properties" : [ "amount", "cancelReason", "createdAt", "description", "fromFinancialAccountId", "id", "replayed", "status", "toFinancialAccountId", "transferDate", "transferKind", "transferSubtype" ],
+      "required" : [ ]
+    },
+    "UnassignedMovement" : {
+      "properties" : [ "date", "description", "domain", "paymentMethodId", "signedAmount", "sourceId", "sourceType" ],
+      "required" : [ ]
+    },
+    "UnassignedView" : {
+      "properties" : [ "amount", "count", "inflows", "outflows" ],
+      "required" : [ ]
+    },
+    "UnlinkedMethod" : {
+      "properties" : [ "name", "paymentMethodId", "type" ],
+      "required" : [ ]
+    },
+    "UpdateFinancialAccountRequest" : {
+      "properties" : [ "clearOwner", "name", "ownerParticipantId", "status" ],
+      "required" : [ ]
+    },
+    "UpdateIncomeRequest" : {
+      "properties" : [ "amount", "categoryId", "description", "financialAccountId", "incomeDate", "participantId" ],
+      "required" : [ "amount", "categoryId", "description", "incomeDate" ]
+    },
+    "Warning" : {
+      "properties" : [ "code", "details", "message" ],
+      "required" : [ ]
+    }
+  }
+}

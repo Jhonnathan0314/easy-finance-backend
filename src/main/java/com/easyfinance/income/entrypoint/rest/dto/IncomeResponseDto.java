@@ -15,6 +15,11 @@ public record IncomeResponseDto(
         LocalDate incomeDate,
         String status,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Long financialAccountId
 ) {
+
+    public IncomeResponseDto(Long id, Long accountId, Long categoryId, Long participantId, String description, BigDecimal amount, String currency, LocalDate incomeDate, String status, Instant createdAt, Instant updatedAt) {
+        this(id, accountId, categoryId, participantId, description, amount, currency, incomeDate, status, createdAt, updatedAt, null);
+    }
 }
