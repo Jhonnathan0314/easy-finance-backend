@@ -23,11 +23,12 @@ public final class DebtCapitalMovement {
     private final String notes;
     private final Instant createdAt;
     private final String idempotencyKey;
+    private final CapitalMovementCash cash;
 
     private DebtCapitalMovement(
             Long id, Long accountId, Long debtId, CapitalMovementType movementType, Money amount, LocalDate movementDate,
             CapitalMovementDatePrecision datePrecision, CapitalMovementCashEffect cashEffect, CapitalMovementStatus status,
-            String notes, Instant createdAt, String idempotencyKey
+            String notes, Instant createdAt, String idempotencyKey, CapitalMovementCash cash
     ) {
         if (accountId == null || debtId == null) {
             throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_DEBT_REQUIRED", "Account and debt are required.");
@@ -43,9 +44,26 @@ public final class DebtCapitalMovement {
         if (resolvedPrecision == CapitalMovementDatePrecision.EXACT && movementDate == null) {
             throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_DATE_INVALID", "An exact capital movement date is required when the precision is EXACT.");
         }
-        if (resolvedCashEffect == CapitalMovementCashEffect.CASH_INFLOW
-                && (movementDate == null || resolvedPrecision != CapitalMovementDatePrecision.EXACT)) {
-            throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_DATE_INVALID", "A cash inflow requires an exact movement date.");
+        CapitalMovementCash resolvedCash = cash == null ? CapitalMovementCash.EMPTY : cash;
+        if (resolvedCashEffect == CapitalMovementCashEffect.CASH_INFLOW) {
+            // "cash ready" (EF-09): everything needed to place the money in a financial account
+            if (movementDate == null || resolvedPrecision != CapitalMovementDatePrecision.EXACT
+                    || resolvedCash.paymentMethodId() == null || resolvedCash.participantId() == null) {
+                throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_CASH_NOT_READY",
+                        "A cash inflow requires an exact movement date, the payment method that received the money and the participant.");
+            }
+            if (resolvedCash.noneReason() != null || resolvedCash.incomeReferenceId() != null) {
+                throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_CASH_REFERENCE_INVALID", "A cash inflow cannot declare a reason for having no cash or a reference to an income.");
+            }
+        } else {
+            if (resolvedCash.paymentMethodId() != null || resolvedCash.participantId() != null) {
+                throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_CASH_DATA_NOT_ALLOWED", "paymentMethodId and participantId are only allowed with cashEffect CASH_INFLOW.");
+            }
+            boolean recordedElsewhere = resolvedCash.noneReason() == CapitalMovementNoneReason.ALREADY_RECORDED_ELSEWHERE;
+            if (recordedElsewhere != (resolvedCash.incomeReferenceId() != null) || (resolvedCash.incomeReferenceId() != null && resolvedCash.incomeReferenceId() <= 0)) {
+                throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_CASH_REFERENCE_INVALID",
+                        "ALREADY_RECORDED_ELSEWHERE requires the id of the income where the loan was recorded, and no other reason carries a reference.");
+            }
         }
         this.id = id;
         this.accountId = accountId;
@@ -59,16 +77,17 @@ public final class DebtCapitalMovement {
         this.notes = DebtText.normalizeNotes(notes);
         this.createdAt = createdAt;
         this.idempotencyKey = idempotencyKey;
+        this.cash = resolvedCash;
     }
 
     public static DebtCapitalMovement initialPrincipal(
             Long accountId, Long debtId, Money amount, LocalDate movementDate, CapitalMovementDatePrecision datePrecision, String notes
     ) {
         return new DebtCapitalMovement(null, accountId, debtId, CapitalMovementType.INITIAL_PRINCIPAL, amount, movementDate,
-                datePrecision, CapitalMovementCashEffect.NONE, CapitalMovementStatus.ACTIVE, notes, null, null);
+                datePrecision, CapitalMovementCashEffect.NONE, CapitalMovementStatus.ACTIVE, notes, null, null, null);
     }
 
-    /** Phase 1: only cash effect NONE is accepted; a cash inflow is rejected and no income is generated. */
+    /** Without cash data: a CASH_INFLOW built through here is never "cash ready" and is rejected (CAPITAL_MOVEMENT_CASH_NOT_READY). */
     public static DebtCapitalMovement additionalDisbursement(
             Long accountId, Long debtId, Money amount, LocalDate movementDate, CapitalMovementDatePrecision datePrecision,
             CapitalMovementCashEffect cashEffect, String notes
@@ -80,11 +99,16 @@ public final class DebtCapitalMovement {
             Long accountId, Long debtId, Money amount, LocalDate movementDate, CapitalMovementDatePrecision datePrecision,
             CapitalMovementCashEffect cashEffect, String notes, String idempotencyKey
     ) {
-        if (cashEffect == CapitalMovementCashEffect.CASH_INFLOW) {
-            throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_CASH_INFLOW_NOT_SUPPORTED", "Capital movements with a cash inflow are not supported yet.");
-        }
+        return additionalDisbursement(accountId, debtId, amount, movementDate, datePrecision, cashEffect, notes, idempotencyKey, CapitalMovementCash.EMPTY);
+    }
+
+    /** EF-09: with the cash data (payment method / participant for a CASH_INFLOW; reason or income reference for a movement without cash). */
+    public static DebtCapitalMovement additionalDisbursement(
+            Long accountId, Long debtId, Money amount, LocalDate movementDate, CapitalMovementDatePrecision datePrecision,
+            CapitalMovementCashEffect cashEffect, String notes, String idempotencyKey, CapitalMovementCash cash
+    ) {
         return new DebtCapitalMovement(null, accountId, debtId, CapitalMovementType.ADDITIONAL_DISBURSEMENT, amount, movementDate,
-                datePrecision, cashEffect, CapitalMovementStatus.ACTIVE, notes, null, idempotencyKey);
+                datePrecision, cashEffect, CapitalMovementStatus.ACTIVE, notes, null, idempotencyKey, cash);
     }
 
     public static DebtCapitalMovement restore(
@@ -100,7 +124,15 @@ public final class DebtCapitalMovement {
             CapitalMovementDatePrecision datePrecision, CapitalMovementCashEffect cashEffect, CapitalMovementStatus status,
             String notes, Instant createdAt, String idempotencyKey
     ) {
-        return new DebtCapitalMovement(id, accountId, debtId, movementType, amount, movementDate, datePrecision, cashEffect, status, notes, createdAt, idempotencyKey);
+        return restore(id, accountId, debtId, movementType, amount, movementDate, datePrecision, cashEffect, status, notes, createdAt, idempotencyKey, CapitalMovementCash.EMPTY);
+    }
+
+    public static DebtCapitalMovement restore(
+            Long id, Long accountId, Long debtId, CapitalMovementType movementType, Money amount, LocalDate movementDate,
+            CapitalMovementDatePrecision datePrecision, CapitalMovementCashEffect cashEffect, CapitalMovementStatus status,
+            String notes, Instant createdAt, String idempotencyKey, CapitalMovementCash cash
+    ) {
+        return new DebtCapitalMovement(id, accountId, debtId, movementType, amount, movementDate, datePrecision, cashEffect, status, notes, createdAt, idempotencyKey, cash);
     }
 
     /** Same content (type, amount, date, precision, cash effect, notes) as another request: used to tell an idempotent retry from a conflicting reuse of the key. */
@@ -110,6 +142,7 @@ public final class DebtCapitalMovement {
                 && java.util.Objects.equals(movementDate, other.movementDate)
                 && datePrecision == other.datePrecision
                 && cashEffect == other.cashEffect
+                && java.util.Objects.equals(cash, other.cash)
                 && java.util.Objects.equals(notes, other.notes);
     }
 
@@ -121,7 +154,7 @@ public final class DebtCapitalMovement {
         if (status == CapitalMovementStatus.CANCELLED) {
             throw new BusinessRuleViolationException("CAPITAL_MOVEMENT_ALREADY_CANCELLED", "Capital movement is already cancelled.");
         }
-        return new DebtCapitalMovement(id, accountId, debtId, movementType, amount, movementDate, datePrecision, cashEffect, CapitalMovementStatus.CANCELLED, notes, createdAt, idempotencyKey);
+        return new DebtCapitalMovement(id, accountId, debtId, movementType, amount, movementDate, datePrecision, cashEffect, CapitalMovementStatus.CANCELLED, notes, createdAt, idempotencyKey, cash);
     }
 
     public Long id() { return id; }
@@ -136,4 +169,5 @@ public final class DebtCapitalMovement {
     public String notes() { return notes; }
     public Instant createdAt() { return createdAt; }
     public String idempotencyKey() { return idempotencyKey; }
+    public CapitalMovementCash cash() { return cash; }
 }

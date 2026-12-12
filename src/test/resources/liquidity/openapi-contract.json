@@ -22,7 +22,7 @@
       "required" : [ ]
     },
     "BalanceView" : {
-      "properties" : [ "accountClass", "asOf", "balanceDate", "charges", "completeness", "computedBalance", "dataWarnings", "financialAccountId", "inflows", "kind", "name", "openingAmount", "outflows", "payments", "status", "structuralWarnings", "transfersIn", "transfersOut", "unassigned" ],
+      "properties" : [ "accountClass", "asOf", "balanceDate", "charges", "collections", "completeness", "computedBalance", "dataWarnings", "financialAccountId", "inflows", "kind", "limitations", "loanProceeds", "moneyLent", "name", "openingAmount", "outflows", "payments", "status", "structuralWarnings", "transfersIn", "transfersOut", "unassigned" ],
       "required" : [ ]
     },
     "CancelReconciliationRequest" : {
@@ -50,7 +50,7 @@
       "required" : [ "amount", "fromFinancialAccountId", "idempotencyKey", "toFinancialAccountId", "transferDate" ]
     },
     "DataQualityView" : {
-      "properties" : [ "asOf", "completeness", "cutoffDate", "incomesWithoutDestination", "possibleWithdrawalsRegisteredAsExpense", "structuralWarnings", "unassigned", "unassignedMovements", "unlinkedPaymentMethods" ],
+      "properties" : [ "asOf", "completeness", "cutoffDate", "incomesWithoutDestination", "limitations", "possibleWithdrawalsRegisteredAsExpense", "structuralWarnings", "unassigned", "unassignedMovements", "unlinkedPaymentMethods" ],
       "required" : [ ]
     },
     "ExplainReconciliationRequest" : {
@@ -82,7 +82,7 @@
       "required" : [ ]
     },
     "LiquidityView" : {
-      "properties" : [ "asOf", "byOwner", "cardLiabilities", "completeness", "dataWarnings", "financialNetPosition", "household", "householdTotal", "liabilityTotal", "liquid", "liquidTotal", "participantId", "period", "structuralWarnings", "unassigned", "unassignedCardCharges", "view" ],
+      "properties" : [ "asOf", "byOwner", "cardLiabilities", "completeness", "dataWarnings", "financialNetPosition", "household", "householdTotal", "liabilityTotal", "limitations", "liquid", "liquidNetPosition", "liquidTotal", "participantId", "period", "structuralWarnings", "unassigned", "unassignedCardCharges", "view" ],
       "required" : [ ]
     },
     "OpeningBalanceRequest" : {
@@ -122,11 +122,11 @@
       "required" : [ "asOfDate", "declaredBalance" ]
     },
     "ReconciliationPreviewView" : {
-      "properties" : [ "asOfDate", "completeness", "computedBalance", "dataWarnings", "declaredBalance", "difference", "differenceAfterUnassigned", "financialAccountId", "movementsHash", "planHash", "status", "structuralWarnings", "unassignedAmount", "unassignedCount" ],
+      "properties" : [ "asOfDate", "completeness", "computedBalance", "dataWarnings", "declaredBalance", "difference", "differenceAfterUnassigned", "financialAccountId", "limitations", "movementsHash", "planHash", "status", "structuralWarnings", "unassignedAmount", "unassignedCount" ],
       "required" : [ ]
     },
     "ReconciliationView" : {
-      "properties" : [ "asOfDate", "causeCode", "completeness", "computedBalance", "createdAt", "dataWarnings", "declaredBalance", "difference", "differenceAfterUnassigned", "financialAccountId", "id", "note", "replayed", "stale", "status", "structuralWarnings", "unassignedAmount", "unassignedCount" ],
+      "properties" : [ "asOfDate", "causeCode", "completeness", "computedBalance", "createdAt", "dataWarnings", "declaredBalance", "difference", "differenceAfterUnassigned", "financialAccountId", "id", "limitations", "note", "replayed", "stale", "status", "structuralWarnings", "unassignedAmount", "unassignedCount" ],
       "required" : [ ]
     },
     "TransferView" : {

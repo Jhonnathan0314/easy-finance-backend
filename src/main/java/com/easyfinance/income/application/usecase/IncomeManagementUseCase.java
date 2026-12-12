@@ -27,6 +27,7 @@ import com.easyfinance.income.domain.model.IncomeStatus;
 import com.easyfinance.periods.application.service.PeriodResolutionService;
 import com.easyfinance.periods.domain.PeriodType;
 import com.easyfinance.periods.domain.ResolvedPeriod;
+import com.easyfinance.shared.application.CashReferenceGuardPort;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
@@ -56,6 +57,13 @@ public class IncomeManagementUseCase implements
     private final IncomeRepositoryPort incomeRepository;
     private final PeriodResolutionService periodResolution;
     private final IncomeDestinationPort destinationPort;
+    private CashReferenceGuardPort referenceGuard;
+
+    /** EF-09: an income that loan / collection movements reference cannot be cancelled or reduced below what is referenced. Absent in plain unit tests. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setReferenceGuard(CashReferenceGuardPort referenceGuard) {
+        this.referenceGuard = referenceGuard;
+    }
 
     public IncomeManagementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -152,6 +160,9 @@ public class IncomeManagementUseCase implements
         Income income = findIncome(command.accountId(), command.incomeId());
         income.ensureActive();
         ensureCanMutate(income, access, currentUser.participantId(), "INCOME_UPDATE_NOT_ALLOWED");
+        if (referenceGuard != null && command.amount() != null && command.amount().amount().compareTo(income.amount().amount()) < 0) {
+            referenceGuard.requireRecordCanChange(command.accountId(), CashReferenceGuardPort.RecordKind.INCOME, income.id(), command.amount().amount());
+        }
         validateCategory(command.accountId(), command.categoryId());
         Long assignedParticipantId = command.participantId() == null
                 ? income.participantId()
@@ -200,6 +211,9 @@ public class IncomeManagementUseCase implements
         Income income = findIncome(accountId, incomeId);
         income.ensureActive();
         ensureCanMutate(income, access, currentUser.participantId(), "INCOME_CANCEL_NOT_ALLOWED");
+        if (referenceGuard != null) {
+            referenceGuard.requireRecordCanChange(accountId, CashReferenceGuardPort.RecordKind.INCOME, income.id(), java.math.BigDecimal.ZERO);
+        }
         incomeRepository.save(income.cancel());
     }
 

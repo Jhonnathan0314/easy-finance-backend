@@ -273,8 +273,14 @@ public class JdbcLiquidityRepository implements LiquidityRepositoryPort {
             + "LEFT JOIN expenses de ON f.source_type IN ('EXPENSE', 'EXPENSE_CHARGE') AND de.account_id = f.account_id AND de.id = f.source_id "
             + "LEFT JOIN debt_payments dd ON f.source_type IN ('DEBT_PAYMENT', 'DEBT_PAYMENT_CHARGE') AND dd.account_id = f.account_id AND dd.id = f.source_id "
             + "LEFT JOIN debts ddebt ON ddebt.account_id = dd.account_id AND ddebt.id = dd.debt_id "
-            + "LEFT JOIN account_transfers dt ON f.source_type IN ('TRANSFER_OUT', 'TRANSFER_IN', 'CARD_PAYMENT') AND dt.account_id = f.account_id AND dt.id = f.source_id ";
-    private static final String DESCRIPTION = "COALESCE(di.description, de.description, CASE WHEN dd.id IS NOT NULL THEN 'Debt payment: ' || ddebt.name END, dt.description) AS description";
+            + "LEFT JOIN account_transfers dt ON f.source_type IN ('TRANSFER_OUT', 'TRANSFER_IN', 'CARD_PAYMENT') AND dt.account_id = f.account_id AND dt.id = f.source_id "
+            + "LEFT JOIN debt_capital_movements dm ON f.source_type IN ('LOAN_DISBURSEMENT', 'LOAN_DISBURSEMENT_PAYMENT') AND dm.account_id = f.account_id AND dm.id = f.source_id "
+            + "LEFT JOIN debts dmdebt ON dmdebt.account_id = dm.account_id AND dmdebt.id = dm.debt_id "
+            + "LEFT JOIN receivable_movements rm ON f.source_type IN ('RECEIVABLE_DISBURSEMENT', 'RECEIVABLE_COLLECTION', 'RECEIVABLE_DISBURSEMENT_CHARGE', 'RECEIVABLE_COLLECTION_PAYMENT') AND rm.account_id = f.account_id AND rm.id = f.source_id "
+            + "LEFT JOIN receivables rmr ON rmr.account_id = rm.account_id AND rmr.id = rm.receivable_id ";
+    private static final String DESCRIPTION = "COALESCE(di.description, de.description, CASE WHEN dd.id IS NOT NULL THEN 'Debt payment: ' || ddebt.name END, dt.description, "
+            + "CASE WHEN dm.id IS NOT NULL THEN 'Loan received: ' || dmdebt.name END, "
+            + "CASE WHEN rm.id IS NOT NULL THEN (CASE rm.movement_type WHEN 'DISBURSEMENT' THEN 'Money lent: ' ELSE 'Collection: ' END) || rmr.name END) AS description";
 
     @Override
     public List<UnassignedRow> unassignedRows(long accountId, LocalDate afterExclusive, LocalDate toInclusive, int limit) {
@@ -302,10 +308,36 @@ public class JdbcLiquidityRepository implements LiquidityRepositoryPort {
     }
 
     @Override
-    public PendingEf09 pendingEf09(long accountId, LocalDate afterExclusive, LocalDate toInclusive) {
-        return jdbc.queryForObject("SELECT (SELECT COUNT(*) FROM debt_capital_movements WHERE account_id = ? AND status = 'ACTIVE' AND movement_date > ? AND movement_date <= ?) AS debts, "
-                        + "(SELECT COUNT(*) FROM receivable_movements WHERE account_id = ? AND status = 'ACTIVE' AND cash_effect <> 'NONE' AND movement_date > ? AND movement_date <= ?) AS receivables",
-                (rs, n) -> new PendingEf09(rs.getLong("debts"), rs.getLong("receivables")), accountId, sql(afterExclusive), sql(toInclusive), accountId, sql(afterExclusive), sql(toInclusive));
+    public List<UnassignedGroup> unassignedBySource(long accountId, String domain, LocalDate afterExclusive, LocalDate toInclusive) {
+        return jdbc.query("SELECT source_type, COUNT(*) AS n, COALESCE(SUM(signed_amount), 0) AS net FROM " + view(domain)
+                        + " WHERE account_id = ? AND financial_account_id IS NULL AND movement_date > ? AND movement_date <= ? GROUP BY source_type ORDER BY source_type",
+                (rs, n) -> new UnassignedGroup(rs.getString("source_type"), rs.getLong("n"), rs.getBigDecimal("net")), accountId, sql(afterExclusive), sql(toInclusive));
+    }
+
+    @Override
+    public FinancingGaps financingGaps(long accountId, LocalDate afterExclusive, LocalDate toInclusive) {
+        // debts: a capital movement WITHOUT cash effect and WITHOUT a declared reason (NON_CASH / HISTORICAL_PRE_REGISTRATION / ALREADY_RECORDED_ELSEWHERE) that may be a loan received
+        // after the cutoff: dated after it (up to asOf), or an additional disbursement with no date at all. Initial principals without a date (and anything dated up to the cutoff) are history.
+        String undated = "SELECT COUNT(*) AS n, COALESCE(SUM(m.amount), 0) AS total FROM debt_capital_movements m JOIN debts d ON d.account_id = m.account_id AND d.id = m.debt_id "
+                + "WHERE m.account_id = ? AND m.status = 'ACTIVE' AND d.state <> 'CANCELLED' AND m.cash_effect = 'NONE' AND m.cash_none_reason IS NULL "
+                + "AND ((m.movement_date > ? AND m.movement_date <= ?) OR (m.movement_date IS NULL AND m.movement_type = 'ADDITIONAL_DISBURSEMENT'))";
+        long[] count = new long[2];
+        BigDecimal[] amount = {BigDecimal.ZERO, BigDecimal.ZERO};
+        jdbc.query(undated, rs -> {
+            count[0] = rs.getLong("n");
+            amount[0] = rs.getBigDecimal("total");
+        }, accountId, sql(afterExclusive), sql(toInclusive));
+        String unresolved = "SELECT COUNT(*) AS n, COALESCE(SUM(x.amount), 0) AS total FROM ("
+                + "SELECT m.amount AS amount FROM debt_capital_movements m WHERE m.account_id = ? AND m.status = 'ACTIVE' AND m.cash_effect = 'NONE' AND m.cash_none_reason = 'ALREADY_RECORDED_ELSEWHERE' "
+                + "AND m.movement_date > ? AND m.movement_date <= ? AND NOT EXISTS (SELECT 1 FROM incomes i WHERE i.account_id = m.account_id AND i.id = m.cash_reference_id AND i.status = 'ACTIVE') "
+                + "UNION ALL SELECT r.capital_amount + r.interest_amount FROM receivable_movements r WHERE r.account_id = ? AND r.status = 'ACTIVE' AND r.cash_effect = 'NONE' AND r.cash_none_reason = 'ALREADY_RECORDED_ELSEWHERE' "
+                + "AND r.movement_date > ? AND r.movement_date <= ? AND ((r.cash_reference_kind = 'EF_EXPENSE' AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.account_id = r.account_id AND e.id = r.cash_reference_id AND e.status = 'ACTIVE')) "
+                + "OR (r.cash_reference_kind = 'EF_INCOME' AND NOT EXISTS (SELECT 1 FROM incomes i WHERE i.account_id = r.account_id AND i.id = r.cash_reference_id AND i.status = 'ACTIVE')))) x";
+        jdbc.query(unresolved, rs -> {
+            count[1] = rs.getLong("n");
+            amount[1] = rs.getBigDecimal("total");
+        }, accountId, sql(afterExclusive), sql(toInclusive), accountId, sql(afterExclusive), sql(toInclusive));
+        return new FinancingGaps(count[0], amount[0], count[1], amount[1]);
     }
 
     // ------------------------------------------------------------------------------------------------ data quality
@@ -383,19 +415,19 @@ public class JdbcLiquidityRepository implements LiquidityRepositoryPort {
     // ------------------------------------------------------------------------------------------------ reconciliations
 
     private static final String RECON_COLUMNS = "id, financial_account_id, as_of_date, declared_balance, computed_balance, difference, unassigned_count, unassigned_amount, movements_hash, plan_hash, completeness, "
-            + "structural_warnings_json::text AS structural, data_warnings_json::text AS data, status, cause_code, note, created_at, request_hash";
+            + "structural_warnings_json::text AS structural, data_warnings_json::text AS data, limitations_json::text AS limitations, status, cause_code, note, created_at, request_hash";
     private static final RowMapper<ReconRow> RECON = (rs, n) -> new ReconRow(rs.getLong("id"), rs.getLong("financial_account_id"), local(rs, "as_of_date"), rs.getBigDecimal("declared_balance"),
             rs.getBigDecimal("computed_balance"), rs.getBigDecimal("difference"), rs.getLong("unassigned_count"), rs.getBigDecimal("unassigned_amount"), rs.getString("movements_hash"),
-            rs.getString("plan_hash"), rs.getString("completeness"), rs.getString("structural"), rs.getString("data"), rs.getString("status"), rs.getString("cause_code"), rs.getString("note"),
+            rs.getString("plan_hash"), rs.getString("completeness"), rs.getString("structural"), rs.getString("data"), rs.getString("limitations"), rs.getString("status"), rs.getString("cause_code"), rs.getString("note"),
             rs.getTimestamp("created_at").toInstant(), rs.getString("request_hash"));
 
     @Override
     public ReconRow insertReconciliation(long accountId, long financialAccountId, LocalDate asOf, BigDecimal declared, BigDecimal computed, long unassignedCount, BigDecimal unassignedAmount,
-                                         String movementsHash, String planHash, String completeness, String structuralJson, String dataJson, String status, String key, String requestHash, Long by) {
+                                         String movementsHash, String planHash, String completeness, String structuralJson, String dataJson, String limitationsJson, String status, String key, String requestHash, Long by) {
         return jdbc.queryForObject("INSERT INTO balance_reconciliations (account_id, financial_account_id, as_of_date, declared_balance, computed_balance, difference, unassigned_count, unassigned_amount, "
-                + "movements_hash, plan_hash, completeness, structural_warnings_json, data_warnings_json, status, idempotency_key, request_hash, created_by) "
-                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,CAST(? AS jsonb),CAST(? AS jsonb),?,?,?,?) RETURNING " + RECON_COLUMNS, RECON, accountId, financialAccountId, sql(asOf), declared, computed,
-                declared.subtract(computed), unassignedCount, unassignedAmount, movementsHash, planHash, completeness, structuralJson, dataJson, status, key, requestHash, by);
+                + "movements_hash, plan_hash, completeness, structural_warnings_json, data_warnings_json, limitations_json, status, idempotency_key, request_hash, created_by) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,CAST(? AS jsonb),CAST(? AS jsonb),CAST(? AS jsonb),?,?,?,?) RETURNING " + RECON_COLUMNS, RECON, accountId, financialAccountId, sql(asOf), declared, computed,
+                declared.subtract(computed), unassignedCount, unassignedAmount, movementsHash, planHash, completeness, structuralJson, dataJson, limitationsJson, status, key, requestHash, by);
     }
 
     @Override

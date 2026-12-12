@@ -60,6 +60,11 @@ public class DebtPaymentJpaEntity extends AuditableJpaEntity {
     @Column(name = "cashflow_treatment", nullable = false, length = 30)
     private DebtPaymentCashflowTreatmentJpa cashflowTreatment = DebtPaymentCashflowTreatmentJpa.CASH_OUTFLOW;
 
+    @Column(name = "payment_method_id")
+    private Long paymentMethodId;
+
+    public Long getPaymentMethodId() { return paymentMethodId; }
+    public void setPaymentMethodId(Long paymentMethodId) { this.paymentMethodId = paymentMethodId; }
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public Long getAccountId() { return accountId; }

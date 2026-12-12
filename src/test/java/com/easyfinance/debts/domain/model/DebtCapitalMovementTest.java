@@ -55,15 +55,15 @@ class DebtCapitalMovementTest {
     }
 
     @Test
-    void cashInflowIsNotSupportedInThisPhase() {
+    void cashInflowWithoutMethodAndParticipantIsNotReady() {
         assertCode(() -> DebtCapitalMovement.additionalDisbursement(1L, 2L, cop("10"), LocalDate.of(2026, 1, 5), CapitalMovementDatePrecision.EXACT, CapitalMovementCashEffect.CASH_INFLOW, null),
-                "CAPITAL_MOVEMENT_CASH_INFLOW_NOT_SUPPORTED");
+                "CAPITAL_MOVEMENT_CASH_NOT_READY");
     }
 
     @Test
     void cashInflowRequiresAnExactDateWhenRestored() {
         assertCode(() -> DebtCapitalMovement.restore(1L, 1L, 2L, CapitalMovementType.ADDITIONAL_DISBURSEMENT, cop("10"), LocalDate.of(2026, 1, 5),
-                CapitalMovementDatePrecision.APPROXIMATE, CapitalMovementCashEffect.CASH_INFLOW, CapitalMovementStatus.ACTIVE, null, null), "CAPITAL_MOVEMENT_DATE_INVALID");
+                CapitalMovementDatePrecision.APPROXIMATE, CapitalMovementCashEffect.CASH_INFLOW, CapitalMovementStatus.ACTIVE, null, null), "CAPITAL_MOVEMENT_CASH_NOT_READY");
     }
 
     @Test

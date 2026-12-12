@@ -6,7 +6,12 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
-/** Read models of the liquidity module (EF-08). Structural warnings (EF-09 pending) and data warnings (unassigned movements) are ALWAYS separate. */
+/**
+ * Read models of the liquidity module (EF-08, EF-09). completeness is COMPLETE only when no limitation applies; otherwise PARTIAL and limitations lists the concrete codes
+ * (ACCOUNT_NOT_INITIALIZED, UNASSIGNED_MOVEMENTS, UNDATED_FINANCING_MOVEMENTS, UNRESOLVED_CASH_REFERENCE, COVERAGE_BEFORE_OPENING) with counts and amounts.
+ * structuralWarnings no longer carries the EF-08 "pending EF-09" notice (loans, money lent and collections are integrated); it is kept (empty) for compatibility.
+ * Data warnings (unassigned movements) stay separate.
+ */
 public final class LiquidityViews {
 
     private LiquidityViews() {
@@ -38,7 +43,7 @@ public final class LiquidityViews {
     public record BalanceView(Long financialAccountId, String name, String kind, String accountClass, LocalDate asOf, LocalDate balanceDate, BigDecimal openingAmount,
                               BigDecimal inflows, BigDecimal outflows, BigDecimal transfersIn, BigDecimal transfersOut, BigDecimal charges, BigDecimal payments,
                               BigDecimal computedBalance, String status, String completeness, List<Warning> structuralWarnings, List<Warning> dataWarnings,
-                              UnassignedView unassigned) {
+                              UnassignedView unassigned, List<Warning> limitations, BigDecimal loanProceeds, BigDecimal moneyLent, BigDecimal collections) {
     }
 
     public record LedgerEntry(LocalDate date, String sourceType, Long sourceId, String description, BigDecimal signedAmount, BigDecimal runningBalance, Long paymentMethodId) {
@@ -59,7 +64,20 @@ public final class LiquidityViews {
     public record LiquidityView(LocalDate asOf, PeriodInfo period, String view, Long participantId, List<AccountLine> liquid, BigDecimal liquidTotal, List<OwnerTotal> byOwner,
                                 List<AccountLine> household, BigDecimal householdTotal, List<AccountLine> cardLiabilities, BigDecimal liabilityTotal,
                                 BigDecimal financialNetPosition, UnassignedView unassigned, UnassignedView unassignedCardCharges, String completeness,
-                                List<Warning> structuralWarnings, List<Warning> dataWarnings) {
+                                List<Warning> structuralWarnings, List<Warning> dataWarnings, List<Warning> limitations, BigDecimal liquidNetPosition) {
+        /**
+         * EF-08 compatibility. {@code financialNetPosition} here is ONLY liquidity minus card liabilities (same number as {@code liquidNetPosition}); it is NOT the
+         * financial net worth of {@code /analytics/financial-position}, which also adds receivables and subtracts debts. Prefer {@code liquidNetPosition}.
+         */
+        @io.swagger.v3.oas.annotations.media.Schema(description = "DEPRECATED alias of liquidNetPosition (liquidity - card liabilities). NOT the financial net worth of /analytics/financial-position (that one adds receivables and subtracts debts).", deprecated = true)
+        public BigDecimal financialNetPosition() {
+            return financialNetPosition;
+        }
+
+        @io.swagger.v3.oas.annotations.media.Schema(description = "Liquid total minus card liabilities (liquidTotal - liabilityTotal). Reconciles with /analytics/financial-position through reconciliationToLiquidity.")
+        public BigDecimal liquidNetPosition() {
+            return liquidNetPosition;
+        }
     }
 
     public record UnassignedMovement(LocalDate date, String domain, String sourceType, Long sourceId, String description, BigDecimal signedAmount, Long paymentMethodId) {
@@ -76,7 +94,7 @@ public final class LiquidityViews {
 
     public record DataQualityView(LocalDate asOf, LocalDate cutoffDate, String completeness, List<Warning> structuralWarnings, UnassignedView unassigned,
                                   List<UnassignedMovement> unassignedMovements, List<UnlinkedMethod> unlinkedPaymentMethods, IncomesWithoutDestination incomesWithoutDestination,
-                                  List<PossibleWithdrawal> possibleWithdrawalsRegisteredAsExpense) {
+                                  List<PossibleWithdrawal> possibleWithdrawalsRegisteredAsExpense, List<Warning> limitations) {
     }
 
     public record TransferView(Long id, Long fromFinancialAccountId, Long toFinancialAccountId, BigDecimal amount, LocalDate transferDate, String transferKind,
@@ -88,11 +106,12 @@ public final class LiquidityViews {
 
     public record ReconciliationPreviewView(Long financialAccountId, LocalDate asOfDate, BigDecimal declaredBalance, BigDecimal computedBalance, BigDecimal difference,
                                             long unassignedCount, BigDecimal unassignedAmount, BigDecimal differenceAfterUnassigned, String status, String completeness,
-                                            List<Warning> structuralWarnings, List<Warning> dataWarnings, String movementsHash, String planHash) {
+                                            List<Warning> structuralWarnings, List<Warning> dataWarnings, String movementsHash, String planHash, List<Warning> limitations) {
     }
 
     public record ReconciliationView(Long id, Long financialAccountId, LocalDate asOfDate, BigDecimal declaredBalance, BigDecimal computedBalance, BigDecimal difference,
                                      long unassignedCount, BigDecimal unassignedAmount, BigDecimal differenceAfterUnassigned, String status, String causeCode, String note,
-                                     String completeness, List<Warning> structuralWarnings, List<Warning> dataWarnings, boolean stale, Instant createdAt, boolean replayed) {
+                                     String completeness, List<Warning> structuralWarnings, List<Warning> dataWarnings, boolean stale, Instant createdAt, boolean replayed,
+                                     List<Warning> limitations) {
     }
 }

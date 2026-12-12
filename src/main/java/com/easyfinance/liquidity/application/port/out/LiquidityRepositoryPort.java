@@ -105,10 +105,21 @@ public interface LiquidityRepositoryPort {
     /** Ledger of the account in (opening, to] with a running balance from the opening amount, filtered to [from, to] and paginated. */
     LedgerSlice ledger(long accountId, long financialAccountId, String domain, BigDecimal openingAmount, LocalDate afterExclusive, LocalDate from, LocalDate to, int page, int size);
 
-    record PendingEf09(long debtCapitalMovements, long receivableCashMovements) {
+    /** Unassigned movements (no financial account) grouped by source type, for the completeness limitations. domain: LIQUIDITY or CARD. */
+    record UnassignedGroup(String sourceType, long count, BigDecimal net) {
     }
 
-    PendingEf09 pendingEf09(long accountId, LocalDate afterExclusive, LocalDate toInclusive);
+    List<UnassignedGroup> unassignedBySource(long accountId, String domain, LocalDate afterExclusive, LocalDate toInclusive);
+
+    /**
+     * Financing / lending movements the balances cannot place (EF-09 completeness). undated: capital movements of debts WITHOUT cash effect and without a declared reason
+     * that may belong after the cutoff (dated after it, or an additional disbursement without any date); unresolvedReferences: movements that declare "already recorded
+     * elsewhere" whose referenced expense / income does not exist or is not ACTIVE (dated after the cutoff).
+     */
+    record FinancingGaps(long undatedCount, BigDecimal undatedAmount, long unresolvedReferenceCount, BigDecimal unresolvedReferenceAmount) {
+    }
+
+    FinancingGaps financingGaps(long accountId, LocalDate afterExclusive, LocalDate toInclusive);
 
     // ------------------------------------------------------------------------------------------------ data quality
     record UnlinkedMethodRow(long id, String name, String type) {
@@ -145,12 +156,12 @@ public interface LiquidityRepositoryPort {
 
     // ------------------------------------------------------------------------------------------------ reconciliations
     record ReconRow(long id, long financialAccountId, LocalDate asOf, BigDecimal declared, BigDecimal computed, BigDecimal difference, long unassignedCount, BigDecimal unassignedAmount,
-                    String movementsHash, String planHash, String completeness, String structuralJson, String dataJson, String status, String causeCode, String note,
+                    String movementsHash, String planHash, String completeness, String structuralJson, String dataJson, String limitationsJson, String status, String causeCode, String note,
                     Instant createdAt, String requestHash) {
     }
 
     ReconRow insertReconciliation(long accountId, long financialAccountId, LocalDate asOf, BigDecimal declared, BigDecimal computed, long unassignedCount, BigDecimal unassignedAmount,
-                                  String movementsHash, String planHash, String completeness, String structuralJson, String dataJson, String status, String key, String requestHash, Long by);
+                                  String movementsHash, String planHash, String completeness, String structuralJson, String dataJson, String limitationsJson, String status, String key, String requestHash, Long by);
 
     Optional<ReconRow> findReconciliation(long accountId, long financialAccountId, long id);
 

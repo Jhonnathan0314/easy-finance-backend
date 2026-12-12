@@ -44,6 +44,9 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     private final ExpenseReconciliationPort expenseReconciliationPort;
     private final DebtResponseAssembler debtResponseAssembler;
     private final InterestOnlyConsistencyGuard consistencyGuard;
+    /** EF-09: MEMBERs cannot modify or cancel payments that move a financial account they do not own (same rule as EF-08 incomes). */
+    @Autowired(required = false)
+    private com.easyfinance.shared.application.FinancialAccountOwnershipPort ownership;
 
     public DebtPaymentAdjustmentUseCase(
             CurrentUserProvider currentUserProvider,
@@ -84,8 +87,11 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     @Override
     @Transactional
     public RegisterDebtPaymentResponse updateDebtPayment(UpdateDebtPaymentCommand command) {
+        com.easyfinance.accounts.application.service.AccountAccess access = authorize(command.accountId());
         Debt debt = lockDebtForAdjustment(command.accountId(), command.debtId());
         DebtPayment payment = requireAdjustablePayment(command.accountId(), command.debtId(), command.paymentId());
+        requireOwnFinancialAccount(access, payment, payment.paymentDate());
+        requireOwnFinancialAccount(access, payment, command.paymentDate());
         if (expenseReconciliationPort.findByPayment(command.accountId(), command.paymentId()).isPresent()) {
             return updateReconciledPaymentNotes(debt, payment, command);
         }
@@ -123,8 +129,10 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     @Override
     @Transactional
     public void cancelDebtPayment(Long accountId, Long debtId, Long paymentId) {
+        com.easyfinance.accounts.application.service.AccountAccess access = authorize(accountId);
         Debt debt = lockDebtForAdjustment(accountId, debtId);
         DebtPayment payment = requireAdjustablePayment(accountId, debtId, paymentId);
+        requireOwnFinancialAccount(access, payment, payment.paymentDate());
         if (expenseReconciliationPort.findByPayment(accountId, paymentId).isPresent()) {
             throw new BusinessRuleViolationException(
                     "DEBT_PAYMENT_RECONCILED_CANCEL_NOT_ALLOWED",
@@ -168,9 +176,19 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         return reverted;
     }
 
+    private com.easyfinance.accounts.application.service.AccountAccess authorize(Long accountId) {
+        return accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser().participantId());
+    }
+
+    /** Only payments with their own payment method (EF-09) move a financial account by themselves; expense-backed payments follow the expense rules. */
+    private void requireOwnFinancialAccount(com.easyfinance.accounts.application.service.AccountAccess access, DebtPayment payment, java.time.LocalDate date) {
+        if (ownership == null || payment.paymentMethodId() == null || access.membership().role() == com.easyfinance.accounts.domain.model.AccountParticipantRole.ACCOUNT_ADMIN) {
+            return;
+        }
+        ownership.requireOwnedByMember(payment.accountId(), payment.paymentMethodId(), date, access.membership().participantId(), DebtCapitalMovementUseCase.FORBIDDEN_CODE);
+    }
+
     private Debt lockDebtForAdjustment(Long accountId, Long debtId) {
-        CurrentUser currentUser = currentUser();
-        accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
         Debt debt = debtRepository.findByAccountIdAndIdForUpdate(accountId, debtId)
                 .orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
         consistencyGuard.requireConsistent(debt);
@@ -222,7 +240,9 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
                 payment.updatedAt(),
                 false,
                 payment.cashflowTreatment().name(),
-                payment.id() == null ? null : expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(com.easyfinance.expenses.application.response.ExpenseResponse::id).orElse(null)
+                payment.id() == null ? null : expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(com.easyfinance.expenses.application.response.ExpenseResponse::id).orElse(null),
+                null,
+                payment.paymentMethodId()
         );
     }
 

@@ -37,6 +37,7 @@ import com.easyfinance.expenses.domain.model.ExpenseSourceType;
 import com.easyfinance.expenses.domain.model.ExpenseStatus;
 import com.easyfinance.expenses.domain.model.ExpenseType;
 import com.easyfinance.shared.domain.Money;
+import com.easyfinance.shared.application.CashReferenceGuardPort;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
@@ -70,6 +71,13 @@ public class ExpenseManagementUseCase implements
     private final CreateInstallmentExpenseDebtPort createInstallmentExpenseDebtPort;
     private final ExpenseRepositoryPort expenseRepository;
     private final InstallmentFinancialStateService installmentFinancialStateService;
+    private CashReferenceGuardPort referenceGuard;
+
+    /** EF-09: an expense that money-lent movements reference cannot be cancelled or reduced below what is referenced. Absent in plain unit tests. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setReferenceGuard(CashReferenceGuardPort referenceGuard) {
+        this.referenceGuard = referenceGuard;
+    }
 
     public ExpenseManagementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -218,6 +226,9 @@ public class ExpenseManagementUseCase implements
         ensureSimpleExpenseLifecycleOperation(expense, "INSTALLMENT_EXPENSE_UPDATE_NOT_ALLOWED", "Installment expense update is not available in this phase.");
         ensureNotDebtPaymentOrigin(expense, "EXPENSE_DEBT_PAYMENT_UPDATE_NOT_ALLOWED", "Expense originated from a debt payment and must be managed from the associated debt.");
         ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_UPDATE_NOT_ALLOWED");
+        if (referenceGuard != null && command.amount() != null && command.amount().amount().compareTo(expense.amount().amount()) < 0) {
+            referenceGuard.requireRecordCanChange(command.accountId(), CashReferenceGuardPort.RecordKind.EXPENSE, expense.id(), command.amount().amount());
+        }
         validateCategory(command.accountId(), command.categoryId());
         validatePaymentMethod(command.accountId(), command.paymentMethodId());
         Long assignedParticipantId = command.participantId() == null
@@ -274,6 +285,9 @@ public class ExpenseManagementUseCase implements
         ensureSimpleExpenseLifecycleOperation(expense, "INSTALLMENT_EXPENSE_CANCEL_NOT_ALLOWED", "Installment expense cancellation is not available in this phase.");
         ensureNotDebtPaymentOrigin(expense, "EXPENSE_DEBT_PAYMENT_CANCEL_NOT_ALLOWED", "Expense originated from a debt payment and must be managed from the associated debt.");
         ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_CANCEL_NOT_ALLOWED");
+        if (referenceGuard != null) {
+            referenceGuard.requireRecordCanChange(accountId, CashReferenceGuardPort.RecordKind.EXPENSE, expense.id(), BigDecimal.ZERO);
+        }
         expenseRepository.save(expense.cancel());
     }
 

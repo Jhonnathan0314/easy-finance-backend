@@ -22,3 +22,7 @@ Each item is its own requirement; none was started inside EF-02.
 - Historical payroll-loan payments that may need reclassification (EF-02), not reclassified.
 - No historical reconciliation is authorized (the old mortgage candidates stay unlinked).
 - Technical debt: `easy-finance-frontend/docs/api/openapi.json` is an outdated copy (stale since EF-02), tracked independently.
+
+## Technical debt registered by EF-09 (for EF-15, not fixed)
+- **D8 - debt payments write no audit event** (pre-existing since the first debt phase; verified with `audit_events` after payments with and without payment method). Registering, editing and cancelling a debt payment (the money movement of a loan repayment) should emit functional audit events like capital movements, receivables and EF-08 operations; the EF-09 contract did not require it. Planned inside EF-15 (general audit and idempotency). Debt payments also still have no idempotency key.
+- Debt/receivable permission rule: EF-09 only mirrors the EF-08 income rule (a MEMBER cannot move financial accounts it does not own). Expense-backed debt payments still follow the expense rules; unifying "who may touch whose financial account" across expenses/transfers/debts/receivables is a candidate for EF-15.

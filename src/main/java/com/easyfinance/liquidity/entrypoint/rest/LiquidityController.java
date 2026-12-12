@@ -17,7 +17,7 @@ import java.time.LocalDate;
 @Tag(name = "Liquidity (EF-08)", description = """
         Liquidez familiar/individual (efectivo, bancos, billeteras), pasivo de tarjetas aparte y calidad de datos. Solo lectura, cualquier miembro activo. \
         asOf (<= hoy) o un periodo (periodType, year, month; saldo al fin del periodo, recortado a hoy). Los movimientos sin cuenta asignada nunca se imputan (unassigned, dataWarnings UNASSIGNED_MOVEMENTS); \
-        el aviso estructural BALANCE_PARTIAL_EF09_PENDING (completeness=PARTIAL_EF09_PENDING) es distinto. Errores: ASOF_IN_FUTURE, ASOF_AND_PERIOD_EXCLUSIVE, LIQUIDITY_VIEW_INVALID, LIQUIDITY_PARTICIPANT_INVALID.""")
+        completeness es COMPLETE solo si no hay limitaciones; si no PARTIAL con limitations[] (ACCOUNT_NOT_INITIALIZED, COVERAGE_BEFORE_OPENING, UNASSIGNED_MOVEMENTS, UNDATED_FINANCING_MOVEMENTS, UNRESOLVED_CASH_REFERENCE). Prestamos recibidos, dinero prestado y cobros (EF-09) estan integrados. Errores: ASOF_IN_FUTURE, ASOF_AND_PERIOD_EXCLUSIVE, LIQUIDITY_VIEW_INVALID, LIQUIDITY_PARTICIPANT_INVALID.""")
 @RestController
 @RequestMapping("/api/v1/accounts/{accountId}/liquidity")
 public class LiquidityController {

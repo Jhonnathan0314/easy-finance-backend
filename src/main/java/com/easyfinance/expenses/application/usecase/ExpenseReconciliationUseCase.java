@@ -24,6 +24,13 @@ public class ExpenseReconciliationUseCase implements ExpenseReconciliationPort {
     static final int MAX_CANDIDATES = 200;
 
     private final ExpenseRepositoryPort expenseRepository;
+    private com.easyfinance.shared.application.CashReferenceGuardPort referenceGuard;
+
+    /** EF-09: reconciling changes the effective amount of the expense (EF-03), so an expense that money-lent movements reference cannot be reconciled. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setReferenceGuard(com.easyfinance.shared.application.CashReferenceGuardPort referenceGuard) {
+        this.referenceGuard = referenceGuard;
+    }
 
     public ExpenseReconciliationUseCase(ExpenseRepositoryPort expenseRepository) {
         this.expenseRepository = expenseRepository;
@@ -84,6 +91,10 @@ public class ExpenseReconciliationUseCase implements ExpenseReconciliationPort {
         }
         if (debtPaymentId == null || reconciledByUserId == null) {
             throw new BusinessRuleViolationException("EXPENSE_RECONCILIATION_REQUIRED", "Reconciliation data is required.");
+        }
+        if (referenceGuard != null && referenceGuard.isReferenced(accountId, com.easyfinance.shared.application.CashReferenceGuardPort.RecordKind.EXPENSE, expenseId)) {
+            throw new com.easyfinance.shared.domain.ConflictException(com.easyfinance.shared.application.CashReferenceGuardPort.REFERENCED_CODE,
+                    "The expense is referenced by active money-lent movements; it cannot be reconciled with a debt payment. Cancel or replace those movements first.");
         }
         Expense reconciled = expense.reconcile(new ExpenseReconciliation(debtPaymentId, treatment, Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS), reconciledByUserId));
         return toResponse(expenseRepository.saveReconciliation(reconciled));

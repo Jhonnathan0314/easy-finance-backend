@@ -16,8 +16,19 @@ public record DebtCapitalMovementResponse(
         String status,
         String notes,
         Instant createdAt,
-        String idempotencyKey
+        String idempotencyKey,
+        Long paymentMethodId,
+        Long participantId,
+        String cashNoneReason,
+        Long cashReferenceIncomeId
 ) {
+    public DebtCapitalMovementResponse(
+            Long id, Long debtId, String movementType, BigDecimal amount, String currency, LocalDate movementDate,
+            String datePrecision, String cashEffect, String status, String notes, Instant createdAt, String idempotencyKey
+    ) {
+        this(id, debtId, movementType, amount, currency, movementDate, datePrecision, cashEffect, status, notes, createdAt, idempotencyKey, null, null, null, null);
+    }
+
     public DebtCapitalMovementResponse(
             Long id, Long debtId, String movementType, BigDecimal amount, String currency, LocalDate movementDate,
             String datePrecision, String cashEffect, String status, String notes, Instant createdAt

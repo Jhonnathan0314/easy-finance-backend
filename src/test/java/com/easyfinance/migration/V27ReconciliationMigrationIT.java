@@ -45,13 +45,13 @@ class V27ReconciliationMigrationIT {
         long e1 = jdbc.queryForObject(insert, Long.class, acc, cat, pm, part, "Historico", 100, "COP", LocalDate.of(2026, 5, 1), "PAID", "ACTIVE", "SIMPLE", "MANUAL");
         long e2 = jdbc.queryForObject(insert, Long.class, acc, cat, pm, part, "Pendiente", 50, "COP", LocalDate.of(2026, 5, 2), "PENDING", "ACTIVE", "SIMPLE", "MANUAL");
         String before = jdbc.queryForList("SELECT id, account_id, amount, expense_date, payment_state, status, description FROM expenses ORDER BY id").toString();
-        String paymentsBefore = jdbc.queryForList("SELECT * FROM debt_payments ORDER BY id").toString();
+        String paymentsBefore = jdbc.queryForList("SELECT to_jsonb(p) - 'payment_method_id' FROM debt_payments p ORDER BY id").toString();
 
         Flyway.configure().dataSource(ds).load().migrate();
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '27' AND success", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForList("SELECT id, account_id, amount, expense_date, payment_state, status, description FROM expenses ORDER BY id").toString()).isEqualTo(before);
-        assertThat(jdbc.queryForList("SELECT * FROM debt_payments ORDER BY id").toString()).isEqualTo(paymentsBefore);
+        assertThat(jdbc.queryForList("SELECT to_jsonb(p) - 'payment_method_id' FROM debt_payments p ORDER BY id").toString()).isEqualTo(paymentsBefore);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM expenses WHERE reconciled_debt_payment_id IS NOT NULL OR reconciliation_difference_treatment IS NOT NULL OR reconciled_at IS NOT NULL OR reconciled_by IS NOT NULL", Integer.class)).isZero();
 
         String link = "UPDATE expenses SET reconciled_debt_payment_id = ?, reconciliation_difference_treatment = ?, reconciled_at = now(), reconciled_by = ? WHERE id = ?";

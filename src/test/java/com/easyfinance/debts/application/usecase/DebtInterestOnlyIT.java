@@ -356,7 +356,7 @@ class DebtInterestOnlyIT extends InterestOnlyITSupport {
         currentUser.set(fx.partA());
         assertCode(() -> registerMovementPort.registerCapitalMovement(keyed(fx.accountId(), open.id(),
                 CapitalMovementType.ADDITIONAL_DISBURSEMENT, cop("500000"), LocalDate.of(2026, 1, 5), CapitalMovementDatePrecision.EXACT, CapitalMovementCashEffect.CASH_INFLOW, null)),
-                "CAPITAL_MOVEMENT_CASH_INFLOW_NOT_SUPPORTED");
+                "CAPITAL_MOVEMENT_CASH_NOT_READY");
         assertCode(() -> registerMovementPort.registerCapitalMovement(keyed(fx.accountId(), open.id(),
                 CapitalMovementType.INITIAL_PRINCIPAL, cop("500000"), null, null, null, null)), "CAPITAL_MOVEMENT_TYPE_INVALID");
         assertCode(() -> registerMovementPort.registerCapitalMovement(keyed(fx.accountId(), open.id(),

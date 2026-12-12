@@ -20,6 +20,7 @@ import com.easyfinance.liquidity.application.response.LiquidityViews.UnassignedV
 import com.easyfinance.liquidity.application.response.LiquidityViews.UnlinkedMethod;
 import com.easyfinance.liquidity.application.response.LiquidityViews.Warning;
 import com.easyfinance.liquidity.application.service.BalanceService;
+import com.easyfinance.liquidity.application.service.CompletenessService;
 import com.easyfinance.liquidity.application.service.LiquidityContext;
 import com.easyfinance.liquidity.domain.BalanceMath;
 import com.easyfinance.liquidity.domain.WithdrawalHeuristic;
@@ -48,12 +49,14 @@ public class LiquidityQueryUseCase implements Queries {
     private final LiquidityRepositoryPort repository;
     private final BalanceService balances;
     private final PeriodResolutionService periods;
+    private final CompletenessService completeness;
 
-    public LiquidityQueryUseCase(LiquidityContext ctx, LiquidityRepositoryPort repository, BalanceService balances, PeriodResolutionService periods) {
+    public LiquidityQueryUseCase(LiquidityContext ctx, LiquidityRepositoryPort repository, BalanceService balances, PeriodResolutionService periods, CompletenessService completeness) {
         this.ctx = ctx;
         this.repository = repository;
         this.balances = balances;
         this.periods = periods;
+        this.completeness = completeness;
     }
 
     private LocalDate requireAsOf(LocalDate asOf) {
@@ -183,11 +186,11 @@ public class LiquidityQueryUseCase implements Queries {
         LocalDate cutoff = openings.values().stream().map(OpeningRow::balanceDate).min(LocalDate::compareTo).orElse(null);
         UnassignedView unassigned = balances.unassigned(accountId, "LIQUIDITY", cutoff, asOf);
         UnassignedView unassignedCard = balances.unassigned(accountId, "CARD", cutoff, asOf);
-        List<Warning> structural = balances.structuralWarnings(accountId, cutoff, asOf);
+        var done = completeness.forAccount(accountId, asOf, null);
         List<Warning> data = new ArrayList<>(balances.dataWarnings(unassigned));
         List<OwnerTotal> owners = byOwner.entrySet().stream().map(e -> new OwnerTotal(e.getKey(), e.getValue())).toList();
         return new LiquidityView(asOf, periodInfo, view, owner, liquidLines, liquidTotal, owners, householdLines, householdTotal, cardLines, liabilityTotal,
-                liquidTotal.subtract(liabilityTotal), unassigned, unassignedCard, BalanceService.PARTIAL, structural, data);
+                liquidTotal.subtract(liabilityTotal), unassigned, unassignedCard, done.status(), List.of(), data, done.limitations(), liquidTotal.subtract(liabilityTotal));
     }
 
     private static PeriodType parse(String value) {
@@ -204,11 +207,11 @@ public class LiquidityQueryUseCase implements Queries {
         ctx.reader(accountId);
         LocalDate asOf = requireAsOf(asOfParam);
         LocalDate cutoff = repository.activeOpenings(accountId).values().stream().map(OpeningRow::balanceDate).min(LocalDate::compareTo).orElse(null);
-        List<Warning> structural = balances.structuralWarnings(accountId, cutoff, asOf);
+        var done = completeness.forAccount(accountId, asOf, null);
         List<UnlinkedMethod> unlinked = repository.unlinkedPaymentMethods(accountId).stream().map(r -> new UnlinkedMethod(r.id(), r.name(), r.type())).toList();
         if (cutoff == null) {
-            return new DataQualityView(asOf, null, BalanceService.PARTIAL, structural, new UnassignedView(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO), List.of(), unlinked,
-                    new IncomesWithoutDestination(0, BigDecimal.ZERO), List.of());
+            return new DataQualityView(asOf, null, done.status(), List.of(), new UnassignedView(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO), List.of(), unlinked,
+                    new IncomesWithoutDestination(0, BigDecimal.ZERO), List.of(), done.limitations());
         }
         UnassignedView liquid = balances.unassigned(accountId, "LIQUIDITY", cutoff, asOf);
         UnassignedView card = balances.unassigned(accountId, "CARD", cutoff, asOf);
@@ -219,6 +222,6 @@ public class LiquidityQueryUseCase implements Queries {
         List<PossibleWithdrawal> withdrawals = repository.expenseCandidates(accountId, cutoff, asOf).stream()
                 .filter(c -> WithdrawalHeuristic.looksLikeWithdrawal(c.description(), c.paymentMethodType()))
                 .map(c -> new PossibleWithdrawal(c.expenseId(), c.date(), c.amount(), c.description(), c.paymentMethodId())).limit(MAX_ROWS).toList();
-        return new DataQualityView(asOf, cutoff, BalanceService.PARTIAL, structural, all, rows, unlinked, new IncomesWithoutDestination(incomes.count(), incomes.amount()), withdrawals);
+        return new DataQualityView(asOf, cutoff, done.status(), List.of(), all, rows, unlinked, new IncomesWithoutDestination(incomes.count(), incomes.amount()), withdrawals, done.limitations());
     }
 }

@@ -3,7 +3,6 @@ package com.easyfinance.liquidity.application.service;
 import com.easyfinance.liquidity.application.port.out.LiquidityRepositoryPort;
 import com.easyfinance.liquidity.application.port.out.LiquidityRepositoryPort.FaRow;
 import com.easyfinance.liquidity.application.port.out.LiquidityRepositoryPort.OpeningRow;
-import com.easyfinance.liquidity.application.port.out.LiquidityRepositoryPort.PendingEf09;
 import com.easyfinance.liquidity.application.port.out.LiquidityRepositoryPort.UnassignedAgg;
 import com.easyfinance.liquidity.application.response.LiquidityViews.BalanceView;
 import com.easyfinance.liquidity.application.response.LiquidityViews.UnassignedView;
@@ -24,29 +23,18 @@ import java.util.Map;
 @Service
 public class BalanceService {
 
-    public static final String PARTIAL = "PARTIAL_EF09_PENDING";
-    public static final String STRUCTURAL_CODE = "BALANCE_PARTIAL_EF09_PENDING";
     public static final String UNASSIGNED_CODE = "UNASSIGNED_MOVEMENTS";
 
     private final LiquidityRepositoryPort repository;
+    private final CompletenessService completeness;
 
-    public BalanceService(LiquidityRepositoryPort repository) {
+    public BalanceService(LiquidityRepositoryPort repository, CompletenessService completeness) {
         this.repository = repository;
+        this.completeness = completeness;
     }
 
     public static String domain(FinancialAccountKind kind) {
         return kind.isLiquid() ? "LIQUIDITY" : "CARD";
-    }
-
-    /** Structural: what EF-08 does not integrate yet (loans received, receivable cash effects). It is NOT a data problem. */
-    public List<Warning> structuralWarnings(long accountId, LocalDate afterExclusive, LocalDate asOf) {
-        Map<String, Object> details = new LinkedHashMap<>();
-        if (afterExclusive != null) {
-            PendingEf09 pending = repository.pendingEf09(accountId, afterExclusive, asOf);
-            details.put("debtCapitalMovementsAfterOpening", pending.debtCapitalMovements());
-            details.put("receivableCashMovementsAfterOpening", pending.receivableCashMovements());
-        }
-        return List.of(new Warning(STRUCTURAL_CODE, "The balance does not include loans received or the cash effect of receivables (pending EF-09).", details));
     }
 
     /** Data: movements no financial account owns. Visible, excluded from every balance, never imputed. */
@@ -92,16 +80,18 @@ public class BalanceService {
     public BalanceView view(long accountId, FaRow fa, LocalDate asOf) {
         OpeningRow opening = repository.activeOpening(accountId, fa.id()).orElse(null);
         if (opening == null) {
-            return new BalanceView(fa.id(), fa.name(), fa.kind().name(), fa.kind().accountClass(), asOf, null, null, null, null, null, null, null, null, null, "NOT_INITIALIZED", PARTIAL,
-                    structuralWarnings(accountId, null, asOf), List.of(), new UnassignedView(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO));
+            var c = completeness.forFinancialAccount(accountId, fa, null, asOf);
+            return new BalanceView(fa.id(), fa.name(), fa.kind().name(), fa.kind().accountClass(), asOf, null, null, null, null, null, null, null, null, null, "NOT_INITIALIZED", c.status(),
+                    List.of(), List.of(), new UnassignedView(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO), c.limitations(), null, null, null);
         }
         Computation c = compute(accountId, fa, opening, asOf);
-        List<Warning> structural = structuralWarnings(accountId, opening.balanceDate(), asOf);
+        var done = completeness.forFinancialAccount(accountId, fa, opening, asOf);
         List<Warning> data = new ArrayList<>(dataWarnings(c.unassigned()));
         BalanceMath.Breakdown l = c.liquid();
         BalanceMath.CardBreakdown card = c.card();
         return new BalanceView(fa.id(), fa.name(), fa.kind().name(), fa.kind().accountClass(), asOf, opening.balanceDate(), opening.amount(),
                 l == null ? null : l.inflows(), l == null ? null : l.outflows(), l == null ? null : l.transfersIn(), l == null ? null : l.transfersOut(),
-                card == null ? null : card.charges(), card == null ? null : card.payments(), c.computed(), "OK", PARTIAL, structural, data, c.unassigned());
+                card == null ? null : card.charges(), card == null ? null : card.payments(), c.computed(), "OK", done.status(), List.of(), data, c.unassigned(), done.limitations(),
+                l == null ? null : l.loanProceeds(), l == null ? null : l.moneyLent(), l == null ? null : l.collections());
     }
 }

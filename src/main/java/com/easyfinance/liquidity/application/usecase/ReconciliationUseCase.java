@@ -12,6 +12,7 @@ import com.easyfinance.liquidity.application.response.LiquidityViews.Reconciliat
 import com.easyfinance.liquidity.application.response.LiquidityViews.UnassignedView;
 import com.easyfinance.liquidity.application.response.LiquidityViews.Warning;
 import com.easyfinance.liquidity.application.service.BalanceService;
+import com.easyfinance.liquidity.application.service.CompletenessService;
 import com.easyfinance.liquidity.application.service.LiquidityContext;
 import com.easyfinance.liquidity.domain.ReconciliationRules;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
@@ -41,15 +42,17 @@ public class ReconciliationUseCase implements Reconciliations {
     private final LiquidityContext ctx;
     private final LiquidityRepositoryPort repository;
     private final BalanceService balances;
+    private final CompletenessService completeness;
 
-    public ReconciliationUseCase(LiquidityContext ctx, LiquidityRepositoryPort repository, BalanceService balances) {
+    public ReconciliationUseCase(LiquidityContext ctx, LiquidityRepositoryPort repository, BalanceService balances, CompletenessService completeness) {
         this.ctx = ctx;
         this.repository = repository;
         this.balances = balances;
+        this.completeness = completeness;
     }
 
-    private record Computed(FaRow fa, OpeningRow opening, LocalDate asOf, BigDecimal declared, BigDecimal computed, UnassignedView unassigned, List<Warning> structural, List<Warning> data,
-                            String movementsHash, String planHash) {
+    private record Computed(FaRow fa, OpeningRow opening, LocalDate asOf, BigDecimal declared, BigDecimal computed, UnassignedView unassigned, List<Warning> data,
+                            CompletenessService.Completeness completeness, String movementsHash, String planHash) {
         BigDecimal difference() {
             return ReconciliationRules.difference(declared, computed);
         }
@@ -72,9 +75,11 @@ public class ReconciliationUseCase implements Reconciliations {
         var c = balances.compute(accountId, fa, opening, asOfDate);
         var keys = repository.movementKeys(accountId, financialAccountId, BalanceService.domain(fa.kind()), opening.balanceDate(), asOfDate);
         String movementsHash = ReconciliationRules.movementsHash(opening.id(), opening.balanceDate(), opening.amount(), asOfDate, keys, c.unassigned().count(), c.unassigned().amount());
-        String planHash = ReconciliationRules.planHash(accountId, financialAccountId, asOfDate, declared, c.computed(), movementsHash);
-        return new Computed(fa, opening, asOfDate, declared, c.computed(), c.unassigned(), balances.structuralWarnings(accountId, opening.balanceDate(), asOfDate),
-                balances.dataWarnings(c.unassigned()), movementsHash, planHash);
+        // the completeness is part of the plan: if a limitation appears or disappears between the preview and the creation, the preview is stale
+        var done = completeness.forFinancialAccount(accountId, fa, opening, asOfDate);
+        String fingerprint = done.status() + done.limitations().stream().map(w -> w.code() + "=" + w.details()).toList();
+        String planHash = ReconciliationRules.planHash(accountId, financialAccountId, asOfDate, declared, c.computed(), movementsHash + "|" + ReconciliationRules.sha256(fingerprint));
+        return new Computed(fa, opening, asOfDate, declared, c.computed(), c.unassigned(), balances.dataWarnings(c.unassigned()), done, movementsHash, planHash);
     }
 
     @Override
@@ -84,8 +89,8 @@ public class ReconciliationUseCase implements Reconciliations {
         Computed c = compute(accountId, financialAccountId, input.asOfDate(), input.declaredBalance());
         BigDecimal diff = c.difference();
         return new ReconciliationPreviewView(financialAccountId, c.asOf(), c.declared(), c.computed(), diff, c.unassigned().count(), c.unassigned().amount(),
-                ReconciliationRules.differenceAfterUnassigned(diff, c.unassigned().amount()), ReconciliationRules.statusFor(diff), BalanceService.PARTIAL, c.structural(), c.data(),
-                c.movementsHash(), c.planHash());
+                ReconciliationRules.differenceAfterUnassigned(diff, c.unassigned().amount()), ReconciliationRules.statusFor(diff), c.completeness().status(), List.of(), c.data(),
+                c.movementsHash(), c.planHash(), c.completeness().limitations());
     }
 
     @Override
@@ -114,9 +119,9 @@ public class ReconciliationUseCase implements Reconciliations {
             throw new ConflictException("RECONCILIATION_PREVIEW_STALE", "The movements or balances changed since the preview; request a new preview.");
         }
         ReconRow created = repository.insertReconciliation(accountId, financialAccountId, c.asOf(), c.declared(), c.computed(), c.unassigned().count(), c.unassigned().amount(), c.movementsHash(),
-                c.planHash(), BalanceService.PARTIAL, json(c.structural()), json(c.data()), ReconciliationRules.statusFor(c.difference()), key, requestHash, user.userId());
+                c.planHash(), c.completeness().status(), "[]", json(c.data()), json(c.completeness().limitations()), ReconciliationRules.statusFor(c.difference()), key, requestHash, user.userId());
         ctx.audit("BALANCE_RECONCILIATION_CREATED", "BALANCE_RECONCILIATION", created.id(), accountId,
-                map("financialAccountId", financialAccountId, "asOfDate", c.asOf(), "completeness", BalanceService.PARTIAL, "unassignedCount", c.unassigned().count()),
+                map("financialAccountId", financialAccountId, "asOfDate", c.asOf(), "completeness", c.completeness().status(), "limitations", c.completeness().limitations().stream().map(Warning::code).toList(), "unassignedCount", c.unassigned().count()),
                 null, map("declaredBalance", c.declared(), "computedBalance", c.computed(), "difference", c.difference(), "status", created.status()));
         return view(accountId, created, false);
     }
@@ -200,7 +205,7 @@ public class ReconciliationUseCase implements Reconciliations {
     private ReconciliationView view(Long accountId, ReconRow r, boolean replayed) {
         return new ReconciliationView(r.id(), r.financialAccountId(), r.asOf(), r.declared(), r.computed(), r.difference(), r.unassignedCount(), r.unassignedAmount(),
                 ReconciliationRules.differenceAfterUnassigned(r.difference(), r.unassignedAmount()), r.status(), r.causeCode(), r.note(), r.completeness(),
-                warnings(r.structuralJson()), warnings(r.dataJson()), stale(accountId, r), r.createdAt(), replayed);
+                warnings(r.structuralJson()), warnings(r.dataJson()), stale(accountId, r), r.createdAt(), replayed, warnings(r.limitationsJson()));
     }
 
     private static String json(List<Warning> warnings) {

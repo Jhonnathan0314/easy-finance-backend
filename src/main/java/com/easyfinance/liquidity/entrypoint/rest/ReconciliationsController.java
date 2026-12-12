@@ -24,7 +24,7 @@ import java.util.List;
 
 @Tag(name = "Balance reconciliation (EF-08)", description = """
         Conciliacion saldo declarado vs calculado de una cuenta financiera. Solo ADMIN (lectura del historial: miembros). SIN ajustes automaticos. preview (solo lectura) devuelve calculado, diferencia, \
-        unassignedAmount aparte (differenceAfterUnassigned), structuralWarnings (BALANCE_PARTIAL_EF09_PENDING) y dataWarnings (UNASSIGNED_MOVEMENTS) separados y planHash. \
+        unassignedAmount aparte (differenceAfterUnassigned), completeness (COMPLETE|PARTIAL) con limitations[] persistidas (EF-09), dataWarnings (UNASSIGNED_MOVEMENTS) y planHash. \
         POST /reconciliations {asOfDate, declaredBalance, idempotencyKey, planHash}: 201, replay 200, 409 RECONCILIATION_PREVIEW_STALE si cambiaron los movimientos, 409 IDEMPOTENCY_KEY_REUSED. \
         Estados MATCHED, DIFFERENCE_OPEN, DIFFERENCE_EXPLAINED, CANCELLED; causeCode: UNREGISTERED_MOVEMENT, TIMING, BANK_FEE, PENDING_EF09, DATA_ERROR, OTHER. stale=true si cambiaron los movimientos desde la conciliacion.""")
 @RestController
