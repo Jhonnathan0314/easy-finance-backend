@@ -275,10 +275,12 @@ public class ExpenseManagementUseCase implements
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
         Expense expense = findExpenseForUpdate(command.accountId(), command.expenseId());
+        ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_UPDATE_NOT_ALLOWED");
+        var claim = claim(IdempotentOperation.UPDATE_EXPENSE, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) return toResponse(findExpense(command.accountId(), claim.resourceId()));
         expense.ensureActive();
         ensureSimpleExpenseLifecycleOperation(expense, "INSTALLMENT_EXPENSE_UPDATE_NOT_ALLOWED", "Installment expense update is not available in this phase.");
         ensureNotDebtPaymentOrigin(expense, "EXPENSE_DEBT_PAYMENT_UPDATE_NOT_ALLOWED", "Expense originated from a debt payment and must be managed from the associated debt.");
-        ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_UPDATE_NOT_ALLOWED");
         if (referenceGuard != null && command.amount() != null && command.amount().amount().compareTo(expense.amount().amount()) < 0) {
             referenceGuard.requireRecordCanChange(command.accountId(), CashReferenceGuardPort.RecordKind.EXPENSE, expense.id(), command.amount().amount());
         }
@@ -299,8 +301,6 @@ public class ExpenseManagementUseCase implements
         }
         validateCategory(command.accountId(), command.categoryId());
         validatePaymentMethod(command.accountId(), command.paymentMethodId());
-        var claim = claim(IdempotentOperation.UPDATE_EXPENSE, command, command.accountId(), currentUser);
-        if (claim != null && claim.replay()) return toResponse(findExpense(command.accountId(), claim.resourceId()));
         Long assignedParticipantId = command.participantId() == null
                 ? expense.participantId()
                 : assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
@@ -324,13 +324,13 @@ public class ExpenseManagementUseCase implements
     public ExpenseResponse duplicateExpense(DuplicateExpenseCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        Expense source = findExpenseForUpdate(command.accountId(), command.expenseId());
+        ensureCanMutate(source, access, currentUser.participantId(), "EXPENSE_DUPLICATE_NOT_ALLOWED");
         var claim = claim(IdempotentOperation.DUPLICATE_EXPENSE, command, command.accountId(), currentUser);
         if (claim != null && claim.replay()) {
             return toResponse(expenseRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
                     .orElseThrow(() -> new IllegalStateException("Idempotent duplicated expense resource is missing.")));
         }
-        Expense source = findExpenseForUpdate(command.accountId(), command.expenseId());
-        ensureCanMutate(source, access, currentUser.participantId(), "EXPENSE_DUPLICATE_NOT_ALLOWED");
         source.ensureNotReconciled("EXPENSE_RECONCILED_DUPLICATE_NOT_ALLOWED", "A reconciled expense cannot be duplicated. Unlink the reconciliation first.");
         if (source.status() != ExpenseStatus.ACTIVE) {
             throw new BusinessRuleViolationException("EXPENSE_DUPLICATE_NOT_ALLOWED", "Only active expenses can be duplicated.");
@@ -361,13 +361,13 @@ public class ExpenseManagementUseCase implements
     public void cancelExpense(Long accountId, Long expenseId) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
+        Expense expense = findExpenseForUpdate(accountId, expenseId);
+        ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_CANCEL_NOT_ALLOWED");
         var claim = claim(IdempotentOperation.CANCEL_EXPENSE, Map.of("accountId", accountId, "expenseId", expenseId), accountId, currentUser);
         if (claim != null && claim.replay()) return;
-        Expense expense = findExpenseForUpdate(accountId, expenseId);
         expense.ensureActive();
         ensureSimpleExpenseLifecycleOperation(expense, "INSTALLMENT_EXPENSE_CANCEL_NOT_ALLOWED", "Installment expense cancellation is not available in this phase.");
         ensureNotDebtPaymentOrigin(expense, "EXPENSE_DEBT_PAYMENT_CANCEL_NOT_ALLOWED", "Expense originated from a debt payment and must be managed from the associated debt.");
-        ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_CANCEL_NOT_ALLOWED");
         if (referenceGuard != null) {
             referenceGuard.requireRecordCanChange(accountId, CashReferenceGuardPort.RecordKind.EXPENSE, expense.id(), BigDecimal.ZERO);
         }

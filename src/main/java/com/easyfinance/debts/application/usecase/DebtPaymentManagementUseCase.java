@@ -130,6 +130,7 @@ public class DebtPaymentManagementUseCase implements
         if (claim != null && claim.replay()) {
             DebtPayment replayed = paymentRepository.findByAccountIdAndDebtIdAndId(command.accountId(), command.debtId(), claim.resourceId())
                     .orElseThrow(() -> new IllegalStateException("Idempotent debt payment resource is missing."));
+            requireOwnFinancialAccount(access, replayed, replayed.paymentDate());
             Debt replayedDebt = debtRepository.findByAccountIdAndId(command.accountId(), command.debtId())
                     .orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
             return new RegisterDebtPaymentResponse(toPaymentResponse(replayed), toDebtResponse(replayedDebt));
@@ -299,6 +300,15 @@ public class DebtPaymentManagementUseCase implements
             return;
         }
         ownership.requireOwnedByMember(command.accountId(), command.paymentMethodId(), command.paymentDate(), access.membership().participantId(), DebtCapitalMovementUseCase.FORBIDDEN_CODE);
+    }
+
+    private void requireOwnFinancialAccount(AccountAccess access, DebtPayment payment, java.time.LocalDate date) {
+        if (ownership == null || payment.paymentMethodId() == null
+                || access.membership().role() == com.easyfinance.accounts.domain.model.AccountParticipantRole.ACCOUNT_ADMIN) {
+            return;
+        }
+        ownership.requireOwnedByMember(payment.accountId(), payment.paymentMethodId(), date,
+                access.membership().participantId(), DebtCapitalMovementUseCase.FORBIDDEN_CODE);
     }
 
     private static void validateAssociatedExpenseRequest(RegisterDebtPaymentCommand command) {

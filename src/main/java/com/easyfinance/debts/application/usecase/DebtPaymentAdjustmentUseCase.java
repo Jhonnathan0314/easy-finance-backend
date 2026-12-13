@@ -104,6 +104,7 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         if (claim != null && claim.replay()) {
             DebtPayment replayed = paymentRepository.findByAccountIdAndDebtIdAndId(command.accountId(), command.debtId(), claim.resourceId())
                     .orElseThrow(() -> new IllegalStateException("Idempotent debt payment resource is missing."));
+            requireOwnFinancialAccount(access, replayed, replayed.paymentDate());
             Debt debt = debtRepository.findByAccountIdAndId(command.accountId(), command.debtId()).orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
             return new RegisterDebtPaymentResponse(toPaymentResponse(replayed), toDebtResponse(debt));
         }
@@ -153,7 +154,12 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     public void cancelDebtPayment(Long accountId, Long debtId, Long paymentId) {
         com.easyfinance.accounts.application.service.AccountAccess access = authorize(accountId);
         var claim = claim(IdempotentOperation.CANCEL_DEBT_PAYMENT, Map.of("accountId", accountId, "debtId", debtId, "paymentId", paymentId), accountId);
-        if (claim != null && claim.replay()) return;
+        if (claim != null && claim.replay()) {
+            DebtPayment replayed = paymentRepository.findByAccountIdAndDebtIdAndId(accountId, debtId, claim.resourceId())
+                    .orElseThrow(() -> new IllegalStateException("Idempotent debt payment resource is missing."));
+            requireOwnFinancialAccount(access, replayed, replayed.paymentDate());
+            return;
+        }
         Debt debt = lockDebtForAdjustment(accountId, debtId);
         DebtPayment payment = requireAdjustablePayment(accountId, debtId, paymentId);
         requireOwnFinancialAccount(access, payment, payment.paymentDate());

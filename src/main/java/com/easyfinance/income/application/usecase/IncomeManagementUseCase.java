@@ -183,8 +183,10 @@ public class IncomeManagementUseCase implements
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
         Income income = findIncome(command.accountId(), command.incomeId());
-        income.ensureActive();
         ensureCanMutate(income, access, currentUser.participantId(), "INCOME_UPDATE_NOT_ALLOWED");
+        var claim = claim(IdempotentOperation.UPDATE_INCOME, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) return toResponse(findIncome(command.accountId(), claim.resourceId()));
+        income.ensureActive();
         if (referenceGuard != null && command.amount() != null && command.amount().amount().compareTo(income.amount().amount()) < 0) {
             referenceGuard.requireRecordCanChange(command.accountId(), CashReferenceGuardPort.RecordKind.INCOME, income.id(), command.amount().amount());
         }
@@ -203,8 +205,6 @@ public class IncomeManagementUseCase implements
             // EF-08: a new destination, or a moved date, must stay after the opening day of the destination (untouched destinations are not re-validated)
             destinationPort.validate(command.accountId(), updated.financialAccountId(), updated.incomeDate(), command.financialAccountId() != null ? memberOwnerOrNull(access) : null);
         }
-        var claim = claim(IdempotentOperation.UPDATE_INCOME, command, command.accountId(), currentUser);
-        if (claim != null && claim.replay()) return toResponse(findIncome(command.accountId(), claim.resourceId()));
         Income saved = incomeRepository.save(updated);
         recordAudit("INCOME_UPDATED", saved, income, saved, currentUser);
         complete(claim, ResourceType.INCOME, saved.id());
@@ -216,13 +216,13 @@ public class IncomeManagementUseCase implements
     public IncomeResponse duplicateIncome(DuplicateIncomeCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        Income source = findIncome(command.accountId(), command.incomeId());
+        ensureCanMutate(source, access, currentUser.participantId(), "INCOME_DUPLICATE_NOT_ALLOWED");
         var claim = claim(IdempotentOperation.DUPLICATE_INCOME, command, command.accountId(), currentUser);
         if (claim != null && claim.replay()) {
             return toResponse(incomeRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
                     .orElseThrow(() -> new IllegalStateException("Idempotent duplicated income resource is missing.")));
         }
-        Income source = findIncome(command.accountId(), command.incomeId());
-        ensureCanMutate(source, access, currentUser.participantId(), "INCOME_DUPLICATE_NOT_ALLOWED");
         if (source.status() != IncomeStatus.ACTIVE) {
             throw new BusinessRuleViolationException("INCOME_DUPLICATE_NOT_ALLOWED", "Only active incomes can be duplicated.");
         }
@@ -249,11 +249,11 @@ public class IncomeManagementUseCase implements
     public void cancelIncome(Long accountId, Long incomeId) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
+        Income income = findIncome(accountId, incomeId);
+        ensureCanMutate(income, access, currentUser.participantId(), "INCOME_CANCEL_NOT_ALLOWED");
         var claim = claim(IdempotentOperation.CANCEL_INCOME, Map.of("accountId", accountId, "incomeId", incomeId), accountId, currentUser);
         if (claim != null && claim.replay()) return;
-        Income income = findIncome(accountId, incomeId);
         income.ensureActive();
-        ensureCanMutate(income, access, currentUser.participantId(), "INCOME_CANCEL_NOT_ALLOWED");
         if (referenceGuard != null) {
             referenceGuard.requireRecordCanChange(accountId, CashReferenceGuardPort.RecordKind.INCOME, income.id(), java.math.BigDecimal.ZERO);
         }
