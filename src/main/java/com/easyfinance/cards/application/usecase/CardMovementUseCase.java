@@ -125,7 +125,7 @@ public class CardMovementUseCase {
         if (needsExpense) {
             CardExpense expense = repository.cardExpense(accountId, c.expenseId(), true).orElseThrow(
                     () -> new BusinessRuleViolationException("CARD_EXPENSE_INVALID", "The expense does not exist or is not paid with a credit card."));
-            if (expense.resolvedFinancialAccountId() == null || expense.resolvedFinancialAccountId() != financialAccountId) {
+            if (expense.resolvedFinancialAccountId() == null || !expense.resolvedFinancialAccountId().equals(financialAccountId)) {
                 throw new BusinessRuleViolationException("CARD_EXPENSE_INVALID", "The expense is not charged to this card.");
             }
             expenseId = expense.id();
