@@ -58,6 +58,13 @@ public class IncomeManagementUseCase implements
     private final PeriodResolutionService periodResolution;
     private final IncomeDestinationPort destinationPort;
     private CashReferenceGuardPort referenceGuard;
+    private com.easyfinance.shared.application.AssetReferenceGuardPort assetGuard;
+
+    /** EF-12: an income that an active asset disposal references (sale proceeds) cannot be cancelled or edited in amount or date. Absent in plain unit tests. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAssetGuard(com.easyfinance.shared.application.AssetReferenceGuardPort assetGuard) {
+        this.assetGuard = assetGuard;
+    }
 
     /** EF-09: an income that loan / collection movements reference cannot be cancelled or reduced below what is referenced. Absent in plain unit tests. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -163,6 +170,9 @@ public class IncomeManagementUseCase implements
         if (referenceGuard != null && command.amount() != null && command.amount().amount().compareTo(income.amount().amount()) < 0) {
             referenceGuard.requireRecordCanChange(command.accountId(), CashReferenceGuardPort.RecordKind.INCOME, income.id(), command.amount().amount());
         }
+        if (assetGuard != null) {
+            assetGuard.requireIncomeUnchanged(command.accountId(), income.id(), command.amount() == null ? null : command.amount().amount(), command.incomeDate());
+        }
         validateCategory(command.accountId(), command.categoryId());
         Long assignedParticipantId = command.participantId() == null
                 ? income.participantId()
@@ -213,6 +223,9 @@ public class IncomeManagementUseCase implements
         ensureCanMutate(income, access, currentUser.participantId(), "INCOME_CANCEL_NOT_ALLOWED");
         if (referenceGuard != null) {
             referenceGuard.requireRecordCanChange(accountId, CashReferenceGuardPort.RecordKind.INCOME, income.id(), java.math.BigDecimal.ZERO);
+        }
+        if (assetGuard != null) {
+            assetGuard.requireIncomeNotReferenced(accountId, income.id());
         }
         incomeRepository.save(income.cancel());
     }

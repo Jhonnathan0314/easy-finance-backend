@@ -94,4 +94,45 @@ class FlowsMathTest {
         assertThat(b.collections()).isEqualByComparingTo("120");
         assertThat(b.inflows()).isEqualByComparingTo("10");
     }
+
+    @Test
+    void assetOverlayMovesConsumptionAndIncomeOutOfTheirClassesWithoutChangingTheFinancialNetWorthNorTheMoney() {
+        // salary 1.000.000 (of which 700.000 was a sale of an asset, reclassified), an expense 300.000 of which 250.000 was capitalized as improvement
+        List<EventAgg> rows = List.of(
+                ev("INCOME", "OPERATING", "OPERATING_INCOME", "OPERATING", true, "C", 1_000_000, 0, 0, 1_000_000, 0, 0, 0, 1_000_000),
+                ev("ASSET_DISPOSAL_INCOME", "RECLASSIFIED", "OPERATING_INCOME", "OPERATING", true, "C", -700_000, 0, 0, -700_000, 0, 0, 0, -700_000),
+                ev("ASSET_DISPOSAL_INCOME", "PROCEEDS", "ASSET_DISPOSAL_PROCEEDS", "DISINVESTMENT", true, "C", 700_000, 0, 0, 700_000, 0, 0, 0, 700_000),
+                ev("EXPENSE", "CONSUMPTION", "CONSUMPTION", "OPERATING", true, "C", 300_000, 300_000, 0, -300_000, 0, 0, 0, -300_000),
+                ev("ASSET_CAPITALIZATION", "CONSUMPTION_REVERSAL", "CONSUMPTION", "NONE", true, "V", -250_000, -250_000, 0, 0, 0, 0, 0, 250_000),
+                ev("ASSET_CAPITALIZATION", "IMPROVEMENT", "ASSET_IMPROVEMENT", "NONE", false, "V", 250_000, 0, 0, 0, 0, 0, 0, -250_000));
+        var t = FlowsMath.totals(rows, true);
+        assertThat(t.income().operating()).isEqualByComparingTo("300000");                       // the sale is not operating income any more
+        assertThat(t.consumption().total()).isEqualByComparingTo("50000");                       // the improvement is not consumption
+        assertThat(t.byFlows().capitalizedInvestment()).isEqualByComparingTo("250000");
+        assertThat(t.byFlows().assetDisposalProceeds()).isEqualByComparingTo("700000");
+        // the financial net worth is what it was without the overlay: 1.000.000 - 300.000
+        assertThat(t.byFlows().total()).isEqualByComparingTo("700000");
+        assertThat(t.netWorthColumn()).isEqualByComparingTo(t.byFlows().total());
+        assertThat(t.composition()).isEqualByComparingTo("0");
+        // money: the reclassification of the proceeds is not an outflow, the inflows fall by it and the net liquidity is the same
+        assertThat(t.cash().operating().inflows()).isEqualByComparingTo("300000");
+        assertThat(t.cash().operating().outflows()).isEqualByComparingTo("300000");
+        assertThat(t.cash().assetDisposalProceeds()).isEqualByComparingTo("700000");
+        assertThat(t.cash().netLiquidityChange()).isEqualByComparingTo("700000");
+        var bridge = FlowsMath.bridge(rows);
+        assertThat(bridge).extracting(l -> l.code()).contains("ASSET_CAPITALIZED");
+        assertThat(bridge.stream().filter(l -> l.code().equals("ASSET_CAPITALIZED")).findFirst().orElseThrow().amount()).isEqualByComparingTo("-250000");
+        assertThat(bridge.get(bridge.size() - 1).amount()).isEqualByComparingTo(t.consumption().total());
+    }
+
+    @Test
+    void withoutOverlayRowsTheNewFieldsAreZeroAndTheBridgeHasNoAssetLine() {
+        List<EventAgg> rows = List.of(ev("INCOME", "OPERATING", "OPERATING_INCOME", "OPERATING", true, "C", 100, 0, 0, 100, 0, 0, 0, 100),
+                ev("EXPENSE", "CONSUMPTION", "CONSUMPTION", "OPERATING", true, "C", 40, 40, 0, -40, 0, 0, 0, -40));
+        var t = FlowsMath.totals(rows, true);
+        assertThat(t.byFlows().capitalizedInvestment()).isEqualByComparingTo("0");
+        assertThat(t.byFlows().assetDisposalProceeds()).isEqualByComparingTo("0");
+        assertThat(t.byFlows().total()).isEqualByComparingTo("60");
+        assertThat(FlowsMath.bridge(rows)).extracting(l -> l.code()).doesNotContain("ASSET_CAPITALIZED");
+    }
 }

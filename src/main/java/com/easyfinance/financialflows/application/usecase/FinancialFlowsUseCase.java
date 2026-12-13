@@ -44,7 +44,7 @@ public class FinancialFlowsUseCase {
     static final String NON_FINANCIAL_ASSETS = "NON_FINANCIAL_ASSETS_NOT_INCLUDED_EF12";
     static final String CONSUMPTION_ASSETS = "CONSUMPTION_MAY_INCLUDE_ASSET_ACQUISITIONS_EF12";
     private static final Set<String> CLASSES = Set.of("CONSUMPTION", "FINANCIAL_COST", "PRINCIPAL_REPAYMENT", "NON_CASH_PRINCIPAL", "LOAN_PROCEEDS", "LENDING", "LENDING_RECOVERY",
-            "OPERATING_INCOME", "FINANCIAL_INCOME", "TRANSFER", "NON_CASH_OR_UNDATED");
+            "OPERATING_INCOME", "FINANCIAL_INCOME", "TRANSFER", "NON_CASH_OR_UNDATED", "ASSET_ACQUISITION", "ASSET_IMPROVEMENT", "ASSET_DISPOSAL_PROCEEDS");
 
     private final LiquidityContext ctx;
     private final FinancialFlowsRepositoryPort repository;
@@ -52,9 +52,12 @@ public class FinancialFlowsUseCase {
     private final LiquiditySnapshotService snapshots;
     private final CompletenessService completeness;
     private final PeriodResolutionService periods;
+    private final com.easyfinance.assets.application.service.AssetValuationReader assets;
 
     public FinancialFlowsUseCase(LiquidityContext ctx, FinancialFlowsRepositoryPort repository, LiquidityRepositoryPort liquidity, LiquiditySnapshotService snapshots,
-                                 CompletenessService completeness, PeriodResolutionService periods) {
+                                 CompletenessService completeness, PeriodResolutionService periods,
+                                 com.easyfinance.assets.application.service.AssetValuationReader assets) {
+        this.assets = assets;
         this.ctx = ctx;
         this.repository = repository;
         this.liquidity = liquidity;
@@ -63,9 +66,11 @@ public class FinancialFlowsUseCase {
         this.periods = periods;
     }
 
-    private static List<Warning> structural(boolean consumption) {
+    private static List<Warning> structural(boolean consumption, boolean assetsRecognized) {
         List<Warning> out = new ArrayList<>();
-        out.add(new Warning(NON_FINANCIAL_ASSETS, "The scope is the FINANCIAL net worth: non-financial assets and liabilities (property, vehicles, others) are not included (EF-12).", Map.of("scope", SCOPE)));
+        if (!assetsRecognized) {
+            out.add(new Warning(NON_FINANCIAL_ASSETS, "The scope is the FINANCIAL net worth: non-financial assets and liabilities (property, vehicles, others) are not included (EF-12).", Map.of("scope", SCOPE)));
+        }
         if (consumption) {
             out.add(new Warning(CONSUMPTION_ASSETS, "Economic consumption may include asset acquisitions (a car, an appliance) until non-financial assets exist (EF-12).", Map.of()));
         }
@@ -129,7 +134,7 @@ public class FinancialFlowsUseCase {
         }
         Coverage coverage = new Coverage("FULL_RANGE", cutoff == null ? "NONE" : "FROM_CUTOFF", cutoff, total.financialNetWorthChange().bySnapshots() == null ? "UNAVAILABLE" : "AVAILABLE", "EXACT_DATED_CHANGES_ONLY");
         return new FinancialFlowsView(accountId, from, to, group, effectiveType.name(), SCOPE, null, items, total, coverage, FlowsMath.bridge(rows), done.status(), done.limitations(),
-                structural(total.consumption().total().signum() != 0), data);
+                structural(total.consumption().total().signum() != 0, assets.anyAsset(accountId) && com.easyfinance.assets.application.service.AssetValuationReader.anyRecognized(assets.at(accountId, to))), data);
     }
 
     /**
@@ -198,7 +203,11 @@ public class FinancialFlowsUseCase {
         PrincipalBalances p = repository.principalAt(accountId, asOf);
         var done = completeness.forAccount(accountId, asOf, null);
         BigDecimal net = s.liquidityAvailable() ? netPosition(s, p) : null;
-        PositionComponents components = new PositionComponents(s.liquidityAvailable() ? s.liquidity() : null, p.receivables(), p.debts(), s.cardAvailable() ? s.cardLiabilities() : BigDecimal.ZERO, null, null);
+        // EF-12: with registered assets the position also reports the non-financial component (recognized assets only; null otherwise, as before)
+        var assetPoints = assets.anyAsset(accountId) ? assets.at(accountId, asOf) : List.<com.easyfinance.assets.application.service.AssetValuationReader.Point>of();
+        boolean recognized = com.easyfinance.assets.application.service.AssetValuationReader.anyRecognized(assetPoints);
+        BigDecimal otherAssets = !recognized ? null : com.easyfinance.assets.application.service.AssetValuationReader.total(assetPoints);
+        PositionComponents components = new PositionComponents(s.liquidityAvailable() ? s.liquidity() : null, p.receivables(), p.debts(), s.cardAvailable() ? s.cardLiabilities() : BigDecimal.ZERO, otherAssets, null);
         LocalDate cutoff = snapshots.cutoff(accountId).orElse(null);
         BigDecimal card = s.cardAvailable() ? s.cardLiabilities() : BigDecimal.ZERO;
         var reconciliation = new com.easyfinance.financialflows.application.response.FlowViews.ReconciliationToLiquidity(
@@ -212,8 +221,9 @@ public class FinancialFlowsUseCase {
             data.add(new Warning("INACTIVE_CARD_WITH_BALANCE", s.inactiveCardIds().size() + " inactive card(s) keep a residual liability that still counts in the card liabilities.",
                     Map.of("financialAccountIds", s.inactiveCardIds(), "inactive", true)));
         }
-        return new FinancialPositionView(accountId, asOf, SCOPE, components, net, null, new PositionCoverage(s.liquidityAvailable() ? "AVAILABLE" : "UNAVAILABLE", cutoff, "EXACT_DATED_CHANGES_ONLY", "EXACT_DATED_CHANGES_ONLY"),
-                done.status(), done.limitations(), structural(false), data, reconciliation, com.easyfinance.liquidity.domain.BalanceMath.CARD_LIABILITY_BASIS);
+        BigDecimal totalNetWorth = net == null || otherAssets == null ? null : net.add(otherAssets);
+        return new FinancialPositionView(accountId, asOf, SCOPE, components, net, totalNetWorth, new PositionCoverage(s.liquidityAvailable() ? "AVAILABLE" : "UNAVAILABLE", cutoff, "EXACT_DATED_CHANGES_ONLY", "EXACT_DATED_CHANGES_ONLY"),
+                done.status(), done.limitations(), structural(false, recognized), data, reconciliation, com.easyfinance.liquidity.domain.BalanceMath.CARD_LIABILITY_BASIS);
     }
 
     @Transactional(readOnly = true)

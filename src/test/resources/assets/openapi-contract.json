@@ -1,0 +1,131 @@
+{
+  "paths" : {
+    "/api/v1/accounts/{accountId}/analytics/net-worth" : [ "get" ],
+    "/api/v1/accounts/{accountId}/analytics/net-worth/changes" : [ "get" ],
+    "/api/v1/accounts/{accountId}/assets" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/assets/capitalization-candidates" : [ "get" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}" : [ "get", "patch" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/archive" : [ "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/capitalizations" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/capitalizations/{capitalizationId}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/capitalizations/{capitalizationId}/replace" : [ "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/debt-links" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/debt-links/{linkId}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/disposals" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/disposals/{disposalId}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/ownership" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/ownership/{versionId}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/ownership/{versionId}/replace" : [ "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/reopen" : [ "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/valuations" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/valuations/{valuationId}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/assets/{assetId}/valuations/{valuationId}/replace" : [ "post" ]
+  },
+  "schemas" : {
+    "AcquisitionCost" : {
+      "properties" : [ "amount", "basis" ]
+    },
+    "AssetLine" : {
+      "properties" : [ "assetId", "attributableValue", "commercialValue", "costBasis", "equity", "improvementsSinceValuation", "investmentNotYetValued", "kind", "linkedDebtRemaining", "name", "ownershipPercent", "recognition", "stale", "valuationDate" ]
+    },
+    "AssetReasonRequest" : {
+      "properties" : [ "reason" ]
+    },
+    "AssetResult" : {
+      "properties" : [ "asset", "replayed" ]
+    },
+    "AssetStateChangeRequest" : {
+      "properties" : [ "version" ]
+    },
+    "AssetView" : {
+      "properties" : [ "accountId", "acquisitionCost", "acquisitionDate", "acquisitionDatePrecision", "attributableValue", "capitalizedImprovements", "commercialValue", "costBasis", "declaredAcquisitionCost", "equity", "id", "improvementsSinceValuation", "investmentNotYetValued", "kind", "linkedDebt", "name", "notes", "ownerParticipantId", "ownershipPercent", "recognition", "scope", "state", "version", "warnings" ]
+    },
+    "AssetsByValuation" : {
+      "properties" : [ "disposal", "ownershipAdjustment", "recognition", "revaluation", "total" ]
+    },
+    "CapitalizationCandidateView" : {
+      "properties" : [ "amount", "associated", "categoryId", "description", "effectiveAmount", "expenseDate", "expenseId", "expenseType", "participantId", "paymentMethodId", "unclassifiedAmount" ]
+    },
+    "CapitalizationRequest" : {
+      "properties" : [ "amount", "expenseId", "idempotencyKey", "reason", "treatment" ]
+    },
+    "CapitalizationResult" : {
+      "properties" : [ "asset", "capitalization", "replayed" ]
+    },
+    "CapitalizationView" : {
+      "properties" : [ "amount", "assetId", "cancelReason", "capitalizationDate", "createdAt", "expenseId", "id", "reason", "replacesCapitalizationId", "status", "treatment" ]
+    },
+    "CommercialValue" : {
+      "properties" : [ "ageMonths", "amount", "basis", "method", "stale", "valuationDate", "valuationId" ]
+    },
+    "Components" : {
+      "properties" : [ "cardLiabilities", "debtsPrincipal", "liquidity", "nonFinancialAssets", "otherLiabilities", "otherLiabilitiesBasis", "receivablesPrincipal" ]
+    },
+    "CreateAssetRequest" : {
+      "properties" : [ "acquisitionDate", "acquisitionDatePrecision", "declaredAcquisitionCost", "idempotencyKey", "kind", "name", "notes", "ownerParticipantId", "ownershipEffectiveFrom", "ownershipPercent", "scope" ]
+    },
+    "DebtLinkRequest" : {
+      "properties" : [ "debtId", "idempotencyKey" ]
+    },
+    "DebtLinkResult" : {
+      "properties" : [ "asset", "debtLink", "replayed" ]
+    },
+    "DebtLinkView" : {
+      "properties" : [ "assetId", "cancelReason", "createdAt", "debtId", "id", "status" ]
+    },
+    "DebtsPrincipal" : {
+      "properties" : [ "linked", "total", "unlinked" ]
+    },
+    "DisposalIncomeRequest" : {
+      "properties" : [ "amount", "incomeId" ]
+    },
+    "DisposalRequest" : {
+      "properties" : [ "disposalDate", "disposedPercent", "idempotencyKey", "incomes", "notes" ]
+    },
+    "DisposalResult" : {
+      "properties" : [ "asset", "disposal", "replayed" ]
+    },
+    "DisposalView" : {
+      "properties" : [ "assetId", "cancelReason", "carryingValue", "createdAt", "disposalDate", "disposedPercent", "gainLoss", "id", "incomes", "notes", "percentBefore", "proceedsAmount", "recoveryOfValue", "status", "valuationAmount", "valuationId" ]
+    },
+    "FinancialByFlows" : {
+      "properties" : [ "capitalizedInvestment", "disposalProceedsReceived", "economicConsumption", "financialIncome", "nonMonetary", "operatingIncome", "total" ]
+    },
+    "LinkedDebt" : {
+      "properties" : [ "debtId", "name", "remainingAmount" ]
+    },
+    "NetWorthChangesView" : {
+      "properties" : [ "accountId", "assetsByValuation", "bySnapshots", "completeness", "difference", "explanations", "financialByFlows", "from", "limitations", "to", "totalByFlows", "unexplained" ]
+    },
+    "NetWorthView" : {
+      "properties" : [ "accountId", "asOf", "assets", "byOwner", "completeness", "components", "dataWarnings", "financialNetPosition", "fundsReservedWithinLiquidity", "limitations", "netWorthExcludingLiquidity", "reconciliationToFinancialPosition", "scope", "structuralWarnings", "totalNetWorth" ]
+    },
+    "OwnerValue" : {
+      "properties" : [ "participantId", "value" ]
+    },
+    "OwnershipRequest" : {
+      "properties" : [ "effectiveFrom", "idempotencyKey", "percent", "reason" ]
+    },
+    "OwnershipResult" : {
+      "properties" : [ "asset", "ownership", "replayed" ]
+    },
+    "OwnershipView" : {
+      "properties" : [ "assetId", "cancelReason", "createdAt", "disposalId", "effectiveFrom", "id", "origin", "percent", "reason", "replacesVersionId", "status" ]
+    },
+    "Reconciliation" : {
+      "properties" : [ "financialNetPosition", "formula", "nonFinancialAssets", "totalNetWorth" ]
+    },
+    "UpdateAssetRequest" : {
+      "properties" : [ "acquisitionDate", "acquisitionDatePrecision", "declaredAcquisitionCost", "name", "notes", "version" ]
+    },
+    "ValuationRequest" : {
+      "properties" : [ "amount", "idempotencyKey", "method", "reason", "sourceNote", "valuationDate" ]
+    },
+    "ValuationResult" : {
+      "properties" : [ "asset", "replayed", "valuation" ]
+    },
+    "ValuationView" : {
+      "properties" : [ "amount", "assetId", "cancelReason", "createdAt", "id", "method", "replacesValuationId", "sourceNote", "status", "valuationDate" ]
+    }
+  }
+}

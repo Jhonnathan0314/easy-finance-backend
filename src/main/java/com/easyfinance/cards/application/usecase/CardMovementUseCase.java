@@ -44,6 +44,13 @@ public class CardMovementUseCase {
     private final CardAccess access;
     private final CardRepositoryPort repository;
     private final LiquidityRepositoryPort liquidity;
+    private com.easyfinance.shared.application.AssetReferenceGuardPort assetGuard;
+
+    /** EF-12: the part of an expense that an asset capitalization reclassifies cannot be refunded / classified again (one accumulated guard, both directions). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAssetGuard(com.easyfinance.shared.application.AssetReferenceGuardPort assetGuard) {
+        this.assetGuard = assetGuard;
+    }
 
     public CardMovementUseCase(LiquidityContext ctx, CardAccess access, CardRepositoryPort repository, LiquidityRepositoryPort liquidity) {
         this.ctx = ctx;
@@ -133,7 +140,7 @@ public class CardMovementUseCase {
                 if (date.isBefore(expense.date())) {
                     throw new BusinessRuleViolationException("CARD_REFUND_BEFORE_EXPENSE", "The refund date cannot be before the date of the expense (" + expense.date() + ").");
                 }
-                BigDecimal refunded = repository.refundedFor(accountId, expenseId, null);
+                BigDecimal refunded = repository.refundedFor(accountId, expenseId, null).add(assetGuard == null ? BigDecimal.ZERO : assetGuard.capitalizedOnExpense(accountId, expenseId));
                 if (!CardRules.fits(expense.effective(), refunded, amount)) {
                     throw new ConflictException("CARD_REFUND_EXCEEDS_EXPENSE", "The accumulated refunds (" + refunded.add(amount) + ") would exceed the effective amount of the expense (" + expense.effective() + ").");
                 }
@@ -142,7 +149,7 @@ public class CardMovementUseCase {
                 if (date.compareTo(opening.balanceDate()) <= 0) {
                     throw new BusinessRuleViolationException("CARD_MOVEMENT_BEFORE_OPENING", "The expense is dated on or before the opening of the card: it cannot be classified.");
                 }
-                BigDecimal classified = repository.classifiedFor(accountId, expenseId, null);
+                BigDecimal classified = repository.classifiedFor(accountId, expenseId, null).add(assetGuard == null ? BigDecimal.ZERO : assetGuard.capitalizedOnExpense(accountId, expenseId));
                 if (!CardRules.fits(expense.effective(), classified, amount)) {
                     throw new ConflictException("CARD_CLASSIFICATION_EXCEEDS_EXPENSE", "The accumulated classified amount (" + classified.add(amount) + ") would exceed the effective amount of the expense ("
                             + expense.effective() + ").");

@@ -16,8 +16,8 @@ import java.util.Map;
 @Repository
 public class JdbcFinancialFlowsRepository implements FinancialFlowsRepositoryPort {
 
-    /** EF-11: the classification that carries the card liability of EVERY card expense and the card movements. v_financial_events (EF-09) is OBSOLETE (previous image only). */
-    static final String EVENTS_VIEW = "v_financial_events_v2";
+    /** EF-12: v3 = v2 (EF-11 card liability of EVERY card expense and card movements) + the asset capitalization / disposal overlay (identical to v2 without assets). v_financial_events (EF-09) is OBSOLETE (previous image only). */
+    static final String EVENTS_VIEW = "v_financial_events_v3";
 
     private final JdbcTemplate jdbc;
 

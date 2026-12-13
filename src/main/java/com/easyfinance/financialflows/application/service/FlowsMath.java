@@ -64,13 +64,19 @@ public final class FlowsMath {
         BigDecimal economicResult = income.total().subtract(consumption.monetaryTotal());
         BigDecimal withheldPrincipal = sum(rows, r -> "NON_CASH_PRINCIPAL".equals(r.economicClass()), EventAgg::amount);
         NonMonetary nonMonetary = new NonMonetary(withheld, withheldPrincipal);
-        ByFlows byFlows = new ByFlows(income.total(), consumption.monetaryTotal(), withheldPrincipal, economicResult.add(withheldPrincipal));
+        // EF-12 overlay (v3): capitalized investment (an asset row, never consumption) and the sale proceeds that leave the operating income
+        BigDecimal capitalized = sum(rows, r -> "ASSET_ACQUISITION".equals(r.economicClass()) || "ASSET_IMPROVEMENT".equals(r.economicClass()), EventAgg::amount);
+        BigDecimal disposalProceeds = sum(rows, r -> "ASSET_DISPOSAL_PROCEEDS".equals(r.economicClass()), EventAgg::amount);
+        ByFlows byFlows = new ByFlows(income.total(), consumption.monetaryTotal(), withheldPrincipal,
+                economicResult.add(withheldPrincipal).subtract(capitalized).add(disposalProceeds), capitalized, disposalProceeds);
 
         Cash cash = null;
         if (cashAvailable) {
             Predicate<EventAgg> cov = FlowsMath::covered;
-            BigDecimal inflows = sum(rows, r -> cov.test(r) && "OPERATING".equals(r.cashSection()) && r.liquidity().signum() > 0, EventAgg::liquidity);
-            BigDecimal outflows = sum(rows, r -> cov.test(r) && "OPERATING".equals(r.cashSection()) && r.liquidity().signum() < 0, EventAgg::liquidity).negate();
+            // the reclassification of sale proceeds (OPERATING_INCOME with negative liquidity) lowers the inflows instead of counting as an outflow
+            BigDecimal inflows = sum(rows, r -> cov.test(r) && "OPERATING".equals(r.cashSection()) && (r.liquidity().signum() > 0 || ("OPERATING_INCOME".equals(r.economicClass()) && r.liquidity().signum() < 0)), EventAgg::liquidity);
+            BigDecimal outflows = sum(rows, r -> cov.test(r) && "OPERATING".equals(r.cashSection()) && r.liquidity().signum() < 0 && !"OPERATING_INCOME".equals(r.economicClass()), EventAgg::liquidity).negate();
+            BigDecimal assetProceeds = sum(rows, r -> cov.test(r) && "ASSET_DISPOSAL_PROCEEDS".equals(r.economicClass()), EventAgg::liquidity);
             BigDecimal loans = sum(rows, r -> cov.test(r) && "LOAN_PROCEEDS".equals(r.economicClass()), EventAgg::liquidity);
             BigDecimal principal = sum(rows, r -> cov.test(r) && "PRINCIPAL_REPAYMENT".equals(r.economicClass()), EventAgg::liquidity).negate();
             BigDecimal interest = sum(rows, r -> cov.test(r) && "FINANCIAL_COST".equals(r.economicClass()), EventAgg::liquidity).negate();
@@ -80,7 +86,7 @@ public final class FlowsMath {
             BigDecimal transfers = sum(rows, r -> cov.test(r) && "TRANSFER".equals(r.economicClass()), EventAgg::liquidity);
             BigDecimal net = sum(rows, cov, EventAgg::liquidity);
             BigDecimal cards = sum(rows, cov, EventAgg::card);
-            cash = new Cash(new Operating(inflows, outflows), new Financing(loans, principal, interest), new Lending(disbursed, recovered), financialIncome, transfers, net, cards);
+            cash = new Cash(new Operating(inflows, outflows), new Financing(loans, principal, interest), new Lending(disbursed, recovered), financialIncome, transfers, net, cards, assetProceeds);
         }
         BigDecimal unassigned = sum(rows, r -> "U".equals(r.capture()), r -> r.liquidity().subtract(r.card()));
         BigDecimal uncovered = sum(rows, r -> "V".equals(r.capture()), r -> r.liquidity().subtract(r.card()));
@@ -130,7 +136,8 @@ public final class FlowsMath {
         BigDecimal principal = sum(rows, r -> "PRINCIPAL_REPAYMENT".equals(r.economicClass()), EventAgg::amount);
         BigDecimal lent = sum(rows, r -> "EXPENSE".equals(r.sourceType()) && "LENDING".equals(r.economicClass()) && !"NONE".equals(r.cashSection()), EventAgg::amount);
         BigDecimal withheld = sum(rows, r -> !r.monetary() && "FINANCIAL_COST".equals(r.economicClass()), EventAgg::consumption);
-        BigDecimal total = legacyOutflow.add(unpaid).add(purchases).subtract(principal).subtract(lent).add(withheld).add(cardMovements);
+        BigDecimal capitalized = sum(rows, r -> "ASSET_ACQUISITION".equals(r.economicClass()) || "ASSET_IMPROVEMENT".equals(r.economicClass()), EventAgg::amount);
+        BigDecimal total = legacyOutflow.add(unpaid).add(purchases).subtract(principal).subtract(lent).add(withheld).add(cardMovements).subtract(capitalized);
         List<BridgeLine> lines = new ArrayList<>();
         lines.add(new BridgeLine("LEGACY_CASH_OUTFLOW", "Caja legada: gastos simples pagados (neto EF-03) + pagos de deuda en efectivo", legacyOutflow));
         lines.add(new BridgeLine("UNPAID_SIMPLE_EXPENSES", "+ gastos simples no pagados aun (consumo sin caja)", unpaid));
@@ -140,6 +147,9 @@ public final class FlowsMath {
         lines.add(new BridgeLine("WITHHELD_INTEREST", "+ interes retenido antes de recibir el ingreso (costo financiero sin caja)", withheld));
         if (cardMovements.signum() != 0) {
             lines.add(new BridgeLine("CARD_MOVEMENTS", "+ cargos y creditos de tarjeta no registrados como gasto (intereses, comisiones, seguros, impuestos; devoluciones restan en su fecha)", cardMovements));
+        }
+        if (capitalized.signum() != 0) {
+            lines.add(new BridgeLine("ASSET_CAPITALIZED", "- gastos capitalizados en un activo (adquisicion o mejora: inversion, no consumo)", capitalized.negate()));
         }
         lines.add(new BridgeLine("ECONOMIC_CONSUMPTION", "= consumo economico", total));
         return lines;

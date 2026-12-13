@@ -7,16 +7,16 @@
   },
   "schemas" : {
     "BalanceView" : {
-      "properties" : [ "accountClass", "asOf", "balanceDate", "charges", "collections", "completeness", "computedBalance", "dataWarnings", "financialAccountId", "inflows", "kind", "limitations", "loanProceeds", "moneyLent", "name", "openingAmount", "outflows", "payments", "status", "structuralWarnings", "transfersIn", "transfersOut", "unassigned" ]
+      "properties" : [ "accountClass", "asOf", "balanceDate", "cardLiabilityBasis", "charges", "collections", "completeness", "computedBalance", "dataWarnings", "financialAccountId", "inflows", "kind", "limitations", "loanProceeds", "moneyLent", "name", "openingAmount", "outflows", "payments", "status", "structuralWarnings", "transfersIn", "transfersOut", "unassigned" ]
     },
     "ByFlows" : {
-      "properties" : [ "incomes", "monetaryConsumption", "total", "withheldPrincipal" ]
+      "properties" : [ "assetDisposalProceeds", "capitalizedInvestment", "incomes", "monetaryConsumption", "total", "withheldPrincipal" ]
     },
     "BySnapshots" : {
       "properties" : [ "delta", "end", "start" ]
     },
     "Cash" : {
-      "properties" : [ "cardLiabilityChange", "financialIncome", "financing", "lending", "netLiquidityChange", "operating", "transfersNet" ]
+      "properties" : [ "assetDisposalProceeds", "cardLiabilityChange", "financialIncome", "financing", "lending", "netLiquidityChange", "operating", "transfersNet" ]
     },
     "Consumption" : {
       "properties" : [ "financialCost", "monetaryTotal", "nonFinancial", "total" ]
@@ -43,13 +43,13 @@
       "properties" : [ "byFlows", "bySnapshots", "difference", "explanations", "unexplained" ]
     },
     "FinancialPositionView" : {
-      "properties" : [ "accountId", "asOf", "completeness", "components", "coverage", "dataWarnings", "financialNetPosition", "limitations", "reconciliationToLiquidity", "scope", "structuralWarnings", "totalNetWorth" ]
+      "properties" : [ "accountId", "asOf", "cardLiabilityBasis", "completeness", "components", "coverage", "dataWarnings", "financialNetPosition", "limitations", "reconciliationToLiquidity", "scope", "structuralWarnings", "totalNetWorth" ]
     },
     "Income" : {
       "properties" : [ "financial", "operating", "total" ]
     },
     "LiquidityView" : {
-      "properties" : [ "asOf", "byOwner", "cardLiabilities", "completeness", "dataWarnings", "financialNetPosition", "household", "householdTotal", "liabilityTotal", "limitations", "liquid", "liquidNetPosition", "liquidTotal", "participantId", "period", "structuralWarnings", "unassigned", "unassignedCardCharges", "view" ]
+      "properties" : [ "asOf", "byOwner", "cardLiabilities", "cardLiabilityBasis", "completeness", "dataWarnings", "financialNetPosition", "household", "householdTotal", "liabilityTotal", "limitations", "liquid", "liquidNetPosition", "liquidTotal", "participantId", "period", "structuralWarnings", "unassigned", "unassignedCardCharges", "view" ]
     },
     "NonMonetary" : {
       "properties" : [ "withheldInterestCost", "withheldPrincipal" ]

@@ -46,7 +46,8 @@ public final class FlowViews {
 
     /** Liquid-money flows from the cutoff (opening balances) on, only events with an exact date: netLiquidityChange = operating + financing + lending + financialIncome + transfersNet. */
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record Cash(Operating operating, Financing financing, Lending lending, BigDecimal financialIncome, BigDecimal transfersNet, BigDecimal netLiquidityChange, BigDecimal cardLiabilityChange) {
+    public record Cash(Operating operating, Financing financing, Lending lending, BigDecimal financialIncome, BigDecimal transfersNet, BigDecimal netLiquidityChange, BigDecimal cardLiabilityChange,
+                       BigDecimal assetDisposalProceeds) {
     }
 
     /** No money moves: interest and principal withheld from the income before it arrived. The interest is informative (the registered income is already net of it). */
@@ -54,9 +55,12 @@ public final class FlowViews {
     public record NonMonetary(BigDecimal withheldInterestCost, BigDecimal withheldPrincipal) {
     }
 
-    /** incomes - monetary consumption + withheld principal. The withheld interest cancels (implicit gross income and cost). */
+    /**
+     * incomes - monetary consumption + withheld principal - capitalizedInvestment + assetDisposalProceeds. The withheld interest cancels (implicit gross income and cost). EF-12 (additive): what was capitalized into
+     * an asset stops being consumption (monetaryConsumption falls) but leaves the FINANCIAL net worth all the same (capitalizedInvestment); the sale proceeds stop being income (incomes fall) and come back as assetDisposalProceeds.
+     */
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record ByFlows(BigDecimal incomes, BigDecimal monetaryConsumption, BigDecimal withheldPrincipal, BigDecimal total) {
+    public record ByFlows(BigDecimal incomes, BigDecimal monetaryConsumption, BigDecimal withheldPrincipal, BigDecimal total, BigDecimal capitalizedInvestment, BigDecimal assetDisposalProceeds) {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
