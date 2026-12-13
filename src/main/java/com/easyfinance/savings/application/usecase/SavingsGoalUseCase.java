@@ -57,7 +57,13 @@ public class SavingsGoalUseCase {
         Actor actor = access.writer(accountId);
         String key = key(c.idempotencyKey());
         GoalRow existing = byKey(accountId, key);
-        if (existing != null) return view(accountId, existing, true);
+        if (existing != null) {
+            FundAccess.requireManage(actor, access.visible(accountId, existing.fundId(), actor));
+            FundView existingFund = fundQueries.get(accountId, existing.fundId(), null, null);
+            String existingHash = hash("CREATE", c.name(), c.purpose(), priority(c.priority()), c.scope() == null ? FundScope.FAMILY : c.scope(), existing.fundId(), c.targetAmount(), c.targetDate(), c.targetDatePrecision());
+            if (!Objects.equals(existing.requestHash(), existingHash)) throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "The idempotencyKey was already used with different content.");
+            return view(accountId, existing, true);
+        }
         validateText(c.name(), "SAVINGS_GOAL_NAME_INVALID", 120);
         validatePurpose(c.purpose());
         String priority = priority(c.priority());
@@ -77,9 +83,14 @@ public class SavingsGoalUseCase {
     @Transactional
     public SavingsGoalView attach(long accountId, long fundId, AttachGoal c) {
         Actor actor = access.writer(accountId); String key = key(c.idempotencyKey());
-        GoalRow replay = byKey(accountId, key); if (replay != null) return view(accountId, replay, true);
         ctx.lockAccountShared(accountId);
         var fund = access.visibleLocked(accountId, fundId, actor); FundAccess.requireManage(actor, fund);
+        GoalRow replay = byKey(accountId, key);
+        if (replay != null) {
+            String replayHash = hash("ATTACH", fundId, c.purpose(), priority(c.priority()));
+            if (!Objects.equals(replay.requestHash(), replayHash)) throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "The idempotencyKey was already used with different content.");
+            return view(accountId, replay, true);
+        }
         if (byFund(accountId, fundId) != null) throw new ConflictException("SAVINGS_GOAL_ALREADY_EXISTS_FOR_FUND", "The fund already has a savings goal.");
         validatePurpose(c.purpose()); String p = priority(c.priority()); String hash = hash("ATTACH", fundId, c.purpose(), p);
         long id = jdbc.queryForObject("INSERT INTO fund_goal_profiles(account_id,fund_id,purpose,priority,goal_state,idempotency_key,request_hash,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
@@ -133,12 +144,20 @@ public class SavingsGoalUseCase {
     }
 
     @Transactional
-    public SavingsGoalView transition(long accountId, long goalId, String action, String reason, String idempotencyKey) {
+    public SavingsGoalView transition(long accountId, long goalId, String action, String reason, boolean releaseFundBalance, String idempotencyKey) {
         Actor actor = access.writer(accountId); String key = key(idempotencyKey); ctx.lockAccountShared(accountId);
         GoalRow row = locked(accountId, goalId, actor); FundAccess.requireManage(actor, access.visible(accountId, row.fundId(), actor));
         if ("CLOSE".equals(action) && (reason == null || reason.isBlank())) throw new BusinessRuleViolationException("SAVINGS_GOAL_CLOSE_REASON_REQUIRED", "A closing reason is required.");
         String target = switch (action) { case "PAUSE" -> "PAUSED"; case "RESUME", "REOPEN" -> "ACTIVE"; case "ACHIEVE" -> "ACHIEVED"; case "CLOSE" -> "CLOSED"; default -> throw new BusinessRuleViolationException("SAVINGS_GOAL_STATE_INVALID", "Unknown savings goal transition."); };
-        RevisionRow replay = revisionByKey(accountId, key); String hash = hash("TRANSITION", goalId, action, reason); if (replay != null) { if (!Objects.equals(replay.requestHash(), hash)) throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "The idempotencyKey was already used with different content."); return get(accountId, goalId); }
+        RevisionRow replay = revisionByKey(accountId, key); String hash = hash("TRANSITION", goalId, action, reason, releaseFundBalance); if (replay != null) { if (!Objects.equals(replay.requestHash(), hash)) throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "The idempotencyKey was already used with different content."); return get(accountId, goalId); }
+        boolean allowed = switch (action) {
+            case "PAUSE", "ACHIEVE" -> "ACTIVE".equals(row.state());
+            case "RESUME" -> "PAUSED".equals(row.state());
+            case "REOPEN" -> "CLOSED".equals(row.state());
+            case "CLOSE" -> List.of("ACTIVE", "PAUSED", "ACHIEVED").contains(row.state());
+            default -> false;
+        };
+        if (!allowed) throw new BusinessRuleViolationException("SAVINGS_GOAL_STATE_INVALID", "The savings goal transition is not allowed from its current state.");
         if ("REOPEN".equals(action) && !"CLOSED".equals(row.state())) throw new BusinessRuleViolationException("SAVINGS_GOAL_STATE_INVALID", "Only a closed goal can be reopened.");
         if ("RESUME".equals(action) && !"PAUSED".equals(row.state())) throw new BusinessRuleViolationException("SAVINGS_GOAL_STATE_INVALID", "Only a paused goal can be resumed.");
         if ("RESUME".equals(action) || "REOPEN".equals(action) || "ACHIEVE".equals(action)) {
@@ -146,7 +165,7 @@ public class SavingsGoalUseCase {
             if (!"ACTIVE".equals(f.state())) throw new BusinessRuleViolationException("SAVINGS_GOAL_FUND_NOT_ACTIVE", "The linked fund must be active.");
             if ("ACHIEVE".equals(action) && (f.target() == null || f.target().amount() == null || f.balance().compareTo(f.target().amount()) < 0)) throw new BusinessRuleViolationException("SAVINGS_GOAL_REQUIRES_CONFIRMATION", "The current fund balance has not reached the target.");
         }
-        if ("CLOSE".equals(action) && "CLOSED".equals(row.state())) return view(accountId, row, true);
+        if ("CLOSE".equals(action) && releaseFundBalance) funds.changeState(accountId, row.fundId(), "CLOSE", reason, true);
         jdbc.update("UPDATE fund_goal_profiles SET goal_state=?,achieved_at=CASE WHEN ?='ACHIEVED' THEN NOW() ELSE achieved_at END,closed_at=CASE WHEN ?='CLOSED' THEN NOW() ELSE NULL END,close_reason=?,version=version+1,updated_at=NOW(),updated_by=? WHERE account_id=? AND id=?", target, target, target, clean(reason), actor.userId(), accountId, goalId);
         GoalRow next = byId(accountId, goalId); insertRevision(next, action, row.purpose(), next.purpose(), row.priority(), next.priority(), row.state(), next.state(), clean(reason), key, hash, actor.userId());
         ctx.audit("SAVINGS_GOAL_" + action, "SAVINGS_GOAL", goalId, accountId, LiquidityContext.map("fundId", row.fundId(), "reason", clean(reason)), Map.of("state", row.state()), Map.of("state", next.state()));
@@ -156,10 +175,15 @@ public class SavingsGoalUseCase {
     private SavingsGoalView view(long accountId, GoalRow row, boolean replayed) {
         Actor actor = access.reader(accountId); FundView fund = fundQueries.get(accountId, row.fundId(), null, null);
         boolean fulfilled = fund.target() != null && fund.target().amount() != null && fund.balance().compareTo(fund.target().amount()) >= 0;
-        String achievement = fulfilled ? "FULFILLED" : fund.target() == null || fund.target().amount() == null ? "NO_TARGET" : "IN_PROGRESS";
+        String achievement = fulfilled ? "FULFILLED" : "ACHIEVED".equals(row.state()) ? "ACHIEVED_WITHDRAWN" : fund.target() == null || fund.target().amount() == null ? "NO_TARGET" : "IN_PROGRESS";
+        if (!List.of("ACTIVE", "ACHIEVED").contains(row.state())) fund = withoutSuggestion(fund);
         BigDecimal progress = fund.coverage();
         List<Map<String,Object>> projects = jdbc.queryForList("SELECT p.id AS project_id,p.name,p.state,fp.planned_amount,fp.status FROM project_financing_plans fp JOIN projects p ON p.account_id=fp.account_id AND p.id=fp.project_id WHERE fp.account_id=? AND fp.fund_id=? ORDER BY p.id", accountId, row.fundId());
         return new SavingsGoalView(row.id(), row.fundId(), row.purpose(), row.priority(), row.state(), achievement, fulfilled, progress, fund, projects, row.createdAt(), row.updatedAt(), replayed, row.version());
+    }
+
+    private static FundView withoutSuggestion(FundView f) {
+        return new FundView(f.id(), f.name(), f.kind(), f.scope(), f.ownerParticipantId(), f.state(), f.notes(), f.version(), f.renewalCount(), f.heldFinancialAccountId(), f.target(), f.balance(), f.declaredOpeningBalance(), f.shortfall(), f.coverage(), f.overFunded(), null, f.held(), f.dataWarnings(), f.balanceAsOf(), f.createdAt(), f.updatedAt(), f.replayed(), f.cardFinancialAccountId(), f.cardPaymentReserve());
     }
 
     private GoalRow locked(long accountId, long id, Actor actor) { GoalRow r = jdbc.query("SELECT id,account_id,fund_id,purpose,priority,goal_state,achieved_at,closed_at,close_reason,version,created_at,updated_at,request_hash FROM fund_goal_profiles WHERE account_id=? AND id=? FOR UPDATE", (rs,n)->row(rs), accountId, id).stream().findFirst().orElseThrow(() -> new NotFoundException("SAVINGS_GOAL_NOT_FOUND", "Savings goal was not found.")); if (!visible(accountId, r, actor)) throw FundAccess.fundNotFound(); return r; }

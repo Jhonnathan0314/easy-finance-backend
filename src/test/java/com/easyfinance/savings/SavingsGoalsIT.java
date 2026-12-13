@@ -43,7 +43,8 @@ class SavingsGoalsIT extends FundsITSupport {
         assertThat(mv(fx.admin(), a, fund, "WITHDRAWAL", "30000", "2026-12-20", null).status()).isEqualTo(201);
         JsonNode afterWithdrawal = httpGet(fx.admin(), goals(a) + "/" + goal).body();
         assertThat(afterWithdrawal.get("fulfilled").asBoolean()).isFalse();
-        assertThat(afterWithdrawal.get("achievement").asText()).isEqualTo("IN_PROGRESS");
+        assertThat(afterWithdrawal.get("achievement").asText()).isEqualTo("ACHIEVED_WITHDRAWN");
+        assertThat(afterWithdrawal.get("goalState").asText()).isEqualTo("ACHIEVED");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fund_goal_profiles WHERE account_id=?", Integer.class, a)).isEqualTo(1);
     }
 
@@ -54,6 +55,7 @@ class SavingsGoalsIT extends FundsITSupport {
         long goal = created.body().get("id").asLong(); long fund = created.body().get("fundId").asLong();
         mv(fx.admin(), a, fund, "CONTRIBUTION", "100000", "2026-12-18", null);
         assertThat(httpPost(fx.admin(), goals(a) + "/" + goal + "/pause", "{\"reason\":\"pausa\",\"idempotencyKey\":\"" + key() + "\"}").status()).isEqualTo(200);
+        assertThat(httpGet(fx.admin(), goals(a) + "/" + goal).body().get("fund").has("suggestedContribution")).isFalse();
         assertThat(jdbc.queryForObject("SELECT state FROM funds WHERE account_id=? AND id=?", String.class, a, fund)).isEqualTo("ACTIVE");
         assertThat(jdbc.queryForObject("SELECT balance FROM v_fund_balances WHERE account_id=? AND fund_id=?", BigDecimal.class, a, fund)).isEqualByComparingTo("100000");
         assertThat(httpPost(fx.admin(), goals(a) + "/" + goal + "/resume", "{\"reason\":\"continuar\",\"idempotencyKey\":\"" + key() + "\"}").status()).isEqualTo(200);
@@ -85,6 +87,27 @@ class SavingsGoalsIT extends FundsITSupport {
         Reply overdueRefreshed = httpGet(fx.admin(), goals(a) + "/" + overdue.body().get("id").asLong());
         assertThat(overdueRefreshed.body().get("fund").get("suggestedContribution").get("status").asText()).isEqualTo("OVERDUE");
         assertThat(open.body().get("fund").get("suggestedContribution").get("status").asText()).isEqualTo("NO_TARGET_DATE");
+    }
+
+    @Test
+    void closeCanReleaseReservationOnlyThroughExplicitEf10Operation() throws Exception {
+        Fx fx = fixture(); long a = fx.accountId(); Reply created = createGoal(fx.admin(), a, "Release", ",\"targetAmount\":100000");
+        long goal = created.body().get("id").asLong(); long fund = created.body().get("fundId").asLong();
+        mv(fx.admin(), a, fund, "CONTRIBUTION", "50000", "2026-12-18", null);
+        assertThat(httpPost(fx.admin(), goals(a) + "/" + goal + "/close", "{\"reason\":\"liberar reserva\",\"releaseFundBalance\":true,\"idempotencyKey\":\"" + key() + "\"}").status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT state FROM funds WHERE account_id=? AND id=?", String.class, a, fund)).isEqualTo("CLOSED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fund_movements WHERE account_id=? AND fund_id=?", Integer.class, a, fund)).isEqualTo(1);
+        assertThat(httpGet(fx.admin(), goals(a) + "/" + goal).body().get("fund").has("suggestedContribution")).isFalse();
+    }
+
+    @Test
+    void createReplayChecksContentHash() throws Exception {
+        Fx fx = fixture(); long a = fx.accountId(); String key = "goal-create-fixed-12345678";
+        String body = "{\"name\":\"Replay\",\"scope\":\"FAMILY\",\"targetAmount\":100000,\"idempotencyKey\":\"" + key + "\"}";
+        assertThat(httpPost(fx.admin(), goals(a), body).status()).isEqualTo(201);
+        assertThat(httpPost(fx.admin(), goals(a), body).status()).isEqualTo(200);
+        assertThat(httpPost(fx.admin(), goals(a), body.replace("100000", "200000")).status()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fund_goal_profiles WHERE account_id=?", Integer.class, a)).isEqualTo(1);
     }
 
     @Test
