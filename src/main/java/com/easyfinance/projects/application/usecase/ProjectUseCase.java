@@ -104,6 +104,15 @@ public class ProjectUseCase {
 
     public ProjectDetail get(long accountId,long projectId) { ctx.reader(accountId); return new ProjectDetail(project(accountId,projectId,false), summary(accountId,projectId)); }
 
+    public List<Map<String,Object>> stages(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,name,sequence_number,state,planned_start_date,planned_end_date,actual_start_date,actual_end_date,version FROM project_stages WHERE account_id=? AND project_id=? ORDER BY sequence_number,id",accountId,projectId); }
+    public List<Map<String,Object>> budgetLines(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,stage_id,category_id,name,line_type,planned_amount,status,reason FROM project_budget_lines WHERE account_id=? AND project_id=? ORDER BY id",accountId,projectId); }
+    public List<Map<String,Object>> budgetRevisions(long accountId,long projectId,long lineId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,budget_line_id,revision_type,previous_amount,new_amount,reason,idempotency_key,created_at,created_by FROM project_budget_revisions WHERE account_id=? AND project_id=? AND budget_line_id=? ORDER BY id",accountId,projectId,lineId); }
+    public List<Map<String,Object>> allocations(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,stage_id,budget_line_id,expense_id,amount,status,reason,replaces_allocation_id,created_at FROM project_expense_allocations WHERE account_id=? AND project_id=? ORDER BY id",accountId,projectId); }
+    public List<Map<String,Object>> commitments(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,stage_id,budget_line_id,description,expected_amount,realized_amount,(expected_amount-realized_amount) AS pending_amount,expected_date,status,expense_id,reason,created_at FROM project_commitments WHERE account_id=? AND project_id=? ORDER BY id",accountId,projectId); }
+    public List<Map<String,Object>> financing(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,source_kind,fund_id,debt_id,planned_amount,status,created_at FROM project_financing_plans WHERE account_id=? AND project_id=? ORDER BY id",accountId,projectId); }
+    public List<Map<String,Object>> assets(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,stage_id,asset_id,role,status,reason,created_at FROM project_asset_links WHERE account_id=? AND project_id=? ORDER BY id",accountId,projectId); }
+    public List<Map<String,Object>> deviations(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT COALESCE(stage_id,0) AS stage_id,COALESCE(budget_line_id,0) AS budget_line_id,COALESCE(SUM(planned_amount),0) AS planned,COALESCE(SUM(executed),0) AS executed,COALESCE(SUM(committed),0) AS committed,COALESCE(SUM(planned_amount-executed-committed),0) AS balance_to_commit FROM (SELECT pl.stage_id,pl.id AS budget_line_id,pl.planned_amount,COALESCE((SELECT SUM(ea.amount) FROM project_expense_allocations ea JOIN expenses e ON e.account_id=ea.account_id AND e.id=ea.expense_id WHERE ea.account_id=pl.account_id AND ea.budget_line_id=pl.id AND ea.status='ACTIVE' AND e.status='ACTIVE' AND e.source_type<>'DEBT_PAYMENT'),0) AS executed,COALESCE((SELECT SUM(c.expected_amount-c.realized_amount) FROM project_commitments c WHERE c.account_id=pl.account_id AND c.project_id=pl.project_id AND c.budget_line_id=pl.id AND c.status IN ('PLANNED','COMMITTED')),0) AS committed FROM project_budget_lines pl WHERE pl.account_id=? AND pl.project_id=? AND pl.status='ACTIVE') x GROUP BY stage_id,budget_line_id ORDER BY stage_id,budget_line_id",accountId,projectId); }
+
     private void mutableProject(long accountId,long projectId) {
         AccountAccess access=writeAccess(accountId); ctx.lockAccountShared(accountId); ProjectView p=project(accountId,projectId,true); requireAdminOrOwner(access,p.ownerParticipantId());
         if ("ARCHIVED".equals(p.state())) throw new BusinessRuleViolationException("PROJECT_RECORD_NOT_ACTIVE","Archived projects are read-only.");
@@ -165,6 +174,32 @@ public class ProjectUseCase {
     }
 
     @Transactional
+    public void cancelAllocation(long accountId,long projectId,long allocationId,String reason) {
+        mutableProject(accountId,projectId);
+        Object[] row=jdbc.query("SELECT amount,status FROM project_expense_allocations WHERE account_id=? AND project_id=? AND id=? FOR UPDATE",(rs,n)->new Object[]{rs.getBigDecimal(1),rs.getString(2)},accountId,projectId,allocationId).stream().findFirst().orElseThrow(()->new NotFoundException("PROJECT_ALLOCATION_NOT_FOUND","Allocation was not found."));
+        if (!"ACTIVE".equals(row[1])) return;
+        jdbc.update("UPDATE project_expense_allocations SET status='CANCELLED',reason=? WHERE account_id=? AND project_id=? AND id=?",reason,accountId,projectId,allocationId);
+        ctx.audit("PROJECT_EXPENSE_ALLOCATION_CANCELLED","PROJECT",projectId,accountId,Map.of("allocationId",allocationId,"reason",reason),Map.of("amount",row[0].toString()),null);
+    }
+
+    @Transactional
+    public void replaceAllocation(long accountId,long projectId,long allocationId,Allocation replacement) {
+        mutableProject(accountId,projectId); String k=key(replacement.idempotencyKey()); lockKey(accountId,"ALLOCATION_REPLACE:"+allocationId,k);
+        Object[] old=jdbc.query("SELECT expense_id,amount,status FROM project_expense_allocations WHERE account_id=? AND project_id=? AND id=? FOR UPDATE",(rs,n)->new Object[]{rs.getLong(1),rs.getBigDecimal(2),rs.getString(3)},accountId,projectId,allocationId).stream().findFirst().orElseThrow(()->new NotFoundException("PROJECT_ALLOCATION_NOT_FOUND","Allocation was not found."));
+        if (!"ACTIVE".equals(old[2])) throw new ConflictException("PROJECT_ALLOCATION_INVALID","Only active allocations can be replaced.");
+        if (replacement.expenseId() != (Long)old[0]) throw new BusinessRuleViolationException("PROJECT_ALLOCATION_REPLACEMENT_INVALID","Replacement must keep the original expense.");
+        BigDecimal amount=LiquidityContext.scale2(replacement.amount(),"PROJECT_EXPENSE_ALLOCATION_INVALID","amount must have at most two decimals.");
+        var expense=jdbc.query("SELECT e.status,"+ECONOMIC_COST+" FROM expenses e WHERE e.account_id=? AND e.id=? FOR UPDATE",(rs,n)->new Object[]{rs.getString(1),rs.getBigDecimal(2)},accountId,replacement.expenseId()).stream().findFirst().orElseThrow(()->new NotFoundException("PROJECT_EXPENSE_NOT_FOUND","Expense was not found."));
+        BigDecimal used=jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM project_expense_allocations WHERE account_id=? AND expense_id=? AND status='ACTIVE' AND id<>?",BigDecimal.class,accountId,replacement.expenseId(),allocationId);
+        if (used.add(amount).compareTo((BigDecimal)expense[1])>0) throw new ConflictException("PROJECT_EXPENSE_ALLOCATION_EXCEEDS_RECORD","Active allocations exceed the expense economic cost.");
+        validateProjectStageLine(accountId,projectId,replacement.stageId(),replacement.budgetLineId());
+        String rh=hash(replacement.expenseId(),amount,replacement.stageId(),replacement.budgetLineId(),replacement.reason());
+        Long newId=jdbc.queryForObject("INSERT INTO project_expense_allocations(account_id,project_id,stage_id,budget_line_id,expense_id,amount,status,reason,replaces_allocation_id,idempotency_key,request_hash,created_by) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,?,?,?) RETURNING id",Long.class,accountId,projectId,replacement.stageId(),replacement.budgetLineId(),replacement.expenseId(),amount,replacement.reason(),allocationId,k,rh,ctx.user().userId());
+        jdbc.update("UPDATE project_expense_allocations SET status='CANCELLED',reason=? WHERE account_id=? AND project_id=? AND id=?",replacement.reason(),accountId,projectId,allocationId);
+        ctx.audit("PROJECT_EXPENSE_ALLOCATION_REPLACED","PROJECT",projectId,accountId,Map.of("oldAllocationId",allocationId,"newAllocationId",newId),Map.of("amount",old[1].toString()),Map.of("amount",amount.toString()));
+    }
+
+    @Transactional
     public void addCommitment(long accountId,long projectId,Commitment c) {
         mutableProject(accountId,projectId); String k=key(c.idempotencyKey()); lockKey(accountId,"COMMITMENT:"+projectId,k);
         BigDecimal expected=LiquidityContext.scale2(c.expectedAmount(),"PROJECT_COMMITMENT_INVALID","expectedAmount must have at most two decimals.");
@@ -172,6 +207,18 @@ public class ProjectUseCase {
         if (replay("project_commitments",accountId,projectId,k,requestHash))return;
         validateProjectStageLine(accountId,projectId,c.stageId(),c.budgetLineId());
         jdbc.update("INSERT INTO project_commitments(account_id,project_id,stage_id,budget_line_id,description,expected_amount,expected_date,status,idempotency_key,request_hash,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)",accountId,projectId,c.stageId(),c.budgetLineId(),c.description(),expected,c.expectedDate(),"COMMITTED",k,requestHash,ctx.user().userId());
+    }
+
+    @Transactional
+    public void adjustFinancing(long accountId,long projectId,long planId,BigDecimal newAmount,String reason,String idempotencyKey) {
+        mutableProject(accountId,projectId); String k=key(idempotencyKey); BigDecimal amount=LiquidityContext.scale2(newAmount,"PROJECT_FINANCING_SOURCE_INVALID","plannedAmount must have at most two decimals."); String rh=hash(planId,amount,reason);
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM project_financing_operations WHERE account_id=? AND project_id=? AND idempotency_key=? AND request_hash=?",Long.class,accountId,projectId,k,rh)>0) return;
+        Object[] plan=jdbc.query("SELECT fund_id,planned_amount,status FROM project_financing_plans WHERE account_id=? AND project_id=? AND id=? FOR UPDATE",(rs,n)->new Object[]{rs.getObject(1,Long.class),rs.getBigDecimal(2),rs.getString(3)},accountId,projectId,planId).stream().findFirst().orElseThrow(()->new NotFoundException("PROJECT_FINANCING_PLAN_NOT_FOUND","Financing plan was not found."));
+        if (!"ACTIVE".equals(plan[2]) || amount.compareTo((BigDecimal)plan[1])>0) throw new ConflictException("PROJECT_FINANCING_REDUCTION_INVALID","Only reductions of active financing plans are allowed.");
+        if (plan[0]!=null) { jdbc.query("SELECT id FROM funds WHERE account_id=? AND id=? FOR UPDATE",rs->{},accountId,plan[0]); BigDecimal other=jdbc.queryForObject("SELECT COALESCE(SUM(planned_amount),0) FROM project_financing_plans WHERE account_id=? AND fund_id=? AND status='ACTIVE' AND id<>?",BigDecimal.class,accountId,plan[0],planId); BigDecimal balance=jdbc.queryForObject("SELECT COALESCE(SUM(CASE WHEN movement_type IN ('OPENING_BALANCE','CONTRIBUTION') THEN amount ELSE -amount END),0) FROM fund_movements WHERE account_id=? AND fund_id=? AND status='ACTIVE'",BigDecimal.class,accountId,plan[0]); if (other.add(amount).compareTo(balance)>0) throw new ConflictException("PROJECT_FUND_RESERVATION_EXCEEDS_BALANCE","Shared fund reservations exceed the fund balance."); }
+        jdbc.update("INSERT INTO project_financing_operations(account_id,project_id,financing_plan_id,operation_type,new_planned_amount,reason,idempotency_key,request_hash,created_by) VALUES(?,?,?,?,?,?,?,?,?)",accountId,projectId,planId,amount.signum()==0?"RELEASE":"REDUCE",amount,reason,k,rh,ctx.user().userId());
+        jdbc.update("UPDATE project_financing_plans SET planned_amount=?,status=? WHERE account_id=? AND project_id=? AND id=?",amount.signum()==0?plan[1]:amount,amount.signum()==0?"CANCELLED":"ACTIVE",accountId,projectId,planId);
+        ctx.audit("PROJECT_FINANCING_"+(amount.signum()==0?"RELEASED":"REDUCED"),"PROJECT",projectId,accountId,Map.of("financingPlanId",planId,"reason",reason),Map.of("amount",plan[1].toString()),Map.of("amount",amount.toString()));
     }
 
     @Transactional
@@ -219,13 +266,12 @@ public class ProjectUseCase {
         BigDecimal original=jdbc.queryForObject("SELECT COALESCE(SUM(new_amount),0) FROM project_budget_revisions r WHERE r.account_id=? AND r.project_id=? AND r.revision_type='INITIAL'",BigDecimal.class,accountId,projectId);
         String assigned="FROM project_expense_allocations ea JOIN expenses e ON e.account_id=ea.account_id AND e.id=ea.expense_id LEFT JOIN debts d ON d.account_id=e.account_id AND d.origin_expense_id=e.id AND d.state<>'CANCELLED' WHERE ea.account_id=? AND ea.project_id=? AND ea.status='ACTIVE' AND e.status='ACTIVE' AND e.source_type <> 'DEBT_PAYMENT'";
         BigDecimal executed=jdbc.queryForObject("SELECT COALESCE(SUM(ea.amount),0) "+assigned,BigDecimal.class,accountId,projectId);
-        BigDecimal paid=jdbc.queryForObject("SELECT COALESCE(SUM(CASE WHEN e.payment_state='PAID' THEN ea.amount ELSE 0 END),0) "+assigned,BigDecimal.class,accountId,projectId);
-        BigDecimal committed=jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount),0) FROM project_commitments WHERE account_id=? AND project_id=? AND status IN ('PLANNED','COMMITTED')",BigDecimal.class,accountId,projectId);
+        BigDecimal committed=jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount-realized_amount),0) FROM project_commitments WHERE account_id=? AND project_id=? AND status IN ('PLANNED','COMMITTED')",BigDecimal.class,accountId,projectId);
         BigDecimal balance=current.subtract(executed).subtract(committed); BigDecimal over=balance.signum()<0?balance.negate():BigDecimal.ZERO;
         BigDecimal variance=current.signum()==0?BigDecimal.ZERO:executed.add(committed).subtract(current).multiply(BigDecimal.valueOf(100)).divide(current,2,java.math.RoundingMode.HALF_UP);
         BigDecimal capitalPaid=jdbc.queryForObject("SELECT COALESCE(SUM(CASE WHEN e.expense_type='INSTALLMENT' THEN ea.amount * (d.total_amount-d.remaining_amount)/NULLIF(d.total_amount,0) ELSE CASE WHEN e.payment_state='PAID' THEN ea.amount ELSE 0 END END),0) "+assigned,BigDecimal.class,accountId,projectId);
         BigDecimal capitalPending=jdbc.queryForObject("SELECT COALESCE(SUM(CASE WHEN e.expense_type='INSTALLMENT' THEN ea.amount * d.remaining_amount/NULLIF(d.total_amount,0) ELSE 0 END),0) "+assigned,BigDecimal.class,accountId,projectId);
-        return new ProjectSummary(original,current,executed,paid,executed.subtract(paid),committed,balance,over,variance,capitalPaid,capitalPending);
+        return new ProjectSummary(original,current,executed,capitalPaid,executed.subtract(capitalPaid),committed,balance,over,variance,capitalPaid,capitalPending);
     }
 
     @Transactional
@@ -243,7 +289,7 @@ public class ProjectUseCase {
     private ProjectSummary summaryWithoutAccess(long accountId,long projectId) { // called only after a writer lock
         BigDecimal current=jdbc.queryForObject("SELECT COALESCE(SUM(planned_amount),0) FROM project_budget_lines WHERE account_id=? AND project_id=? AND status='ACTIVE'",BigDecimal.class,accountId,projectId);
         BigDecimal executed=jdbc.queryForObject("SELECT COALESCE(SUM(ea.amount),0) FROM project_expense_allocations ea JOIN expenses e ON e.account_id=ea.account_id AND e.id=ea.expense_id WHERE ea.account_id=? AND ea.project_id=? AND ea.status='ACTIVE' AND e.status='ACTIVE' AND e.source_type <> 'DEBT_PAYMENT'",BigDecimal.class,accountId,projectId);
-        BigDecimal committed=jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount),0) FROM project_commitments WHERE account_id=? AND project_id=? AND status IN ('PLANNED','COMMITTED')",BigDecimal.class,accountId,projectId);
+        BigDecimal committed=jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount-realized_amount),0) FROM project_commitments WHERE account_id=? AND project_id=? AND status IN ('PLANNED','COMMITTED')",BigDecimal.class,accountId,projectId);
         BigDecimal balance=current.subtract(executed).subtract(committed); return new ProjectSummary(BigDecimal.ZERO,current,executed,BigDecimal.ZERO,executed,committed,balance,balance.signum()<0?balance.negate():BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO);
     }
 }

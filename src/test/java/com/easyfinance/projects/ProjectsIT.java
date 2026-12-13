@@ -91,6 +91,8 @@ class ProjectsIT extends FundsITSupport {
         assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/commitments/"+cid+"/realize","{\"expenseId\":"+expense+",\"amount\":40,\"idempotencyKey\":\""+key("realize")+"\"}").status()).isEqualTo(204);
         assertThat(jdbc.queryForObject("SELECT realized_amount FROM project_commitments WHERE account_id=? AND id=?",java.math.BigDecimal.class,a,cid)).isEqualByComparingTo("40");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM project_commitment_allocations WHERE account_id=? AND commitment_id=?",Integer.class,a,cid)).isEqualTo(1);
+        var intermediate=httpGet(fx.admin(),projects(a)+"/"+p+"/summary").body(); assertThat(intermediate.get("executed").decimalValue()).isEqualByComparingTo("40"); assertThat(intermediate.get("committed").decimalValue()).isEqualByComparingTo("60");
+        assertThat(jdbc.queryForObject("SELECT committed FROM v_project_budget_status WHERE account_id=? AND project_id=?",java.math.BigDecimal.class,a,p)).isEqualByComparingTo("60");
         assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/commitments/"+cid+"/realize","{\"expenseId\":"+expense+",\"amount\":60,\"idempotencyKey\":\""+key("realize")+"\"}").status()).isEqualTo(204);
         assertThat(jdbc.queryForObject("SELECT status FROM project_commitments WHERE account_id=? AND id=?",String.class,a,cid)).isEqualTo("REALIZED");
         assertThat(httpGet(fx.admin(),projects(a)+"/"+p+"/summary").body().get("committed").decimalValue()).isEqualByComparingTo("0");
@@ -103,8 +105,10 @@ class ProjectsIT extends FundsITSupport {
         long p1=createProject(fx.admin(),a,"Fund A"), p2=createProject(fx.admin(),a,"Fund B");
         String body="{\"sourceKind\":\"FUND\",\"fundId\":"+f+",\"plannedAmount\":60,\"idempotencyKey\":\""+key("fund")+"\"}";
         assertThat(httpPost(fx.admin(),projects(a)+"/"+p1+"/financing-plans",body).status()).isEqualTo(201);
-        Reply second=httpPost(fx.admin(),projects(a)+"/"+p2+"/financing-plans",body.replace("fund-","fund-other-"));
-        assertThat(second.code()).isEqualTo("PROJECT_FUND_RESERVATION_EXCEEDS_BALANCE");
+        long plan=jdbc.queryForObject("SELECT id FROM project_financing_plans WHERE account_id=? AND project_id=?",Long.class,a,p1); int movements=jdbc.queryForObject("SELECT COUNT(*) FROM fund_movements WHERE account_id=? AND fund_id=?",Integer.class,a,f);
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p1+"/financing-plans/"+plan+"/adjust","{\"plannedAmount\":0,\"reason\":\"liberar\",\"idempotencyKey\":\""+key("release")+"\"}").status()).isEqualTo(204);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fund_movements WHERE account_id=? AND fund_id=?",Integer.class,a,f)).isEqualTo(movements);
+        Reply second=httpPost(fx.admin(),projects(a)+"/"+p2+"/financing-plans",body.replace("fund-","fund-other-")); assertThat(second.status()).isEqualTo(201);
     }
 
     @Test
@@ -113,7 +117,7 @@ class ProjectsIT extends FundsITSupport {
         long d=debt(a,fx.admin().participantId(),"INSTALLMENT_EXPENSE",purchase,"Purchase",600,"ACTIVE"); debtPayment(a,d,fx.admin().participantId(),200,"2026-12-18","CASH_OUTFLOW"); jdbc.update("UPDATE debts SET remaining_amount=200 WHERE account_id=? AND id=?",a,d);
         assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/expense-allocations","{\"expenseId\":"+purchase+",\"amount\":600,\"idempotencyKey\":\""+key("installment")+"\"}").status()).isEqualTo(201);
         var s=httpGet(fx.admin(),projects(a)+"/"+p+"/summary").body();
-        assertThat(s.get("executed").decimalValue()).isEqualByComparingTo("600"); assertThat(s.get("capitalPaid").decimalValue()).isEqualByComparingTo("400"); assertThat(s.get("capitalPending").decimalValue()).isEqualByComparingTo("200");
+        assertThat(s.get("executed").decimalValue()).isEqualByComparingTo("600"); assertThat(s.get("paid").decimalValue()).isEqualByComparingTo("400"); assertThat(s.get("pendingPayment").decimalValue()).isEqualByComparingTo("200"); assertThat(s.get("capitalPaid").decimalValue()).isEqualByComparingTo("400"); assertThat(s.get("capitalPending").decimalValue()).isEqualByComparingTo("200");
     }
 
     @Test
@@ -128,5 +132,19 @@ class ProjectsIT extends FundsITSupport {
         assertThat(httpPost(fx.admin(),projects(a)+"/"+p1+"/budget-lines/"+lineId+"/revisions","{\"plannedAmount\":120,\"reason\":\"scope\",\"idempotencyKey\":\""+key("revision")+"\"}").status()).isEqualTo(201);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM project_budget_revisions WHERE account_id=? AND budget_line_id=?",Integer.class,a,lineId)).isEqualTo(2);
         assertThatThrownBy(() -> jdbc.update("DELETE FROM project_budget_revisions WHERE account_id=? AND budget_line_id=?",a,lineId)).isInstanceOf(Exception.class);
+    }
+
+    @Test
+    void erroneousExpenseAssociationsCanBeReplacedOrCancelledWithoutChangingExpense() throws Exception {
+        Fx fx=fixture(); long a=fx.accountId(), p=createProject(fx.admin(),a,"Corrections"); long cat=category(a,"EXPENSE"), pm=method(a,"DEBIT_CARD"), e=expense(a,cat,pm,fx.admin().participantId(),100,"2026-12-18","PAID","SIMPLE","ACTIVE");
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/expense-allocations","{\"expenseId\":"+e+",\"amount\":60,\"idempotencyKey\":\""+key("association")+"\"}").status()).isEqualTo(201);
+        long allocation=jdbc.queryForObject("SELECT id FROM project_expense_allocations WHERE account_id=? AND project_id=?",Long.class,a,p);
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/expense-allocations/"+allocation+"/replace","{\"expenseId\":"+e+",\"amount\":30,\"reason\":\"corregir\",\"idempotencyKey\":\""+key("replace")+"\"}").status()).isEqualTo(201);
+        assertThat(jdbc.queryForObject("SELECT status FROM project_expense_allocations WHERE account_id=? AND id=?",String.class,a,allocation)).isEqualTo("CANCELLED");
+        long replacement=jdbc.queryForObject("SELECT id FROM project_expense_allocations WHERE account_id=? AND project_id=? AND status='ACTIVE'",Long.class,a,p);
+        assertThat(jdbc.queryForObject("SELECT amount FROM project_expense_allocations WHERE account_id=? AND id=?",java.math.BigDecimal.class,a,replacement)).isEqualByComparingTo("30");
+        assertThat(jdbc.queryForObject("SELECT amount FROM expenses WHERE account_id=? AND id=?",java.math.BigDecimal.class,a,e)).isEqualByComparingTo("100");
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/expense-allocations/"+replacement+"/cancel","{\"reason\":\"anular\"}").status()).isEqualTo(204);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM project_expense_allocations WHERE account_id=? AND expense_id=? AND status='ACTIVE'",Integer.class,a,e)).isZero();
     }
 }

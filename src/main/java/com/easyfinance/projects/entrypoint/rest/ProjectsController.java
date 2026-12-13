@@ -41,6 +41,8 @@ public class ProjectsController {
     public record RealizeRequest(@NotNull Long expenseId, @NotNull BigDecimal amount, @NotBlank String idempotencyKey) {}
     public record BudgetRevisionRequest(@NotNull BigDecimal plannedAmount, @NotBlank String reason, @NotBlank String idempotencyKey) {}
     public record FinancingRequest(@NotBlank String sourceKind, Long fundId, Long debtId, @NotNull BigDecimal plannedAmount, @NotBlank String idempotencyKey) {}
+    public record FinancingAdjustmentRequest(@NotNull BigDecimal plannedAmount, @NotBlank String reason, @NotBlank String idempotencyKey) {}
+    public record AssociationCancelRequest(@NotBlank String reason) {}
     public record AssetRequest(Long stageId, @NotNull Long assetId, @NotBlank String role, String reason, @NotBlank String idempotencyKey) {}
     public record TransitionRequest(String reason, Boolean confirm) {}
 
@@ -53,6 +55,22 @@ public class ProjectsController {
     public List<ProjectView> list(@PathVariable long accountId,@RequestParam(required=false) String state) { return projects.list(accountId,state); }
     @GetMapping("/{projectId}")
     public ProjectDetail get(@PathVariable long accountId,@PathVariable long projectId) { return projects.get(accountId,projectId); }
+    @GetMapping("/{projectId}/stages")
+    public List<java.util.Map<String,Object>> stages(@PathVariable long accountId,@PathVariable long projectId) { return projects.stages(accountId,projectId); }
+    @GetMapping("/{projectId}/budget-lines")
+    public List<java.util.Map<String,Object>> budgetLines(@PathVariable long accountId,@PathVariable long projectId) { return projects.budgetLines(accountId,projectId); }
+    @GetMapping("/{projectId}/budget-lines/{lineId}/revisions")
+    public List<java.util.Map<String,Object>> revisions(@PathVariable long accountId,@PathVariable long projectId,@PathVariable long lineId) { return projects.budgetRevisions(accountId,projectId,lineId); }
+    @GetMapping("/{projectId}/expense-allocations")
+    public List<java.util.Map<String,Object>> allocations(@PathVariable long accountId,@PathVariable long projectId) { return projects.allocations(accountId,projectId); }
+    @GetMapping("/{projectId}/commitments")
+    public List<java.util.Map<String,Object>> commitments(@PathVariable long accountId,@PathVariable long projectId) { return projects.commitments(accountId,projectId); }
+    @GetMapping("/{projectId}/financing-plans")
+    public List<java.util.Map<String,Object>> financingPlans(@PathVariable long accountId,@PathVariable long projectId) { return projects.financing(accountId,projectId); }
+    @GetMapping("/{projectId}/asset-links")
+    public List<java.util.Map<String,Object>> assetLinks(@PathVariable long accountId,@PathVariable long projectId) { return projects.assets(accountId,projectId); }
+    @GetMapping("/{projectId}/deviations")
+    public List<java.util.Map<String,Object>> deviations(@PathVariable long accountId,@PathVariable long projectId) { return projects.deviations(accountId,projectId); }
     @PostMapping("/{projectId}/budget-lines")
     public ResponseEntity<Void> budget(@PathVariable long accountId,@PathVariable long projectId,@Valid @RequestBody BudgetRequest r) { projects.addBudgetLine(accountId,projectId,new BudgetLine(r.name(),r.stageId(),r.categoryId(),r.lineType(),r.plannedAmount(),r.reason(),r.idempotencyKey())); return ResponseEntity.status(HttpStatus.CREATED).build(); }
     @PostMapping("/{projectId}/budget-lines/{lineId}/revisions")
@@ -61,12 +79,18 @@ public class ProjectsController {
     public ResponseEntity<Void> stage(@PathVariable long accountId,@PathVariable long projectId,@Valid @RequestBody StageRequest r) { projects.addStage(accountId,projectId,new Stage(r.name(),r.sequenceNumber(),r.plannedStartDate(),r.plannedEndDate(),r.idempotencyKey())); return ResponseEntity.status(HttpStatus.CREATED).build(); }
     @PostMapping("/{projectId}/expense-allocations")
     public ResponseEntity<Void> allocation(@PathVariable long accountId,@PathVariable long projectId,@Valid @RequestBody AllocationRequest r) { projects.allocate(accountId,projectId,new Allocation(r.stageId(),r.budgetLineId(),r.expenseId(),r.amount(),r.reason(),r.idempotencyKey())); return ResponseEntity.status(HttpStatus.CREATED).build(); }
+    @PostMapping("/{projectId}/expense-allocations/{allocationId}/cancel")
+    public ResponseEntity<Void> cancelAllocation(@PathVariable long accountId,@PathVariable long projectId,@PathVariable long allocationId,@Valid @RequestBody AssociationCancelRequest r) { projects.cancelAllocation(accountId,projectId,allocationId,r.reason()); return ResponseEntity.noContent().build(); }
+    @PostMapping("/{projectId}/expense-allocations/{allocationId}/replace")
+    public ResponseEntity<Void> replaceAllocation(@PathVariable long accountId,@PathVariable long projectId,@PathVariable long allocationId,@Valid @RequestBody AllocationRequest r) { projects.replaceAllocation(accountId,projectId,allocationId,new Allocation(r.stageId(),r.budgetLineId(),r.expenseId(),r.amount(),r.reason(),r.idempotencyKey())); return ResponseEntity.status(HttpStatus.CREATED).build(); }
     @PostMapping("/{projectId}/commitments")
     public ResponseEntity<Void> commitment(@PathVariable long accountId,@PathVariable long projectId,@Valid @RequestBody CommitmentRequest r) { projects.addCommitment(accountId,projectId,new Commitment(r.stageId(),r.budgetLineId(),r.description(),r.expectedAmount(),r.expectedDate(),r.idempotencyKey())); return ResponseEntity.status(HttpStatus.CREATED).build(); }
     @PostMapping("/{projectId}/commitments/{commitmentId}/realize")
     public ResponseEntity<Void> realize(@PathVariable long accountId,@PathVariable long projectId,@PathVariable long commitmentId,@Valid @RequestBody RealizeRequest r) { projects.realize(accountId,projectId,commitmentId,r.expenseId(),r.amount(),r.idempotencyKey()); return ResponseEntity.noContent().build(); }
     @PostMapping("/{projectId}/financing-plans")
     public ResponseEntity<Void> financing(@PathVariable long accountId,@PathVariable long projectId,@Valid @RequestBody FinancingRequest r) { projects.addFinancing(accountId,projectId,new Financing(r.sourceKind(),r.fundId(),r.debtId(),r.plannedAmount(),r.idempotencyKey())); return ResponseEntity.status(HttpStatus.CREATED).build(); }
+    @PostMapping("/{projectId}/financing-plans/{planId}/adjust")
+    public ResponseEntity<Void> adjustFinancing(@PathVariable long accountId,@PathVariable long projectId,@PathVariable long planId,@Valid @RequestBody FinancingAdjustmentRequest r) { projects.adjustFinancing(accountId,projectId,planId,r.plannedAmount(),r.reason(),r.idempotencyKey()); return ResponseEntity.noContent().build(); }
     @PostMapping("/{projectId}/asset-links")
     public ResponseEntity<Void> asset(@PathVariable long accountId,@PathVariable long projectId,@Valid @RequestBody AssetRequest r) { projects.linkAsset(accountId,projectId,new AssetLink(r.stageId(),r.assetId(),r.role(),r.reason(),r.idempotencyKey())); return ResponseEntity.status(HttpStatus.CREATED).build(); }
     @PostMapping("/{projectId}/close")
