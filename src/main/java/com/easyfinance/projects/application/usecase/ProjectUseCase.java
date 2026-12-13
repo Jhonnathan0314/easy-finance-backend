@@ -30,9 +30,9 @@ public class ProjectUseCase {
 
     public record ProjectView(Long id, String name, String description, String state, String scope, Long ownerParticipantId,
                               LocalDate plannedStartDate, LocalDate plannedEndDate, Long version) {}
-    public record Summary(BigDecimal original, BigDecimal current, BigDecimal executed, BigDecimal paid, BigDecimal pendingPayment,
+    public record ProjectSummary(BigDecimal original, BigDecimal current, BigDecimal executed, BigDecimal paid, BigDecimal pendingPayment,
                           BigDecimal committed, BigDecimal balanceToCommit, BigDecimal overspent, BigDecimal variancePercent) {}
-    public record ProjectDetail(ProjectView project, Summary summary) {}
+    public record ProjectDetail(ProjectView project, ProjectSummary summary) {}
     public record CreateProject(String name, String description, String state, String scope, Long ownerParticipantId,
                                 LocalDate plannedStartDate, LocalDate plannedEndDate, String idempotencyKey) {}
     public record BudgetLine(String name, Long stageId, Long categoryId, String lineType, BigDecimal plannedAmount, String reason, String idempotencyKey) {}
@@ -168,7 +168,7 @@ public class ProjectUseCase {
         jdbc.update("INSERT INTO project_asset_links(account_id,project_id,stage_id,asset_id,role,reason,idempotency_key,request_hash,created_by) VALUES(?,?,?,?,?,?,?,?,?)",accountId,projectId,a.stageId(),a.assetId(),a.role(),a.reason(),k,hash(a.assetId(),a.role()),ctx.user().userId());
     }
 
-    public Summary summary(long accountId,long projectId) {
+    public ProjectSummary summary(long accountId,long projectId) {
         ctx.reader(accountId); checkProjectAccount(accountId,projectId);
         BigDecimal current=jdbc.queryForObject("SELECT COALESCE(SUM(planned_amount),0) FROM project_budget_lines WHERE account_id=? AND project_id=? AND status='ACTIVE'",BigDecimal.class,accountId,projectId);
         BigDecimal original=jdbc.queryForObject("SELECT COALESCE(SUM(new_amount),0) FROM project_budget_revisions r WHERE r.account_id=? AND r.project_id=? AND r.revision_type='INITIAL'",BigDecimal.class,accountId,projectId);
@@ -177,7 +177,7 @@ public class ProjectUseCase {
         BigDecimal committed=jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount),0) FROM project_commitments WHERE account_id=? AND project_id=? AND status IN ('PLANNED','COMMITTED')",BigDecimal.class,accountId,projectId);
         BigDecimal balance=current.subtract(executed).subtract(committed); BigDecimal over=balance.signum()<0?balance.negate():BigDecimal.ZERO;
         BigDecimal variance=current.signum()==0?BigDecimal.ZERO:executed.add(committed).subtract(current).multiply(BigDecimal.valueOf(100)).divide(current,2,java.math.RoundingMode.HALF_UP);
-        return new Summary(original,current,executed,paid,executed.subtract(paid),committed,balance,over,variance);
+        return new ProjectSummary(original,current,executed,paid,executed.subtract(paid),committed,balance,over,variance);
     }
 
     @Transactional
@@ -185,17 +185,17 @@ public class ProjectUseCase {
     @Transactional
     public ProjectView reopen(long accountId,long projectId,String reason) { return transition(accountId,projectId,"ACTIVE",reason,true); }
     private ProjectView transition(long accountId,long projectId,String state,String reason,boolean confirm) {
-        mutableProject(accountId,projectId); ProjectView p=project(accountId,projectId,true); Summary s=summaryWithoutAccess(accountId,projectId);
+        mutableProject(accountId,projectId); ProjectView p=project(accountId,projectId,true); ProjectSummary s=summaryWithoutAccess(accountId,projectId);
         long open=jdbc.queryForObject("SELECT COUNT(*) FROM project_commitments WHERE account_id=? AND project_id=? AND status IN ('PLANNED','COMMITTED')",Long.class,accountId,projectId);
         if ("CLOSED".equals(state) && (open>0 || s.balanceToCommit().signum()<0) && (!confirm || reason==null || reason.isBlank())) throw new BusinessRuleViolationException("PROJECT_CLOSE_REQUIRES_CONFIRMATION","Closing with open commitments or deviation requires confirmation and justification.");
         jdbc.update("UPDATE projects SET state=?,actual_end_date=CASE WHEN ?='CLOSED' THEN COALESCE(actual_end_date,?) ELSE actual_end_date END,version=version+1,updated_at=NOW(),updated_by=? WHERE account_id=? AND id=?",state,state,ctx.today(),ctx.user().userId(),accountId,projectId);
         ctx.audit("PROJECT_"+state,"PROJECT",projectId,accountId,LiquidityContext.map("reason",reason,"openCommitments",open),Map.of("state",p.state()),Map.of("state",state));
         return project(accountId,projectId,false);
     }
-    private Summary summaryWithoutAccess(long accountId,long projectId) { // called only after a writer lock
+    private ProjectSummary summaryWithoutAccess(long accountId,long projectId) { // called only after a writer lock
         BigDecimal current=jdbc.queryForObject("SELECT COALESCE(SUM(planned_amount),0) FROM project_budget_lines WHERE account_id=? AND project_id=? AND status='ACTIVE'",BigDecimal.class,accountId,projectId);
         BigDecimal executed=jdbc.queryForObject("SELECT COALESCE(SUM(ea.amount),0) FROM project_expense_allocations ea JOIN expenses e ON e.account_id=ea.account_id AND e.id=ea.expense_id WHERE ea.account_id=? AND ea.project_id=? AND ea.status='ACTIVE' AND e.status='ACTIVE'",BigDecimal.class,accountId,projectId);
         BigDecimal committed=jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount),0) FROM project_commitments WHERE account_id=? AND project_id=? AND status IN ('PLANNED','COMMITTED')",BigDecimal.class,accountId,projectId);
-        BigDecimal balance=current.subtract(executed).subtract(committed); return new Summary(BigDecimal.ZERO,current,executed,BigDecimal.ZERO,executed,committed,balance,balance.signum()<0?balance.negate():BigDecimal.ZERO,BigDecimal.ZERO);
+        BigDecimal balance=current.subtract(executed).subtract(committed); return new ProjectSummary(BigDecimal.ZERO,current,executed,BigDecimal.ZERO,executed,committed,balance,balance.signum()<0?balance.negate():BigDecimal.ZERO,BigDecimal.ZERO);
     }
 }

@@ -71,5 +71,5 @@ public class ProjectsController {
     @PostMapping("/{projectId}/reopen")
     public ProjectView reopen(@PathVariable long accountId,@PathVariable long projectId,@RequestBody(required=false) TransitionRequest r) { return projects.reopen(accountId,projectId,r==null?null:r.reason()); }
     @GetMapping("/{projectId}/summary")
-    public ProjectUseCase.Summary summary(@PathVariable long accountId,@PathVariable long projectId) { return projects.summary(accountId,projectId); }
+    public ProjectUseCase.ProjectSummary summary(@PathVariable long accountId,@PathVariable long projectId) { return projects.summary(accountId,projectId); }
 }
