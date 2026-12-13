@@ -75,6 +75,12 @@ public class ExpenseManagementUseCase implements
     private com.easyfinance.shared.application.FundReferenceGuardPort fundGuard;
     private com.easyfinance.shared.application.CardReferenceGuardPort cardGuard;
     private com.easyfinance.shared.application.AssetReferenceGuardPort assetGuard;
+    private com.easyfinance.shared.application.ProjectReferenceGuardPort projectGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProjectGuard(com.easyfinance.shared.application.ProjectReferenceGuardPort projectGuard) {
+        this.projectGuard = projectGuard;
+    }
 
     /** EF-12: an expense that an active asset capitalization references cannot be cancelled or edited in amount, date or payment method. Absent in plain unit tests. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -256,6 +262,9 @@ public class ExpenseManagementUseCase implements
         if (assetGuard != null) {
             assetGuard.requireExpenseUnchanged(command.accountId(), expense.id(), command.amount() == null ? null : command.amount().amount(), command.expenseDate(), command.paymentMethodId());
         }
+        if (projectGuard != null) {
+            projectGuard.requireExpenseUnchanged(command.accountId(), expense.id(), command.amount() == null ? null : command.amount().amount(), command.expenseDate(), command.paymentMethodId());
+        }
         if (cardGuard != null) {
             if (command.amount() != null && command.amount().amount().compareTo(expense.amount().amount()) < 0) {
                 cardGuard.requireExpenseAmountChange(command.accountId(), expense.id(), command.amount().amount());
@@ -326,6 +335,9 @@ public class ExpenseManagementUseCase implements
         }
         if (assetGuard != null) {
             assetGuard.requireExpenseNotReferenced(accountId, expense.id());
+        }
+        if (projectGuard != null) {
+            projectGuard.requireExpenseCanChange(accountId, expense.id(), BigDecimal.ZERO);
         }
         if (cardGuard != null) {
             cardGuard.requireExpenseCanChange(accountId, expense.id(), BigDecimal.ZERO);
