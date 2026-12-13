@@ -45,13 +45,13 @@ class V28V29InterestOnlyMigrationIT {
         jdbc.update("INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, interest_amount, currency, payment_date, status) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 acc, mortgage, part, "INSTALLMENT", 100, 80, 20, "COP", LocalDate.of(2026, 5, 1), "ACTIVE");
         String debtsBefore = jdbc.queryForList("SELECT id, account_id, participant_id, source_type, name, total_amount, scheduled_total_amount, remaining_amount, installment_count, installment_amount, start_date, end_date, state FROM debts ORDER BY id").toString();
-        String paymentsBefore = jdbc.queryForList("SELECT to_jsonb(p) - 'payment_method_id' FROM debt_payments p ORDER BY id").toString();
+        String paymentsBefore = jdbc.queryForList("SELECT to_jsonb(p) - 'payment_method_id' - 'idempotency_key' - 'request_hash' FROM debt_payments p ORDER BY id").toString();
 
         Flyway.configure().dataSource(ds).load().migrate();
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version IN ('28','29') AND success", Integer.class)).isEqualTo(2);
         assertThat(jdbc.queryForList("SELECT id, account_id, participant_id, source_type, name, total_amount, scheduled_total_amount, remaining_amount, installment_count, installment_amount, start_date, end_date, state FROM debts ORDER BY id").toString()).isEqualTo(debtsBefore);
-        assertThat(jdbc.queryForList("SELECT to_jsonb(p) - 'payment_method_id' FROM debt_payments p ORDER BY id").toString()).isEqualTo(paymentsBefore);
+        assertThat(jdbc.queryForList("SELECT to_jsonb(p) - 'payment_method_id' - 'idempotency_key' - 'request_hash' FROM debt_payments p ORDER BY id").toString()).isEqualTo(paymentsBefore);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM debts WHERE repayment_mode = 'STANDARD' AND periodic_interest_rate IS NULL AND interest_period IS NULL AND originated_on IS NULL", Integer.class)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM debt_capital_movements", Integer.class)).isZero(); // no backfill
 

@@ -80,9 +80,10 @@ public class ExpensesController {
     }
 
     @PostMapping("/installments")
-    @ResponseStatus(HttpStatus.CREATED)
-    public ExpenseResponseDto createInstallment(@PathVariable Long accountId, @Valid @RequestBody CreateInstallmentExpenseRequest request) {
-        return ExpenseRestMapper.toDto(createInstallmentExpensePort.createInstallmentExpense(ExpenseRestMapper.toCommand(accountId, request)));
+    public ResponseEntity<ExpenseResponseDto> createInstallment(@PathVariable Long accountId, @Valid @RequestBody CreateInstallmentExpenseRequest request) {
+        IdempotencyOutcomeContext.clear();
+        ExpenseResponseDto response = ExpenseRestMapper.toDto(createInstallmentExpensePort.createInstallmentExpense(ExpenseRestMapper.toCommand(accountId, request)));
+        return ResponseEntity.status(IdempotencyOutcomeContext.replay() ? HttpStatus.OK : HttpStatus.CREATED).body(response);
     }
 
     @GetMapping
@@ -145,12 +146,13 @@ public class ExpensesController {
     }
 
     @PostMapping("/{expenseId}/duplicate")
-    @ResponseStatus(HttpStatus.CREATED)
-    public ExpenseResponseDto duplicate(
+    public ResponseEntity<ExpenseResponseDto> duplicate(
             @PathVariable Long accountId,
             @PathVariable Long expenseId,
             @Valid @RequestBody DuplicateExpenseRequest request
     ) {
-        return ExpenseRestMapper.toDto(duplicateExpensePort.duplicateExpense(ExpenseRestMapper.toCommand(accountId, expenseId, request)));
+        IdempotencyOutcomeContext.clear();
+        ExpenseResponseDto response = ExpenseRestMapper.toDto(duplicateExpensePort.duplicateExpense(ExpenseRestMapper.toCommand(accountId, expenseId, request)));
+        return ResponseEntity.status(IdempotencyOutcomeContext.replay() ? HttpStatus.OK : HttpStatus.CREATED).body(response);
     }
 }

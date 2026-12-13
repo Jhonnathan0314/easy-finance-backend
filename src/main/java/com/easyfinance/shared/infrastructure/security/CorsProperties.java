@@ -28,6 +28,7 @@ public class CorsProperties {
             "Content-Type",
             "Accept",
             "Origin",
+            "Idempotency-Key",
             "X-Correlation-Id"
     ));
 

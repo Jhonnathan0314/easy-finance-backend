@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -38,8 +39,8 @@ public class AuditEventQueryUseCase {
         authorization.requireActiveAdminForActiveAccount(accountId, user.participantId());
         List<Object> args = new ArrayList<>();
         String where = " WHERE account_id = ?"; args.add(accountId);
-        if (from != null) { where += " AND occurred_at >= ?"; args.add(from); }
-        if (to != null) { where += " AND occurred_at < ?"; args.add(to); }
+        if (from != null) { where += " AND occurred_at >= ?"; args.add(sqlInstant(from)); }
+        if (to != null) { where += " AND occurred_at < ?"; args.add(sqlInstant(to)); }
         if (eventType != null && !eventType.isBlank()) { where += " AND event_type = ?"; args.add(eventType); }
         if (aggregateType != null && !aggregateType.isBlank()) { where += " AND aggregate_type = ?"; args.add(aggregateType); }
         if (aggregateId != null) { where += " AND aggregate_id = ?"; args.add(aggregateId); }
@@ -56,5 +57,6 @@ public class AuditEventQueryUseCase {
         return new Page(content, page, size, total, (int) Math.ceil((double) total / size));
     }
     private Map<String,Object> json(String raw) { try { return raw == null ? null : mapper.readValue(raw, new TypeReference<>() {}); } catch (Exception e) { return Map.of(); } }
+    private static OffsetDateTime sqlInstant(Instant value) { return value.atOffset(ZoneOffset.UTC); }
     private static Long nullable(long value, boolean wasNull) { return wasNull ? null : value; }
 }

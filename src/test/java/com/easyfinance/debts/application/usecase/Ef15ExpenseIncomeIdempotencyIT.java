@@ -1,7 +1,11 @@
 package com.easyfinance.debts.application.usecase;
 
 import com.easyfinance.expenses.application.command.CreateExpenseCommand;
+import com.easyfinance.expenses.application.command.CreateInstallmentExpenseCommand;
+import com.easyfinance.expenses.application.command.DuplicateExpenseCommand;
 import com.easyfinance.expenses.application.port.in.CreateExpensePort;
+import com.easyfinance.expenses.application.port.in.CreateInstallmentExpensePort;
+import com.easyfinance.expenses.application.port.in.DuplicateExpensePort;
 import com.easyfinance.expenses.application.response.ExpenseResponse;
 import com.easyfinance.expenses.domain.model.ExpensePaymentState;
 import com.easyfinance.income.application.command.CreateIncomeCommand;
@@ -22,6 +26,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class Ef15ExpenseIncomeIdempotencyIT extends InterestOnlyITSupport {
     @Autowired CreateExpensePort createExpensePort;
+    @Autowired CreateInstallmentExpensePort createInstallmentExpensePort;
+    @Autowired DuplicateExpensePort duplicateExpensePort;
     @Autowired CreateIncomePort createIncomePort;
 
     @AfterEach void clearKey() { RequestIdempotencyContext.clear(); }
@@ -47,6 +53,19 @@ class Ef15ExpenseIncomeIdempotencyIT extends InterestOnlyITSupport {
         assertThatThrownBy(() -> income(fx, "ef15-income-001", "130000")).hasMessageContaining("idempotency");
     }
 
+    @Test
+    void installmentAndDuplicateExpensesReplayWithoutCreatingSecondFinancialRecords() {
+        Fx fx = fixture();
+        ExpenseResponse installment = installment(fx, "ef15-installment-001");
+        assertThat(installment(fx, "ef15-installment-001").id()).isEqualTo(installment.id());
+        assertThat(count("expenses WHERE id = " + installment.id())).isEqualTo(1);
+
+        ExpenseResponse source = expense(fx, "ef15-source-001", "80000");
+        ExpenseResponse duplicate = duplicate(fx, source.id(), "ef15-duplicate-001");
+        assertThat(duplicate(fx, source.id(), "ef15-duplicate-001").id()).isEqualTo(duplicate.id());
+        assertThat(count("expenses WHERE account_id = " + fx.accountId() + " AND description = 'Duplicado EF15'")).isEqualTo(1);
+    }
+
     private ExpenseResponse expense(Fx fx, String key, String amount) {
         currentUser.set(fx.partA()); RequestIdempotencyContext.set(key);
         return createExpensePort.createExpense(new CreateExpenseCommand(fx.accountId(), fx.partA(), fx.catHouse(), fx.pmDebit(), "EF15", cop(amount), LocalDate.of(2026, 6, 2), ExpensePaymentState.PAID));
@@ -55,5 +74,18 @@ class Ef15ExpenseIncomeIdempotencyIT extends InterestOnlyITSupport {
     private IncomeResponse income(Fx fx, String key, String amount) {
         currentUser.set(fx.partA()); RequestIdempotencyContext.set(key);
         return createIncomePort.createIncome(new CreateIncomeCommand(fx.accountId(), fx.partA(), fx.catIncome(), "EF15", cop(amount), LocalDate.of(2026, 6, 3)));
+    }
+
+    private ExpenseResponse installment(Fx fx, String key) {
+        currentUser.set(fx.partA()); RequestIdempotencyContext.set(key);
+        return createInstallmentExpensePort.createInstallmentExpense(new CreateInstallmentExpenseCommand(
+                fx.accountId(), fx.partA(), fx.catHouse(), fx.pmDebit(), "Compra EF15", cop("300000"),
+                LocalDate.of(2026, 6, 4), 3, cop("110000"), LocalDate.of(2026, 7, 4), "Compra EF15", "EF15"));
+    }
+
+    private ExpenseResponse duplicate(Fx fx, long sourceId, String key) {
+        currentUser.set(fx.partA()); RequestIdempotencyContext.set(key);
+        return duplicateExpensePort.duplicateExpense(new DuplicateExpenseCommand(fx.accountId(), sourceId,
+                LocalDate.of(2026, 6, 5), cop("80000"), "Duplicado EF15", ExpensePaymentState.PAID));
     }
 }

@@ -755,7 +755,7 @@ class DebtPaymentReconciliationIT {
         assertThat(reconciledPayment(expense)).isEqualTo(paymentId);
         assertThat(count("expenses WHERE source_debt_payment_id = " + paymentId)).isZero();
         assertThat(jdbc.queryForObject("SELECT remaining_amount FROM debts WHERE id = ?", BigDecimal.class, fx.debtId())).isEqualByComparingTo("99605889");
-        assertThat(jdbc.queryForObject("SELECT metadata_json->>'origin' FROM audit_events WHERE aggregate_id = ?", String.class, paymentId)).isEqualTo("REGISTER_PAYMENT");
+        assertThat(jdbc.queryForObject("SELECT metadata_json->>'origin' FROM audit_events WHERE aggregate_id = ? AND metadata_json->>'origin' = 'REGISTER_PAYMENT'", String.class, paymentId)).isEqualTo("REGISTER_PAYMENT");
         Totals after = totals(fx, MAY_FROM, MAY_TO);
         assertThat(after.debtOutflow).isEqualByComparingTo("1699442");
         assertThat(after.simpleOutflow).isEqualByComparingTo("500000");

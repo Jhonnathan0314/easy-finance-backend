@@ -5,10 +5,13 @@ import com.easyfinance.debts.application.response.DebtResponse;
 import com.easyfinance.debts.application.response.RegisterDebtPaymentResponse;
 import com.easyfinance.debts.domain.model.DebtPaymentType;
 import com.easyfinance.shared.application.RequestIdempotencyContext;
+import com.easyfinance.shared.application.PageQuery;
+import com.easyfinance.shared.application.audit.AuditEventQueryUseCase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -18,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** EF-15: the historical debt-payment writer uses the same transactional claim semantics as newer modules. */
 class Ef15HistoricalWritersIdempotencyIT extends InterestOnlyITSupport {
+    @org.springframework.beans.factory.annotation.Autowired AuditEventQueryUseCase auditQuery;
     @AfterEach
     void clearKey() { RequestIdempotencyContext.clear(); }
 
@@ -60,6 +64,22 @@ class Ef15HistoricalWritersIdempotencyIT extends InterestOnlyITSupport {
         Long eventId = jdbc.queryForObject("SELECT id FROM audit_events WHERE event_type = 'DEBT_PAYMENT_REGISTERED' AND aggregate_id = (SELECT MAX(id) FROM debt_payments WHERE debt_id = ?)", Long.class, debt.id());
         assertThatThrownBy(() -> jdbc.update("UPDATE audit_events SET event_type = 'TAMPERED' WHERE id = ?", eventId))
                 .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
+    void auditTemporalFiltersUsePostgresInstantsAndExclusiveUpperBound() {
+        Fx fx = fixture();
+        DebtResponse debt = createScheduled(fx, "1000000", 1, "1000000");
+        register(fx, debt.id(), "500000", "ef15-audit-time-01");
+        OffsetDateTime occurred = jdbc.queryForObject("SELECT occurred_at FROM audit_events WHERE account_id = ? AND event_type = 'DEBT_PAYMENT_REGISTERED' ORDER BY id DESC LIMIT 1", OffsetDateTime.class, fx.accountId());
+        asAdmin(fx, fx.partA());
+        currentUser.set(fx.partA());
+        var included = auditQuery.list(fx.accountId(), occurred.toInstant().minusSeconds(1), occurred.toInstant().plusSeconds(1),
+                "DEBT_PAYMENT_REGISTERED", null, null, null, null, new PageQuery(0, 10));
+        assertThat(included.totalElements()).isEqualTo(1);
+        var excluded = auditQuery.list(fx.accountId(), occurred.toInstant().plusSeconds(1), null,
+                "DEBT_PAYMENT_REGISTERED", null, null, null, null, new PageQuery(0, 10));
+        assertThat(excluded.totalElements()).isZero();
     }
 
     private RegisterDebtPaymentResponse register(Fx fx, long debtId, String amount, String key) {

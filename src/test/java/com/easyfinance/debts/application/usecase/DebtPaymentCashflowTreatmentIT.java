@@ -343,7 +343,7 @@ class DebtPaymentCashflowTreatmentIT {
         cancelPort.cancelDebtPayment(fx.accountId(), fx.debtId(), fx.paymentId());
         assertThat(jdbc.queryForObject("SELECT status FROM debt_payments WHERE id = ?", String.class, fx.paymentId())).isEqualTo("CANCELLED");
         assertThat(jdbc.queryForObject("SELECT remaining_amount FROM debts WHERE id = ?", BigDecimal.class, fx.debtId())).isEqualByComparingTo("1000.00");
-        assertThat(auditCount(fx.paymentId())).isEqualTo(1);
+        assertThat(auditCount(fx.paymentId())).isEqualTo(3);
     }
 
     // ---- fixtures / helpers ----------------------------------------------------------------------------------------

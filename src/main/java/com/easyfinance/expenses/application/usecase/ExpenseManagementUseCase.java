@@ -211,6 +211,11 @@ public class ExpenseManagementUseCase implements
         validatePaymentMethod(command.accountId(), command.paymentMethodId());
         validateInstallmentData(command.installmentCount(), command.installmentAmount(), command.firstInstallmentDate());
         financedTotal(command.installmentAmount(), command.installmentCount(), command.totalAmount());
+        var claim = claim(IdempotentOperation.CREATE_INSTALLMENT_EXPENSE, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) {
+            return toResponseWithFinancialState(expenseRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
+                    .orElseThrow(() -> new IllegalStateException("Idempotent installment expense resource is missing.")));
+        }
         Expense expense = Expense.createInstallment(
                 command.accountId(),
                 command.categoryId(),
@@ -238,6 +243,8 @@ public class ExpenseManagementUseCase implements
         } catch (DomainException ex) {
             throw new BusinessRuleViolationException("INSTALLMENT_EXPENSE_DEBT_CREATION_FAILED", "Installment expense debt could not be created.", ex);
         }
+        recordAudit("EXPENSE_CREATED", savedExpense, null, savedExpense, currentUser);
+        complete(claim, ResourceType.EXPENSE, savedExpense.id());
         return toResponseWithFinancialState(savedExpense);
     }
 
@@ -317,6 +324,11 @@ public class ExpenseManagementUseCase implements
     public ExpenseResponse duplicateExpense(DuplicateExpenseCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        var claim = claim(IdempotentOperation.DUPLICATE_EXPENSE, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) {
+            return toResponse(expenseRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
+                    .orElseThrow(() -> new IllegalStateException("Idempotent duplicated expense resource is missing.")));
+        }
         Expense source = findExpenseForUpdate(command.accountId(), command.expenseId());
         ensureCanMutate(source, access, currentUser.participantId(), "EXPENSE_DUPLICATE_NOT_ALLOWED");
         source.ensureNotReconciled("EXPENSE_RECONCILED_DUPLICATE_NOT_ALLOWED", "A reconciled expense cannot be duplicated. Unlink the reconciliation first.");
@@ -338,7 +350,10 @@ public class ExpenseManagementUseCase implements
                 command.expenseDate(),
                 command.paymentState() == null ? source.paymentState() : command.paymentState()
         );
-        return toResponse(expenseRepository.save(duplicate));
+        Expense saved = expenseRepository.save(duplicate);
+        recordAudit("EXPENSE_CREATED", saved, null, saved, currentUser);
+        complete(claim, ResourceType.EXPENSE, saved.id());
+        return toResponse(saved);
     }
 
     @Override
