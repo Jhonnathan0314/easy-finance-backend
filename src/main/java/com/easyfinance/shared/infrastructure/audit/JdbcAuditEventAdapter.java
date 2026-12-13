@@ -17,7 +17,7 @@ import java.util.Map;
 @Component
 public class JdbcAuditEventAdapter implements AuditEventPort {
 
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -41,9 +41,9 @@ public class JdbcAuditEventAdapter implements AuditEventPort {
                 event.actorUserId(),
                 event.actorParticipantId(),
                 MDC.get(CorrelationIdFilter.CORRELATION_ID_MDC_KEY),
-                toJson(event.metadata()),
-                toJson(event.previousState()),
-                toJson(event.newState())
+                toJson(AuditPayloadSanitizer.sanitize(event.metadata())),
+                toJson(AuditPayloadSanitizer.sanitize(event.previousState())),
+                toJson(AuditPayloadSanitizer.sanitize(event.newState()))
         );
     }
 

@@ -140,7 +140,7 @@ class AuthControllerSecurityTest {
         mockMvc.perform(options("/api/v1/auth/me")
                         .header("Origin", "http://localhost:4200")
                         .header("Access-Control-Request-Method", "GET")
-                        .header("Access-Control-Request-Headers", "Authorization,Content-Type"))
+                        .header("Access-Control-Request-Headers", "Authorization,Content-Type,Idempotency-Key"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:4200"))
                 .andExpect(header().string("Access-Control-Allow-Credentials", "true"));

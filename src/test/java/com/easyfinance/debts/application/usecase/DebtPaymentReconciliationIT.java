@@ -38,6 +38,7 @@ import com.easyfinance.expenses.domain.model.Expense;
 import com.easyfinance.expenses.domain.model.ExpenseReconciliation;
 import com.easyfinance.expenses.domain.model.ExpensePaymentState;
 import com.easyfinance.shared.application.CurrentUser;
+import com.easyfinance.shared.application.RequestIdempotencyContext;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.application.audit.AuditEvent;
 import com.easyfinance.shared.application.audit.AuditEventPort;
@@ -126,6 +127,7 @@ class DebtPaymentReconciliationIT {
     void reset() {
         auditPort.fail.set(false);
         currentUser.clear();
+        RequestIdempotencyContext.clear();
     }
 
     // ------------------------------------------------------------------------------------------ monetary scenarios
@@ -674,9 +676,14 @@ class DebtPaymentReconciliationIT {
         assertCode(() -> updatePaymentPort.updateDebtPayment(new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394111")), Money.cop(new BigDecimal("1305331")), PAY_DATE.plusDays(1), "n")), "DEBT_PAYMENT_RECONCILED_FINANCIAL_EDIT_NOT_ALLOWED");
         assertCode(() -> updatePaymentPort.updateDebtPayment(new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment, DebtPaymentType.CAPITAL_PAYMENT, Money.cop(new BigDecimal("394111")), Money.cop(new BigDecimal("1305331")), PAY_DATE, "n")), "DEBT_PAYMENT_RECONCILED_FINANCIAL_EDIT_NOT_ALLOWED");
         assertCode(() -> cancelPaymentPort.cancelDebtPayment(fx.accountId(), fx.debtId(), payment), "DEBT_PAYMENT_RECONCILED_CANCEL_NOT_ALLOWED");
-        var notes = updatePaymentPort.updateDebtPayment(new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394111")), Money.cop(new BigDecimal("1305331")), PAY_DATE, "Solo notas"));
+        RequestIdempotencyContext.set("ef15-reconciled-update-01");
+        var notesCommand = new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394111")), Money.cop(new BigDecimal("1305331")), PAY_DATE, "Solo notas");
+        var notes = updatePaymentPort.updateDebtPayment(notesCommand);
+        var notesReplay = updatePaymentPort.updateDebtPayment(notesCommand);
         assertThat(notes.payment().notes()).isEqualTo("Solo notas");
         assertThat(notes.payment().reconciledExpenseId()).isEqualTo(expense);
+        assertThat(notesReplay.payment().notes()).isEqualTo("Solo notas");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE aggregate_type = 'DEBT_PAYMENT' AND aggregate_id = ? AND event_type = 'DEBT_PAYMENT_UPDATED'", Long.class, payment)).isEqualTo(1);
         assertThat(row("debts", fx.debtId())).isEqualTo(debtBefore);
 
         // debt cancellation and the EF-02 reclassification
@@ -755,7 +762,7 @@ class DebtPaymentReconciliationIT {
         assertThat(reconciledPayment(expense)).isEqualTo(paymentId);
         assertThat(count("expenses WHERE source_debt_payment_id = " + paymentId)).isZero();
         assertThat(jdbc.queryForObject("SELECT remaining_amount FROM debts WHERE id = ?", BigDecimal.class, fx.debtId())).isEqualByComparingTo("99605889");
-        assertThat(jdbc.queryForObject("SELECT metadata_json->>'origin' FROM audit_events WHERE aggregate_id = ?", String.class, paymentId)).isEqualTo("REGISTER_PAYMENT");
+        assertThat(jdbc.queryForObject("SELECT metadata_json->>'origin' FROM audit_events WHERE aggregate_id = ? AND metadata_json->>'origin' = 'REGISTER_PAYMENT'", String.class, paymentId)).isEqualTo("REGISTER_PAYMENT");
         Totals after = totals(fx, MAY_FROM, MAY_TO);
         assertThat(after.debtOutflow).isEqualByComparingTo("1699442");
         assertThat(after.simpleOutflow).isEqualByComparingTo("500000");

@@ -19,6 +19,7 @@ import com.easyfinance.periods.domain.PeriodType;
 import com.easyfinance.shared.application.PageQuery;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import com.easyfinance.shared.application.IdempotencyOutcomeContext;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
@@ -61,9 +63,11 @@ public class IncomesController {
     }
 
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public IncomeResponseDto create(@PathVariable Long accountId, @Valid @RequestBody CreateIncomeRequest request) {
-        return IncomeRestMapper.toDto(createIncomePort.createIncome(IncomeRestMapper.toCommand(accountId, request)));
+    public ResponseEntity<IncomeResponseDto> create(@PathVariable Long accountId, @Valid @RequestBody CreateIncomeRequest request) {
+        IdempotencyOutcomeContext.clear();
+        IncomeResponseDto response = IncomeRestMapper.toDto(createIncomePort.createIncome(IncomeRestMapper.toCommand(accountId, request)));
+        return ResponseEntity.status(IdempotencyOutcomeContext.replay() ? HttpStatus.OK : HttpStatus.CREATED)
+                .body(response);
     }
 
     @GetMapping
@@ -122,12 +126,13 @@ public class IncomesController {
     }
 
     @PostMapping("/{incomeId}/duplicate")
-    @ResponseStatus(HttpStatus.CREATED)
-    public IncomeResponseDto duplicate(
+    public ResponseEntity<IncomeResponseDto> duplicate(
             @PathVariable Long accountId,
             @PathVariable Long incomeId,
             @Valid @RequestBody DuplicateIncomeRequest request
     ) {
-        return IncomeRestMapper.toDto(duplicateIncomePort.duplicateIncome(IncomeRestMapper.toCommand(accountId, incomeId, request)));
+        IdempotencyOutcomeContext.clear();
+        IncomeResponseDto response = IncomeRestMapper.toDto(duplicateIncomePort.duplicateIncome(IncomeRestMapper.toCommand(accountId, incomeId, request)));
+        return ResponseEntity.status(IdempotencyOutcomeContext.replay() ? HttpStatus.OK : HttpStatus.CREATED).body(response);
     }
 }

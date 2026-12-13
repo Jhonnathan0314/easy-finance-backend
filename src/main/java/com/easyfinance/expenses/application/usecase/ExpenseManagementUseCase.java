@@ -51,6 +51,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import com.easyfinance.shared.application.audit.AuditEvent;
+import com.easyfinance.shared.application.audit.AuditEventPort;
+import com.easyfinance.receivables.application.service.IdempotencyService;
+import com.easyfinance.receivables.domain.IdempotentOperation;
+import com.easyfinance.receivables.domain.ResourceType;
+import com.easyfinance.shared.application.RequestHash;
+import com.easyfinance.shared.application.RequestIdempotencyContext;
 
 @Service
 public class ExpenseManagementUseCase implements
@@ -76,6 +83,10 @@ public class ExpenseManagementUseCase implements
     private com.easyfinance.shared.application.CardReferenceGuardPort cardGuard;
     private com.easyfinance.shared.application.AssetReferenceGuardPort assetGuard;
     private com.easyfinance.shared.application.ProjectReferenceGuardPort projectGuard;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AuditEventPort audit;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private IdempotencyService idempotency;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setProjectGuard(com.easyfinance.shared.application.ProjectReferenceGuardPort projectGuard) {
@@ -132,6 +143,11 @@ public class ExpenseManagementUseCase implements
         Long assignedParticipantId = assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         validateCategory(command.accountId(), command.categoryId());
         validatePaymentMethod(command.accountId(), command.paymentMethodId());
+        var claim = claim(IdempotentOperation.CREATE_EXPENSE, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) {
+            return toResponse(expenseRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
+                    .orElseThrow(() -> new IllegalStateException("Idempotent expense resource is missing.")));
+        }
         Expense expense = Expense.createSimple(
                 command.accountId(),
                 command.categoryId(),
@@ -142,7 +158,10 @@ public class ExpenseManagementUseCase implements
                 command.expenseDate(),
                 command.paymentState()
         );
-        return toResponse(expenseRepository.save(expense));
+        Expense saved = expenseRepository.save(expense);
+        recordAudit("EXPENSE_CREATED", saved, null, saved, currentUser);
+        complete(claim, ResourceType.EXPENSE, saved.id());
+        return toResponse(saved);
     }
 
     @Override
@@ -192,6 +211,11 @@ public class ExpenseManagementUseCase implements
         validatePaymentMethod(command.accountId(), command.paymentMethodId());
         validateInstallmentData(command.installmentCount(), command.installmentAmount(), command.firstInstallmentDate());
         financedTotal(command.installmentAmount(), command.installmentCount(), command.totalAmount());
+        var claim = claim(IdempotentOperation.CREATE_INSTALLMENT_EXPENSE, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) {
+            return toResponseWithFinancialState(expenseRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
+                    .orElseThrow(() -> new IllegalStateException("Idempotent installment expense resource is missing.")));
+        }
         Expense expense = Expense.createInstallment(
                 command.accountId(),
                 command.categoryId(),
@@ -219,6 +243,8 @@ public class ExpenseManagementUseCase implements
         } catch (DomainException ex) {
             throw new BusinessRuleViolationException("INSTALLMENT_EXPENSE_DEBT_CREATION_FAILED", "Installment expense debt could not be created.", ex);
         }
+        recordAudit("EXPENSE_CREATED", savedExpense, null, savedExpense, currentUser);
+        complete(claim, ResourceType.EXPENSE, savedExpense.id());
         return toResponseWithFinancialState(savedExpense);
     }
 
@@ -249,10 +275,12 @@ public class ExpenseManagementUseCase implements
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
         Expense expense = findExpenseForUpdate(command.accountId(), command.expenseId());
+        ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_UPDATE_NOT_ALLOWED");
+        var claim = claim(IdempotentOperation.UPDATE_EXPENSE, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) return toResponse(findExpense(command.accountId(), claim.resourceId()));
         expense.ensureActive();
         ensureSimpleExpenseLifecycleOperation(expense, "INSTALLMENT_EXPENSE_UPDATE_NOT_ALLOWED", "Installment expense update is not available in this phase.");
         ensureNotDebtPaymentOrigin(expense, "EXPENSE_DEBT_PAYMENT_UPDATE_NOT_ALLOWED", "Expense originated from a debt payment and must be managed from the associated debt.");
-        ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_UPDATE_NOT_ALLOWED");
         if (referenceGuard != null && command.amount() != null && command.amount().amount().compareTo(expense.amount().amount()) < 0) {
             referenceGuard.requireRecordCanChange(command.accountId(), CashReferenceGuardPort.RecordKind.EXPENSE, expense.id(), command.amount().amount());
         }
@@ -285,7 +313,10 @@ public class ExpenseManagementUseCase implements
                 command.expenseDate(),
                 command.paymentState()
         );
-        return toResponse(expenseRepository.save(updated));
+        Expense saved = expenseRepository.save(updated);
+        recordAudit("EXPENSE_UPDATED", saved, expense, saved, currentUser);
+        complete(claim, ResourceType.EXPENSE, saved.id());
+        return toResponse(saved);
     }
 
     @Override
@@ -295,6 +326,11 @@ public class ExpenseManagementUseCase implements
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
         Expense source = findExpenseForUpdate(command.accountId(), command.expenseId());
         ensureCanMutate(source, access, currentUser.participantId(), "EXPENSE_DUPLICATE_NOT_ALLOWED");
+        var claim = claim(IdempotentOperation.DUPLICATE_EXPENSE, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) {
+            return toResponse(expenseRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
+                    .orElseThrow(() -> new IllegalStateException("Idempotent duplicated expense resource is missing.")));
+        }
         source.ensureNotReconciled("EXPENSE_RECONCILED_DUPLICATE_NOT_ALLOWED", "A reconciled expense cannot be duplicated. Unlink the reconciliation first.");
         if (source.status() != ExpenseStatus.ACTIVE) {
             throw new BusinessRuleViolationException("EXPENSE_DUPLICATE_NOT_ALLOWED", "Only active expenses can be duplicated.");
@@ -314,7 +350,10 @@ public class ExpenseManagementUseCase implements
                 command.expenseDate(),
                 command.paymentState() == null ? source.paymentState() : command.paymentState()
         );
-        return toResponse(expenseRepository.save(duplicate));
+        Expense saved = expenseRepository.save(duplicate);
+        recordAudit("EXPENSE_CREATED", saved, null, saved, currentUser);
+        complete(claim, ResourceType.EXPENSE, saved.id());
+        return toResponse(saved);
     }
 
     @Override
@@ -323,10 +362,12 @@ public class ExpenseManagementUseCase implements
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
         Expense expense = findExpenseForUpdate(accountId, expenseId);
+        ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_CANCEL_NOT_ALLOWED");
+        var claim = claim(IdempotentOperation.CANCEL_EXPENSE, Map.of("accountId", accountId, "expenseId", expenseId), accountId, currentUser);
+        if (claim != null && claim.replay()) return;
         expense.ensureActive();
         ensureSimpleExpenseLifecycleOperation(expense, "INSTALLMENT_EXPENSE_CANCEL_NOT_ALLOWED", "Installment expense cancellation is not available in this phase.");
         ensureNotDebtPaymentOrigin(expense, "EXPENSE_DEBT_PAYMENT_CANCEL_NOT_ALLOWED", "Expense originated from a debt payment and must be managed from the associated debt.");
-        ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_CANCEL_NOT_ALLOWED");
         if (referenceGuard != null) {
             referenceGuard.requireRecordCanChange(accountId, CashReferenceGuardPort.RecordKind.EXPENSE, expense.id(), BigDecimal.ZERO);
         }
@@ -342,13 +383,37 @@ public class ExpenseManagementUseCase implements
         if (cardGuard != null) {
             cardGuard.requireExpenseCanChange(accountId, expense.id(), BigDecimal.ZERO);
         }
-        expenseRepository.save(expense.cancel());
+        Expense cancelled = expense.cancel();
+        expenseRepository.save(cancelled);
+        recordAudit("EXPENSE_CANCELLED", expense, expense, cancelled, currentUser);
+        complete(claim, ResourceType.EXPENSE, expenseId);
     }
 
     private CurrentUser currentUser() {
         return currentUserProvider.currentUser()
                 .filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
+    }
+
+    private void recordAudit(String type, Expense aggregate, Expense before, Expense after, CurrentUser user) {
+        if (audit == null) return;
+        audit.record(new AuditEvent(type, "EXPENSE", aggregate.id(), aggregate.accountId(), user.userId(), user.participantId(), Map.of(),
+                before == null ? null : expenseSnapshot(before), expenseSnapshot(after)));
+    }
+
+    private IdempotencyService.Claim claim(IdempotentOperation operation, Object request, Long accountId, CurrentUser user) {
+        if (idempotency == null || RequestIdempotencyContext.key() == null) return null;
+        return idempotency.claim(accountId, operation, RequestIdempotencyContext.key(), RequestHash.of(request), user.userId());
+    }
+
+    private void complete(IdempotencyService.Claim claim, ResourceType type, Long id) {
+        if (claim != null) idempotency.complete(claim, type, id);
+    }
+
+    private static Map<String, Object> expenseSnapshot(Expense expense) {
+        return Map.of("id", expense.id(), "categoryId", expense.categoryId(), "participantId", expense.participantId(),
+                "amount", expense.amount().amount(), "expenseDate", expense.expenseDate(), "paymentState", expense.paymentState().name(),
+                "status", expense.status().name(), "expenseType", expense.expenseType().name());
     }
 
     private Long currentParticipantId() {

@@ -31,7 +31,7 @@ class V46V49CardsMigrationIT {
     private static final String EF13_VIEWS = "('v_project_budget_status')";
     private static final String EF14_TABLES = "('fund_goal_profiles','fund_goal_revisions')";
     private static final String EF14_VIEWS = "('v_savings_goal_status')";
-    private static final String STRUCTURE = "SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name NOT IN " + NEW_TABLES
+    private static final String STRUCTURE = "SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND NOT (table_name IN ('expenses','incomes','debt_payments') AND column_name IN ('idempotency_key','request_hash')) AND table_name NOT IN " + NEW_TABLES
             + " AND table_name NOT IN " + EF12_TABLES + " AND table_name NOT IN " + EF13_TABLES + " AND table_name NOT IN " + EF14_TABLES + " AND table_name NOT IN " + EF12_VIEWS + " AND table_name NOT IN " + EF13_VIEWS + " AND table_name NOT IN " + EF14_VIEWS + " AND table_name NOT IN (SELECT viewname FROM pg_views WHERE schemaname = 'public' AND (viewname LIKE 'v\\_card\\_%' OR viewname LIKE '%\\_v2')) AND NOT (table_name IN ('funds','fund_movements') AND column_name IN ('card_financial_account_id','card_payment_transfer_id')) ORDER BY table_name, ordinal_position";
     private static final String VIEWS_OLD = "SELECT viewname || ':' || md5(definition) FROM pg_views WHERE schemaname = 'public' AND viewname NOT IN " + EF12_VIEWS + " AND viewname NOT IN " + EF13_VIEWS + " AND viewname NOT IN " + EF14_VIEWS + " AND viewname NOT LIKE 'v\\_card\\_%' AND viewname NOT LIKE '%\\_v2' ORDER BY 1";
     private static final String ROWS = "SELECT 'expenses', COUNT(*), COALESCE(md5(string_agg(to_jsonb(t)::text, '' ORDER BY id)), '') FROM expenses t UNION ALL SELECT 'account_transfers', COUNT(*), COALESCE(md5(string_agg(to_jsonb(t)::text, '' ORDER BY id)), '') FROM account_transfers t "
@@ -53,13 +53,13 @@ class V46V49CardsMigrationIT {
         jdbc.update("INSERT INTO funds (account_id, name, normalized_name, kind, scope, idempotency_key, request_hash) VALUES (?,'SOAT','soat','CONTINGENCY','FAMILY','fund-key-0001','h')", acc);
         String structure = jdbc.queryForList(STRUCTURE).toString();
         List<String> views = jdbc.queryForList(VIEWS_OLD, String.class);
-        String rows = jdbc.queryForList(ROWS).toString();
+        String rows = jdbc.queryForList(ROWS.replace("to_jsonb(t)::text", "(to_jsonb(t) - 'idempotency_key' - 'request_hash')::text")).toString();
 
         Flyway.configure().dataSource(ds).load().migrate();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version IN ('46','47','48','49') AND success", Integer.class)).isEqualTo(4);
         assertThat(jdbc.queryForList(STRUCTURE).toString()).isEqualTo(structure);
         assertThat(jdbc.queryForList(VIEWS_OLD, String.class)).isEqualTo(views);                 // legacy views untouched (obsolete, kept for the previous image)
-        assertThat(jdbc.queryForList(ROWS).toString()).isEqualTo(rows);
+        assertThat(jdbc.queryForList(ROWS.replace("to_jsonb(t)::text", "(to_jsonb(t) - 'idempotency_key' - 'request_hash')::text")).toString()).isEqualTo(rows);
         for (String t : List.of("card_terms", "card_opening_composition", "card_statements", "card_movements", "card_statement_reconciliations")) {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + t, Integer.class)).isZero();   // no backfill
         }

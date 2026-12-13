@@ -40,6 +40,14 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
+import com.easyfinance.shared.application.audit.AuditEvent;
+import com.easyfinance.shared.application.audit.AuditEventPort;
+import com.easyfinance.receivables.application.service.IdempotencyService;
+import com.easyfinance.receivables.domain.IdempotentOperation;
+import com.easyfinance.receivables.domain.ResourceType;
+import com.easyfinance.shared.application.RequestHash;
+import com.easyfinance.shared.application.RequestIdempotencyContext;
 
 @Service
 public class IncomeManagementUseCase implements
@@ -59,6 +67,10 @@ public class IncomeManagementUseCase implements
     private final IncomeDestinationPort destinationPort;
     private CashReferenceGuardPort referenceGuard;
     private com.easyfinance.shared.application.AssetReferenceGuardPort assetGuard;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AuditEventPort audit;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private IdempotencyService idempotency;
 
     /** EF-12: an income that an active asset disposal references (sale proceeds) cannot be cancelled or edited in amount or date. Absent in plain unit tests. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -117,8 +129,14 @@ public class IncomeManagementUseCase implements
         if (command.financialAccountId() != null) {
             destinationPort.validate(command.accountId(), command.financialAccountId(), command.incomeDate(), memberOwnerOrNull(access));
         }
+        var claim = claim(IdempotentOperation.CREATE_INCOME, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) return toResponse(incomeRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
+                .orElseThrow(() -> new IllegalStateException("Idempotent income resource is missing.")));
         Income income = Income.create(command.accountId(), command.categoryId(), assignedParticipantId, command.description(), command.amount(), command.incomeDate(), command.financialAccountId());
-        return toResponse(incomeRepository.save(income));
+        Income saved = incomeRepository.save(income);
+        recordAudit("INCOME_CREATED", saved, null, saved, currentUser);
+        complete(claim, ResourceType.INCOME, saved.id());
+        return toResponse(saved);
     }
 
     @Override
@@ -165,8 +183,10 @@ public class IncomeManagementUseCase implements
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
         Income income = findIncome(command.accountId(), command.incomeId());
-        income.ensureActive();
         ensureCanMutate(income, access, currentUser.participantId(), "INCOME_UPDATE_NOT_ALLOWED");
+        var claim = claim(IdempotentOperation.UPDATE_INCOME, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) return toResponse(findIncome(command.accountId(), claim.resourceId()));
+        income.ensureActive();
         if (referenceGuard != null && command.amount() != null && command.amount().amount().compareTo(income.amount().amount()) < 0) {
             referenceGuard.requireRecordCanChange(command.accountId(), CashReferenceGuardPort.RecordKind.INCOME, income.id(), command.amount().amount());
         }
@@ -185,7 +205,10 @@ public class IncomeManagementUseCase implements
             // EF-08: a new destination, or a moved date, must stay after the opening day of the destination (untouched destinations are not re-validated)
             destinationPort.validate(command.accountId(), updated.financialAccountId(), updated.incomeDate(), command.financialAccountId() != null ? memberOwnerOrNull(access) : null);
         }
-        return toResponse(incomeRepository.save(updated));
+        Income saved = incomeRepository.save(updated);
+        recordAudit("INCOME_UPDATED", saved, income, saved, currentUser);
+        complete(claim, ResourceType.INCOME, saved.id());
+        return toResponse(saved);
     }
 
     @Override
@@ -195,6 +218,11 @@ public class IncomeManagementUseCase implements
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
         Income source = findIncome(command.accountId(), command.incomeId());
         ensureCanMutate(source, access, currentUser.participantId(), "INCOME_DUPLICATE_NOT_ALLOWED");
+        var claim = claim(IdempotentOperation.DUPLICATE_INCOME, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) {
+            return toResponse(incomeRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
+                    .orElseThrow(() -> new IllegalStateException("Idempotent duplicated income resource is missing.")));
+        }
         if (source.status() != IncomeStatus.ACTIVE) {
             throw new BusinessRuleViolationException("INCOME_DUPLICATE_NOT_ALLOWED", "Only active incomes can be duplicated.");
         }
@@ -210,7 +238,10 @@ public class IncomeManagementUseCase implements
                 command.amount() == null ? source.amount() : command.amount(),
                 command.incomeDate()
         );
-        return toResponse(incomeRepository.save(duplicate));
+        Income saved = incomeRepository.save(duplicate);
+        recordAudit("INCOME_CREATED", saved, null, saved, currentUser);
+        complete(claim, ResourceType.INCOME, saved.id());
+        return toResponse(saved);
     }
 
     @Override
@@ -219,21 +250,47 @@ public class IncomeManagementUseCase implements
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
         Income income = findIncome(accountId, incomeId);
-        income.ensureActive();
         ensureCanMutate(income, access, currentUser.participantId(), "INCOME_CANCEL_NOT_ALLOWED");
+        var claim = claim(IdempotentOperation.CANCEL_INCOME, Map.of("accountId", accountId, "incomeId", incomeId), accountId, currentUser);
+        if (claim != null && claim.replay()) return;
+        income.ensureActive();
         if (referenceGuard != null) {
             referenceGuard.requireRecordCanChange(accountId, CashReferenceGuardPort.RecordKind.INCOME, income.id(), java.math.BigDecimal.ZERO);
         }
         if (assetGuard != null) {
             assetGuard.requireIncomeNotReferenced(accountId, income.id());
         }
-        incomeRepository.save(income.cancel());
+        Income cancelled = income.cancel();
+        incomeRepository.save(cancelled);
+        recordAudit("INCOME_CANCELLED", income, income, cancelled, currentUser);
+        complete(claim, ResourceType.INCOME, incomeId);
     }
 
     private CurrentUser currentUser() {
         return currentUserProvider.currentUser()
                 .filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
+    }
+
+    private void recordAudit(String type, Income aggregate, Income before, Income after, CurrentUser user) {
+        if (audit == null) return;
+        audit.record(new AuditEvent(type, "INCOME", aggregate.id(), aggregate.accountId(), user.userId(), user.participantId(), Map.of(),
+                before == null ? null : incomeSnapshot(before), incomeSnapshot(after)));
+    }
+
+    private IdempotencyService.Claim claim(IdempotentOperation operation, Object request, Long accountId, CurrentUser user) {
+        if (idempotency == null || RequestIdempotencyContext.key() == null) return null;
+        return idempotency.claim(accountId, operation, RequestIdempotencyContext.key(), RequestHash.of(request), user.userId());
+    }
+
+    private void complete(IdempotencyService.Claim claim, ResourceType type, Long id) {
+        if (claim != null) idempotency.complete(claim, type, id);
+    }
+
+    private static Map<String, Object> incomeSnapshot(Income income) {
+        return Map.of("id", income.id(), "categoryId", income.categoryId(), "participantId", income.participantId(),
+                "amount", income.amount().amount(), "incomeDate", income.incomeDate(), "status", income.status().name(),
+                "financialAccountId", income.financialAccountId() == null ? "UNASSIGNED" : income.financialAccountId());
     }
 
     private Long currentParticipantId() {

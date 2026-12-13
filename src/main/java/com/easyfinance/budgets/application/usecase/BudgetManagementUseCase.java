@@ -61,6 +61,8 @@ import com.easyfinance.shared.domain.ConflictException;
 import com.easyfinance.shared.domain.Money;
 import com.easyfinance.shared.domain.NotFoundException;
 import com.easyfinance.shared.domain.UnauthorizedOperationException;
+import com.easyfinance.shared.application.audit.AuditEvent;
+import com.easyfinance.shared.application.audit.AuditEventPort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -102,6 +104,8 @@ public class BudgetManagementUseCase implements
     private final BudgetImpactRepositoryPort impactRepository;
     private final BudgetExpenseExecutionQueryPort expenseExecutionQueryPort;
     private final PeriodResolutionService periodResolution;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AuditEventPort audit;
 
     public BudgetManagementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -137,13 +141,18 @@ public class BudgetManagementUseCase implements
             if (command.periodType() != null && command.periodType() != existing.get().periodType()) {
                 throw typeConflict(existing.get(), command.periodType());
             }
-            return toBudgetResponse(budgetRepository.save(existing.get().update(command.name(), command.status())));
+            Budget before = existing.get();
+            Budget saved = budgetRepository.save(before.update(command.name(), command.status()));
+            recordAudit("BUDGET_UPDATED", saved, before, saved);
+            return toBudgetResponse(saved);
         }
         YearMonth label = YearMonth.of(requireYear(command.year()), requireMonth(command.month()));
         ResolvedPeriod period = creationPeriod(command.accountId(), label, command.periodType());
         ensureNoOverlap(command.accountId(), period, null);
         Budget probe = Budget.create(command.accountId(), command.year(), command.month(), command.name(), period.type(), period.start(), period.end());
-        return toBudgetResponse(budgetRepository.save(probe.update(command.name(), command.status())));
+        Budget saved = budgetRepository.save(probe.update(command.name(), command.status()));
+        recordAudit("BUDGET_CREATED", saved, null, saved);
+        return toBudgetResponse(saved);
     }
 
     @Override
@@ -740,6 +749,19 @@ public class BudgetManagementUseCase implements
                 .filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
         return currentUser.participantId();
+    }
+
+    private void recordAudit(String type, Budget budget, Budget before, Budget after) {
+        if (audit == null) return;
+        CurrentUser actor = currentUserProvider.currentUser().filter(CurrentUser::authenticated).orElse(null);
+        if (actor == null) return;
+        audit.record(new AuditEvent(type, "BUDGET", budget.id(), budget.accountId(), actor.userId(), actor.participantId(), Map.of(),
+                before == null ? null : budgetSnapshot(before), budgetSnapshot(after)));
+    }
+
+    private static Map<String, Object> budgetSnapshot(Budget budget) {
+        return Map.of("id", budget.id(), "year", budget.year(), "month", budget.month(), "name", budget.name(),
+                "status", budget.status().name(), "periodType", budget.periodType().name(), "periodStart", budget.periodStart(), "periodEnd", budget.periodEnd());
     }
 
     private BudgetResponse toBudgetResponse(Budget budget) {
