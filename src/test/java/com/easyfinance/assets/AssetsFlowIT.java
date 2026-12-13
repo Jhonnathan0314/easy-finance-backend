@@ -89,12 +89,17 @@ class AssetsFlowIT extends AssetsITSupport {
         assertThat(num(cancelled.body().get("asset").get("ownershipPercent"))).isEqualByComparingTo("100");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM asset_ownership_versions WHERE asset_id = ? AND status = 'ACTIVE'", Long.class, asset)).isEqualTo(1L);
         assertThat(cancelAt(admin, a, asset, "disposals", disposalId, "otra vez").body().get("replayed").asBoolean()).isTrue();
-        assertThat(disposeOk(admin, a, asset, "2026-12-19", "100", "[" + income(income, "230000000") + "]")).isGreaterThan(disposalId);   // the income is free again
+        assertThat(disposeOk(admin, a, asset, "2026-12-19", "50", "[" + income(income, "230000000") + "]")).isGreaterThan(disposalId);   // the income is free again
 
         // the improvement cannot be cancelled while a disposal dated after it is active? (cap dated 2026-12-10 <= disposal 2026-12-19)
         Reply blocked = cancelAt(admin, a, asset, "capitalizations", cap, "x");
         assertThat(blocked.status()).isEqualTo(409);
         assertThat(blocked.code()).isEqualTo("ASSET_HAS_ACTIVE_DISPOSAL");
+        long earlierExpense = exp(b, 1_000_000, "2026-12-01");
+        Reply replacement = httpPost(admin, assets(a) + "/" + asset + "/capitalizations/" + cap + "/replace", "{\"treatment\":\"IMPROVEMENT\",\"expenseId\":" + earlierExpense
+                + ",\"amount\":1000000,\"reason\":\"fecha anterior\",\"idempotencyKey\":\"" + key() + "\"}");
+        assertThat(replacement.status()).as(replacement.body().toString()).isEqualTo(409);
+        assertThat(replacement.code()).isEqualTo("ASSET_HAS_ACTIVE_DISPOSAL");
     }
 
     @Test

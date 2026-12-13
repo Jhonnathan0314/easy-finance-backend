@@ -306,6 +306,31 @@ class AssetsNetWorthIT extends AssetsITSupport {
     }
 
     @Test
+    void cancellingDisposalWithAnIdAboveLongCacheRestoresOwnershipAndNetWorth() throws Exception {
+        Liq l = liq();
+        Actor admin = l.admin();
+        long asset = asset(admin, l.a(), "Finca", "FAMILY", null);
+        valuationOk(admin, l.a(), asset, "2026-12-16", "100000000");
+        jdbc.queryForObject("SELECT setval('asset_disposals_id_seq', GREATEST((SELECT last_value FROM asset_disposals_id_seq), 127), true)", Long.class);
+        long income = inc(l.b(), 40000000, "2026-12-20");
+        jdbc.update("UPDATE incomes SET financial_account_id = ? WHERE id = ?", l.bank(), income);
+        JsonNode before = nw(l, "2026-12-20");
+
+        Reply sale = dispose(admin, l.a(), asset, "2026-12-20", "40", "[" + income(income, "40000000") + "]");
+        assertThat(sale.status()).as(sale.body().toString()).isEqualTo(201);
+        long disposalId = sale.body().get("disposal").get("id").asLong();
+        assertThat(disposalId).isGreaterThan(127);
+        assertThat(n(sale.body().get("asset").get("ownershipPercent"))).isEqualByComparingTo("60");
+        assertThat(n(nw(l, "2026-12-20").get("assets").get(0).get("attributableValue"))).isEqualByComparingTo("60000000");
+
+        Reply cancelled = cancelAt(admin, l.a(), asset, "disposals", disposalId, "error de captura");
+        assertThat(cancelled.status()).as(cancelled.body().toString()).isEqualTo(200);
+        assertThat(n(cancelled.body().get("asset").get("ownershipPercent"))).isEqualByComparingTo("100");
+        assertThat(n(nw(l, "2026-12-20").get("assets").get(0).get("attributableValue"))).isEqualByComparingTo("100000000");
+        assertThat(n(nw(l, "2026-12-20").get("totalNetWorth"))).isEqualByComparingTo(n(before.get("totalNetWorth")));
+    }
+
+    @Test
     void aSaleBelowTheCarryingValueIsALossAndTheTotalFallsByIt() throws Exception {
         Liq l = liq();
         Actor admin = l.admin();

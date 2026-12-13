@@ -31,6 +31,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.TreeMap;
 
 import static com.easyfinance.liquidity.application.service.LiquidityContext.map;
@@ -168,7 +169,7 @@ public class AssetDisposalUseCase {
         }
         repository.cancelDisposal(accountId, disposalId, reason, actor.userId());
         for (OwnershipRow o : repository.ownership(accountId, assetId, "ACTIVE")) {
-            if (o.disposalId() != null && o.disposalId() == disposalId) {
+            if (Objects.equals(o.disposalId(), disposalId)) {
                 repository.cancelOwnership(accountId, o.id(), "Disposal " + disposalId + " cancelled", actor.userId());
             }
         }

@@ -115,6 +115,7 @@ public class AssetCapitalizationUseCase {
         if (!actor.admin() && expense.participantId() != actor.participantId()) {
             throw new ForbiddenOperationException(AssetAccess.OPERATION_NOT_ALLOWED, "A member can only capitalize its own expenses.");
         }
+        requireNotFrozen(accountId, assetId, expense.date());
         Long excluded = replaced == null ? null : replaced.id();
         if (amount.compareTo(expense.effective()) > 0) {
             throw new BusinessRuleViolationException("CAPITALIZATION_EXCEEDS_RECORD", "The amount exceeds the effective amount of the expense (" + expense.effective().toPlainString() + ").");
