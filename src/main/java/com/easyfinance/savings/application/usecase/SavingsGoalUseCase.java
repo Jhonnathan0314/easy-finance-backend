@@ -56,28 +56,33 @@ public class SavingsGoalUseCase {
     public SavingsGoalView create(long accountId, CreateGoal c) {
         Actor actor = access.writer(accountId);
         String key = key(c.idempotencyKey());
-        GoalRow existing = byKey(accountId, key);
-        if (existing != null) {
-            FundAccess.requireManage(actor, access.visible(accountId, existing.fundId(), actor));
-            FundView existingFund = fundQueries.get(accountId, existing.fundId(), null, null);
-            String existingHash = hash("CREATE", c.name(), c.purpose(), priority(c.priority()), c.scope() == null ? FundScope.FAMILY : c.scope(), existing.fundId(), c.targetAmount(), c.targetDate(), c.targetDatePrecision());
-            if (!Objects.equals(existing.requestHash(), existingHash)) throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "The idempotencyKey was already used with different content.");
-            return view(accountId, existing, true);
-        }
         validateText(c.name(), "SAVINGS_GOAL_NAME_INVALID", 120);
         validatePurpose(c.purpose());
         String priority = priority(c.priority());
         FundScope scope = c.scope() == null ? FundScope.FAMILY : c.scope();
         FundKind kind = c.kind() == null ? FundKind.FUTURE_EXPENSE : c.kind();
+        DatePrecision precision = c.targetDatePrecision() == null ? (c.targetDate() == null ? DatePrecision.NONE : DatePrecision.EXACT) : c.targetDatePrecision();
+        ctx.lockAccountShared(accountId);
+        GoalRow existing = byKey(accountId, key);
+        if (existing != null) {
+            FundAccess.requireManage(actor, access.visible(accountId, existing.fundId(), actor));
+            String existingHash = createHash(c, priority, scope, kind, precision, existing.fundId());
+            if (!Objects.equals(existing.requestHash(), existingHash)) throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "The idempotencyKey was already used with different content.");
+            return view(accountId, existing, true);
+        }
         FundView fund = funds.create(accountId, new CreateFund(c.name(), kind, scope, c.ownerParticipantId(), c.heldFinancialAccountId(), c.targetAmount(), c.targetDate(),
-                c.targetDatePrecision() == null ? DatePrecision.NONE : c.targetDatePrecision(), null, null, c.purpose(), key));
-        String hash = hash("CREATE", c.name(), c.purpose(), priority, scope, fund.id(), c.targetAmount(), c.targetDate(), c.targetDatePrecision());
+                precision, null, null, c.purpose(), key));
+        String hash = createHash(c, priority, scope, kind, precision, fund.id());
         long id = jdbc.queryForObject("INSERT INTO fund_goal_profiles(account_id,fund_id,purpose,priority,goal_state,idempotency_key,request_hash,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id",
                 Long.class, accountId, fund.id(), clean(c.purpose()), priority, "ACTIVE", key, hash, actor.userId(), actor.userId());
         GoalRow row = byId(accountId, id);
         insertRevision(row, "INITIAL", row.purpose(), row.purpose(), row.priority(), row.priority(), row.state(), row.state(), null, key, hash, actor.userId());
         ctx.audit("SAVINGS_GOAL_CREATED", "SAVINGS_GOAL", id, accountId, Map.of("fundId", fund.id(), "priority", priority), null, Map.of("state", "ACTIVE"));
         return view(accountId, row, false);
+    }
+
+    private static String createHash(CreateGoal c, String priority, FundScope scope, FundKind kind, DatePrecision precision, long fundId) {
+        return hash("CREATE", c.name(), c.purpose(), kind, scope, priority, c.ownerParticipantId(), c.heldFinancialAccountId(), c.targetAmount(), c.targetDate(), precision, fundId);
     }
 
     @Transactional

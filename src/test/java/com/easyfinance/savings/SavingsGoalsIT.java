@@ -103,7 +103,7 @@ class SavingsGoalsIT extends FundsITSupport {
     @Test
     void createReplayChecksContentHash() throws Exception {
         Fx fx = fixture(); long a = fx.accountId(); String key = "goal-create-fixed-12345678";
-        String body = "{\"name\":\"Replay\",\"scope\":\"FAMILY\",\"targetAmount\":100000,\"idempotencyKey\":\"" + key + "\"}";
+        String body = "{\"name\":\"Replay\",\"kind\":\"FUTURE_EXPENSE\",\"scope\":\"INDIVIDUAL\",\"ownerParticipantId\":" + fx.member().participantId() + ",\"heldFinancialAccountId\":null,\"targetAmount\":100000,\"targetDatePrecision\":\"NONE\",\"idempotencyKey\":\"" + key + "\"}";
         assertThat(httpPost(fx.admin(), goals(a), body).status()).isEqualTo(201);
         assertThat(httpPost(fx.admin(), goals(a), body).status()).isEqualTo(200);
         assertThat(httpPost(fx.admin(), goals(a), body.replace("100000", "200000")).status()).isEqualTo(409);
