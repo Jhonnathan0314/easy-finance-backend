@@ -36,6 +36,9 @@ import com.easyfinance.debts.domain.model.DebtRepaymentMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
+import java.util.Map;
+import com.easyfinance.shared.application.audit.AuditEvent;
+import com.easyfinance.shared.application.audit.AuditEventPort;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -57,6 +60,8 @@ public class DebtManagementUseCase implements
     private final DebtResponseAssembler debtResponseAssembler;
     private final DebtCapitalMovementRecorder capitalMovementRecorder;
     private final InterestOnlyConsistencyGuard consistencyGuard;
+    @Autowired(required = false)
+    private AuditEventPort audit;
 
     /** Legacy constructor: scheduled debts only (no interest-only facts, no capital movements). */
     public DebtManagementUseCase(
@@ -126,7 +131,9 @@ public class DebtManagementUseCase implements
                 command.interestPeriod(),
                 command.originatedOn()
         );
-        return toResponse(debtRepository.save(debt));
+        Debt saved = debtRepository.save(debt);
+        recordAudit("DEBT_CREATED", saved, null, saved, currentUser);
+        return toResponse(saved);
     }
 
     /**
@@ -234,7 +241,9 @@ public class DebtManagementUseCase implements
             cancelDerivedDebt(accountId, debt);
             return;
         }
-        debtRepository.save(debt.cancel());
+        Debt cancelled = debt.cancel();
+        debtRepository.save(cancelled);
+        recordAudit("DEBT_CANCELLED", debt, debt, cancelled, currentUser);
     }
 
     private void cancelDerivedDebt(Long accountId, Debt debt) {
@@ -253,6 +262,17 @@ public class DebtManagementUseCase implements
         return currentUserProvider.currentUser()
                 .filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
+    }
+
+    private void recordAudit(String type, Debt debt, Debt before, Debt after, CurrentUser actor) {
+        if (audit == null) return;
+        audit.record(new AuditEvent(type, "DEBT", debt.id(), debt.accountId(), actor.userId(), actor.participantId(), Map.of(),
+                before == null ? null : debtSnapshot(before), debtSnapshot(after)));
+    }
+
+    private static Map<String, Object> debtSnapshot(Debt debt) {
+        return Map.of("id", debt.id(), "name", debt.name(), "totalAmount", debt.totalAmount().amount(),
+                "remainingBalance", debt.remainingBalance().amount(), "state", debt.state().name(), "sourceType", debt.sourceType().name());
     }
 
     private Long currentParticipantId() {

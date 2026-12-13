@@ -9,6 +9,7 @@ import com.easyfinance.shared.domain.ConflictException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import com.easyfinance.shared.application.IdempotencyOutcomeContext;
 
 /**
  * Transactional idempotency of the receivables module. The claim is inserted by the operation itself, inside its own transaction, with
@@ -40,6 +41,7 @@ public class IdempotencyService {
         String key = normalizeKey(rawKey);
         var inserted = port.tryInsert(accountId, operation, key, requestHash, userId);
         if (inserted.isPresent()) {
+            IdempotencyOutcomeContext.set(false);
             return new Claim(inserted.get(), false, null, null);
         }
         IdempotencyClaim existing = port.find(accountId, operation, key)
@@ -50,6 +52,7 @@ public class IdempotencyService {
         if (existing.resourceId() == null || existing.resourceType() == null) {
             throw new IllegalStateException("A committed idempotency claim has no resource.");
         }
+        IdempotencyOutcomeContext.set(true);
         return new Claim(existing.id(), true, existing.resourceType(), existing.resourceId());
     }
 

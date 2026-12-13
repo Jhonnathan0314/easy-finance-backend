@@ -27,6 +27,14 @@ import com.easyfinance.debts.application.service.InterestOnlyConsistencyGuard;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.easyfinance.shared.application.audit.AuditEvent;
+import com.easyfinance.shared.application.audit.AuditEventPort;
+import java.util.Map;
+import com.easyfinance.receivables.application.service.IdempotencyService;
+import com.easyfinance.receivables.domain.IdempotentOperation;
+import com.easyfinance.receivables.domain.ResourceType;
+import com.easyfinance.shared.application.RequestHash;
+import com.easyfinance.shared.application.RequestIdempotencyContext;
 
 /**
  * Edits or cancels a debt payment, keeping its associated expense (if any) in sync. Both operations first revert the
@@ -44,6 +52,10 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     private final ExpenseReconciliationPort expenseReconciliationPort;
     private final DebtResponseAssembler debtResponseAssembler;
     private final InterestOnlyConsistencyGuard consistencyGuard;
+    @Autowired(required = false)
+    private AuditEventPort audit;
+    @Autowired(required = false)
+    private IdempotencyService idempotency;
     /** EF-09: MEMBERs cannot modify or cancel payments that move a financial account they do not own (same rule as EF-08 incomes). */
     @Autowired(required = false)
     private com.easyfinance.shared.application.FinancialAccountOwnershipPort ownership;
@@ -88,6 +100,13 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     @Transactional
     public RegisterDebtPaymentResponse updateDebtPayment(UpdateDebtPaymentCommand command) {
         com.easyfinance.accounts.application.service.AccountAccess access = authorize(command.accountId());
+        var claim = claim(IdempotentOperation.UPDATE_DEBT_PAYMENT, command, command.accountId());
+        if (claim != null && claim.replay()) {
+            DebtPayment replayed = paymentRepository.findByAccountIdAndDebtIdAndId(command.accountId(), command.debtId(), claim.resourceId())
+                    .orElseThrow(() -> new IllegalStateException("Idempotent debt payment resource is missing."));
+            Debt debt = debtRepository.findByAccountIdAndId(command.accountId(), command.debtId()).orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
+            return new RegisterDebtPaymentResponse(toPaymentResponse(replayed), toDebtResponse(debt));
+        }
         Debt debt = lockDebtForAdjustment(command.accountId(), command.debtId());
         DebtPayment payment = requireAdjustablePayment(command.accountId(), command.debtId(), command.paymentId());
         requireOwnFinancialAccount(access, payment, payment.paymentDate());
@@ -123,6 +142,9 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
                     savedPayment.paymentDate()
             ));
         }
+        if (audit != null) audit.record(new AuditEvent("DEBT_PAYMENT_UPDATED", "DEBT_PAYMENT", savedPayment.id(), savedPayment.accountId(),
+                currentUser().userId(), currentUser().participantId(), Map.of(), paymentSnapshot(payment), paymentSnapshot(savedPayment)));
+        complete(claim, ResourceType.DEBT_PAYMENT, savedPayment.id());
         return new RegisterDebtPaymentResponse(toPaymentResponse(savedPayment), toDebtResponse(savedDebt));
     }
 
@@ -130,6 +152,8 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     @Transactional
     public void cancelDebtPayment(Long accountId, Long debtId, Long paymentId) {
         com.easyfinance.accounts.application.service.AccountAccess access = authorize(accountId);
+        var claim = claim(IdempotentOperation.CANCEL_DEBT_PAYMENT, Map.of("accountId", accountId, "debtId", debtId, "paymentId", paymentId), accountId);
+        if (claim != null && claim.replay()) return;
         Debt debt = lockDebtForAdjustment(accountId, debtId);
         DebtPayment payment = requireAdjustablePayment(accountId, debtId, paymentId);
         requireOwnFinancialAccount(access, payment, payment.paymentDate());
@@ -142,9 +166,13 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         requireRevertible(debt);
 
         Debt reverted = revert(debt, payment);
-        paymentRepository.save(payment.cancel());
+        DebtPayment cancelled = payment.cancel();
+        paymentRepository.save(cancelled);
         debtRepository.save(reverted);
         debtPaymentExpenseSyncPort.cancelExpenseForDebtPayment(accountId, paymentId);
+        if (audit != null) audit.record(new AuditEvent("DEBT_PAYMENT_CANCELLED", "DEBT_PAYMENT", paymentId, accountId,
+                currentUser().userId(), currentUser().participantId(), Map.of(), paymentSnapshot(payment), paymentSnapshot(cancelled)));
+        complete(claim, ResourceType.DEBT_PAYMENT, paymentId);
     }
 
     /**
@@ -220,6 +248,20 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         return currentUserProvider.currentUser()
                 .filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
+    }
+
+    private static Map<String, Object> paymentSnapshot(DebtPayment payment) {
+        return Map.of("id", payment.id(), "debtId", payment.debtId(), "capitalAmount", payment.capitalAmount().amount(),
+                "interestAmount", payment.interestAmount().amount(), "paymentDate", payment.paymentDate(), "status", payment.status().name());
+    }
+
+    private IdempotencyService.Claim claim(IdempotentOperation operation, Object request, Long accountId) {
+        if (idempotency == null || RequestIdempotencyContext.key() == null) return null;
+        return idempotency.claim(accountId, operation, RequestIdempotencyContext.key(), RequestHash.of(request), currentUser().userId());
+    }
+
+    private void complete(IdempotencyService.Claim claim, ResourceType type, Long id) {
+        if (claim != null) idempotency.complete(claim, type, id);
     }
 
     private DebtPaymentResponse toPaymentResponse(DebtPayment payment) {

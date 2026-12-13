@@ -22,6 +22,7 @@ import com.easyfinance.debts.entrypoint.rest.mapper.DebtPaymentRestMapper;
 import com.easyfinance.shared.application.PageQuery;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import com.easyfinance.shared.application.IdempotencyOutcomeContext;
 
 import java.time.LocalDate;
 
@@ -64,13 +66,14 @@ public class DebtPaymentsController {
     }
 
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public RegisterDebtPaymentResponseDto register(
+    public ResponseEntity<RegisterDebtPaymentResponseDto> register(
             @PathVariable Long accountId,
             @PathVariable Long debtId,
             @Valid @RequestBody RegisterDebtPaymentRequest request
     ) {
-        return DebtPaymentRestMapper.toDto(registerDebtPaymentPort.registerDebtPayment(DebtPaymentRestMapper.toCommand(accountId, debtId, request)));
+        IdempotencyOutcomeContext.clear();
+        RegisterDebtPaymentResponseDto response = DebtPaymentRestMapper.toDto(registerDebtPaymentPort.registerDebtPayment(DebtPaymentRestMapper.toCommand(accountId, debtId, request)));
+        return ResponseEntity.status(IdempotencyOutcomeContext.replay() ? HttpStatus.OK : HttpStatus.CREATED).body(response);
     }
 
     @GetMapping

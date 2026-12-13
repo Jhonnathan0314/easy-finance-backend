@@ -37,6 +37,14 @@ import com.easyfinance.debts.application.service.InterestOnlyConsistencyGuard;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.easyfinance.shared.application.audit.AuditEvent;
+import com.easyfinance.shared.application.audit.AuditEventPort;
+import java.util.Map;
+import com.easyfinance.receivables.application.service.IdempotencyService;
+import com.easyfinance.receivables.domain.IdempotentOperation;
+import com.easyfinance.receivables.domain.ResourceType;
+import com.easyfinance.shared.application.RequestHash;
+import com.easyfinance.shared.application.RequestIdempotencyContext;
 
 @Service
 public class DebtPaymentManagementUseCase implements
@@ -56,6 +64,10 @@ public class DebtPaymentManagementUseCase implements
     private final ExpenseReconciliationPort expenseReconciliationPort;
     private final DebtResponseAssembler debtResponseAssembler;
     private final InterestOnlyConsistencyGuard consistencyGuard;
+    @Autowired(required = false)
+    private AuditEventPort audit;
+    @Autowired(required = false)
+    private IdempotencyService idempotency;
     /** EF-09 (explicit payment method). Field-injected so the plain-constructor unit tests keep working; always present in the application. */
     @Autowired(required = false)
     private DebtCashSupportPort cashSupport;
@@ -114,6 +126,14 @@ public class DebtPaymentManagementUseCase implements
     public RegisterDebtPaymentResponse registerDebtPayment(RegisterDebtPaymentCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        var claim = claim(command, currentUser);
+        if (claim != null && claim.replay()) {
+            DebtPayment replayed = paymentRepository.findByAccountIdAndDebtIdAndId(command.accountId(), command.debtId(), claim.resourceId())
+                    .orElseThrow(() -> new IllegalStateException("Idempotent debt payment resource is missing."));
+            Debt replayedDebt = debtRepository.findByAccountIdAndId(command.accountId(), command.debtId())
+                    .orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
+            return new RegisterDebtPaymentResponse(toPaymentResponse(replayed), toDebtResponse(replayedDebt));
+        }
         validateCashflowTreatmentCompatibility(command);
         Long assignedParticipantId = assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         Debt debt = debtRepository.findByAccountIdAndIdForUpdate(command.accountId(), command.debtId())
@@ -169,6 +189,10 @@ public class DebtPaymentManagementUseCase implements
             // The debt state before applying the payment is used so the preview fingerprint stays comparable.
             reconcileNewDebtPaymentPort.reconcileRegisteredPayment(currentUser, access, debt, savedPayment, command.reconcileExpense());
         }
+        if (audit != null) audit.record(new AuditEvent("DEBT_PAYMENT_REGISTERED", "DEBT_PAYMENT", savedPayment.id(), savedPayment.accountId(),
+                currentUser.userId(), currentUser.participantId(), Map.of("debtId", savedPayment.debtId(), "paymentType", savedPayment.paymentType().name()),
+                null, paymentSnapshot(savedPayment)));
+        if (claim != null) idempotency.complete(claim, ResourceType.DEBT_PAYMENT, savedPayment.id());
         return new RegisterDebtPaymentResponse(toPaymentResponse(savedPayment), toDebtResponse(savedDebt), createdExpenseId);
     }
 
@@ -203,6 +227,17 @@ public class DebtPaymentManagementUseCase implements
         return currentUserProvider.currentUser()
                 .filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
+    }
+
+    private static Map<String, Object> paymentSnapshot(DebtPayment payment) {
+        return Map.of("id", payment.id(), "debtId", payment.debtId(), "capitalAmount", payment.capitalAmount().amount(),
+                "interestAmount", payment.interestAmount().amount(), "paymentDate", payment.paymentDate(), "status", payment.status().name());
+    }
+
+    private IdempotencyService.Claim claim(RegisterDebtPaymentCommand command, CurrentUser user) {
+        if (idempotency == null || RequestIdempotencyContext.key() == null) return null;
+        return idempotency.claim(command.accountId(), IdempotentOperation.REGISTER_DEBT_PAYMENT,
+                RequestIdempotencyContext.key(), RequestHash.of(command), user.userId());
     }
 
     private Long currentParticipantId() {
