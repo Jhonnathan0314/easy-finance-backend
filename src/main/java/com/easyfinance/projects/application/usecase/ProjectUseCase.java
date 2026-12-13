@@ -109,7 +109,7 @@ public class ProjectUseCase {
     public List<Map<String,Object>> budgetLines(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,stage_id,category_id,name,line_type,planned_amount,status,reason FROM project_budget_lines WHERE account_id=? AND project_id=? ORDER BY id",accountId,projectId); }
     public List<Map<String,Object>> budgetRevisions(long accountId,long projectId,long lineId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,budget_line_id,revision_type,previous_amount,new_amount,reason,idempotency_key,created_at,created_by FROM project_budget_revisions WHERE account_id=? AND project_id=? AND budget_line_id=? ORDER BY id",accountId,projectId,lineId); }
     public List<Map<String,Object>> allocations(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,stage_id,budget_line_id,expense_id,amount,status,reason,replaces_allocation_id,created_at FROM project_expense_allocations WHERE account_id=? AND project_id=? ORDER BY id",accountId,projectId); }
-    public List<Map<String,Object>> commitments(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,stage_id,budget_line_id,description,expected_amount,realized_amount,(expected_amount-realized_amount) AS pending_amount,expected_date,status,expense_id,reason,created_at FROM project_commitments WHERE account_id=? AND project_id=? ORDER BY id",accountId,projectId); }
+    public List<Map<String,Object>> commitments(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT c.id,c.stage_id,c.budget_line_id,c.description,c.expected_amount,c.realized_amount,(c.expected_amount-c.realized_amount) AS pending_amount,c.expected_date,c.status,c.expense_id,c.reason,c.created_at,(SELECT ca.id FROM project_commitment_allocations ca WHERE ca.account_id=c.account_id AND ca.commitment_id=c.id AND ca.reversed_at IS NULL ORDER BY ca.id DESC LIMIT 1) AS commitment_allocation_id FROM project_commitments c WHERE c.account_id=? AND c.project_id=? ORDER BY c.id",accountId,projectId); }
     public List<Map<String,Object>> financing(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,source_kind,fund_id,debt_id,planned_amount,status,created_at FROM project_financing_plans WHERE account_id=? AND project_id=? ORDER BY id",accountId,projectId); }
     public List<Map<String,Object>> assets(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT id,stage_id,asset_id,role,status,reason,created_at FROM project_asset_links WHERE account_id=? AND project_id=? ORDER BY id",accountId,projectId); }
     public List<Map<String,Object>> deviations(long accountId,long projectId) { ctx.reader(accountId); checkProjectAccount(accountId,projectId); return jdbc.queryForList("SELECT COALESCE(stage_id,0) AS stage_id,COALESCE(budget_line_id,0) AS budget_line_id,COALESCE(SUM(planned_amount),0) AS planned,COALESCE(SUM(executed),0) AS executed,COALESCE(SUM(committed),0) AS committed,COALESCE(SUM(planned_amount-executed-committed),0) AS balance_to_commit FROM (SELECT pl.stage_id,pl.id AS budget_line_id,pl.planned_amount,COALESCE((SELECT SUM(ea.amount) FROM project_expense_allocations ea JOIN expenses e ON e.account_id=ea.account_id AND e.id=ea.expense_id WHERE ea.account_id=pl.account_id AND ea.budget_line_id=pl.id AND ea.status='ACTIVE' AND e.status='ACTIVE' AND e.source_type<>'DEBT_PAYMENT'),0) AS executed,COALESCE((SELECT SUM(c.expected_amount-c.realized_amount) FROM project_commitments c WHERE c.account_id=pl.account_id AND c.project_id=pl.project_id AND c.budget_line_id=pl.id AND c.status IN ('PLANNED','COMMITTED')),0) AS committed FROM project_budget_lines pl WHERE pl.account_id=? AND pl.project_id=? AND pl.status='ACTIVE') x GROUP BY stage_id,budget_line_id ORDER BY stage_id,budget_line_id",accountId,projectId); }
@@ -179,6 +179,7 @@ public class ProjectUseCase {
         mutableProject(accountId,projectId);
         Object[] row=jdbc.query("SELECT amount,status FROM project_expense_allocations WHERE account_id=? AND project_id=? AND id=? FOR UPDATE",(rs,n)->new Object[]{rs.getBigDecimal(1),rs.getString(2)},accountId,projectId,allocationId).stream().findFirst().orElseThrow(()->new NotFoundException("PROJECT_ALLOCATION_NOT_FOUND","Allocation was not found."));
         if (!"ACTIVE".equals(row[1])) return;
+        assertNotLinkedToActiveCommitment(accountId, projectId, allocationId);
         jdbc.update("UPDATE project_expense_allocations SET status='CANCELLED',reason=? WHERE account_id=? AND project_id=? AND id=?",reason,accountId,projectId,allocationId);
         ctx.audit("PROJECT_EXPENSE_ALLOCATION_CANCELLED","PROJECT",projectId,accountId,Map.of("allocationId",allocationId,"reason",reason),Map.of("amount",row[0].toString()),null);
     }
@@ -188,6 +189,7 @@ public class ProjectUseCase {
         mutableProject(accountId,projectId); String k=key(replacement.idempotencyKey()); lockKey(accountId,"ALLOCATION_REPLACE:"+allocationId,k);
         Object[] old=jdbc.query("SELECT expense_id,amount,status FROM project_expense_allocations WHERE account_id=? AND project_id=? AND id=? FOR UPDATE",(rs,n)->new Object[]{rs.getLong(1),rs.getBigDecimal(2),rs.getString(3)},accountId,projectId,allocationId).stream().findFirst().orElseThrow(()->new NotFoundException("PROJECT_ALLOCATION_NOT_FOUND","Allocation was not found."));
         if (!"ACTIVE".equals(old[2])) throw new ConflictException("PROJECT_ALLOCATION_INVALID","Only active allocations can be replaced.");
+        assertNotLinkedToActiveCommitment(accountId, projectId, allocationId);
         if (!Objects.equals(replacement.expenseId(), (Long)old[0])) throw new BusinessRuleViolationException("PROJECT_ALLOCATION_REPLACEMENT_INVALID","Replacement must keep the original expense.");
         BigDecimal amount=LiquidityContext.scale2(replacement.amount(),"PROJECT_EXPENSE_ALLOCATION_INVALID","amount must have at most two decimals.");
         var expense=jdbc.query("SELECT e.status,"+ECONOMIC_COST+" FROM expenses e WHERE e.account_id=? AND e.id=? FOR UPDATE",(rs,n)->new Object[]{rs.getString(1),rs.getBigDecimal(2)},accountId,replacement.expenseId()).stream().findFirst().orElseThrow(()->new NotFoundException("PROJECT_EXPENSE_NOT_FOUND","Expense was not found."));
@@ -198,6 +200,11 @@ public class ProjectUseCase {
         Long newId=jdbc.queryForObject("INSERT INTO project_expense_allocations(account_id,project_id,stage_id,budget_line_id,expense_id,amount,status,reason,replaces_allocation_id,idempotency_key,request_hash,created_by) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,?,?,?) RETURNING id",Long.class,accountId,projectId,replacement.stageId(),replacement.budgetLineId(),replacement.expenseId(),amount,replacement.reason(),allocationId,k,rh,ctx.user().userId());
         jdbc.update("UPDATE project_expense_allocations SET status='CANCELLED',reason=? WHERE account_id=? AND project_id=? AND id=?",replacement.reason(),accountId,projectId,allocationId);
         ctx.audit("PROJECT_EXPENSE_ALLOCATION_REPLACED","PROJECT",projectId,accountId,Map.of("oldAllocationId",allocationId,"newAllocationId",newId),Map.of("amount",old[1].toString()),Map.of("amount",amount.toString()));
+    }
+
+    private void assertNotLinkedToActiveCommitment(long accountId, long projectId, long allocationId) {
+        if (jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM project_commitment_allocations ca WHERE ca.account_id=? AND ca.project_id=? AND ca.expense_allocation_id=? AND ca.reversed_at IS NULL)", Boolean.class, accountId, projectId, allocationId))
+            throw new ConflictException("PROJECT_COMMITMENT_ALLOCATION_REQUIRES_REVERSAL", "Reverse the commitment realization before cancelling or replacing its expense association.");
     }
 
     @Transactional
@@ -238,6 +245,28 @@ public class ProjectUseCase {
         jdbc.update("INSERT INTO project_commitment_allocations(account_id,project_id,commitment_id,expense_id,expense_allocation_id,amount,idempotency_key,request_hash,created_by) VALUES(?,?,?,?,?,?,?,?,?)",accountId,projectId,commitmentId,expenseId,allocationId,realized,k,rh,ctx.user().userId());
         BigDecimal newRealized=((BigDecimal)commitment[1]).add(realized); jdbc.update("UPDATE project_commitments SET realized_amount=?,status=?,expense_id=?,updated_at=NOW() WHERE account_id=? AND project_id=? AND id=?",newRealized,newRealized.compareTo((BigDecimal)commitment[0])==0?"REALIZED":"COMMITTED",expenseId,accountId,projectId,commitmentId);
         ctx.audit("PROJECT_COMMITMENT_REALIZED","PROJECT",projectId,accountId,Map.of("commitmentId",commitmentId,"expenseId",expenseId,"amount",realized.toString()),null,null);
+    }
+
+    @Transactional
+    public void reverseRealization(long accountId, long projectId, long commitmentAllocationId, String reason, String idempotencyKey) {
+        mutableProject(accountId, projectId);
+        String k = key(idempotencyKey);
+        lockKey(accountId, "COMMITMENT_REVERSAL:" + commitmentAllocationId, k);
+        String requestHash = hash(commitmentAllocationId, reason);
+        List<Object[]> replay = jdbc.query("SELECT reversed_at,reversal_request_hash FROM project_commitment_allocations WHERE account_id=? AND project_id=? AND reversal_idempotency_key=?", (rs,n) -> new Object[]{rs.getObject(1),rs.getString(2)}, accountId, projectId, k);
+        if (!replay.isEmpty()) {
+            if (!requestHash.equals(replay.get(0)[1])) throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "The idempotency key was already used with different content.");
+            return;
+        }
+        Object[] link = jdbc.query("SELECT commitment_id,expense_id,expense_allocation_id,amount,reversed_at FROM project_commitment_allocations WHERE account_id=? AND project_id=? AND id=? FOR UPDATE", (rs,n) -> new Object[]{rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getBigDecimal(4),rs.getObject(5)}, accountId, projectId, commitmentAllocationId).stream().findFirst().orElseThrow(() -> new NotFoundException("PROJECT_COMMITMENT_ALLOCATION_NOT_FOUND", "Commitment realization was not found."));
+        if (link[4] != null) throw new ConflictException("PROJECT_COMMITMENT_ALLOCATION_ALREADY_REVERSED", "The commitment realization was already reversed.");
+        Object[] commitment = jdbc.query("SELECT realized_amount,expected_amount,status FROM project_commitments WHERE account_id=? AND project_id=? AND id=? FOR UPDATE", (rs,n) -> new Object[]{rs.getBigDecimal(1),rs.getBigDecimal(2),rs.getString(3)}, accountId, projectId, link[0]).stream().findFirst().orElseThrow(() -> new NotFoundException("PROJECT_COMMITMENT_NOT_FOUND", "Commitment was not found."));
+        BigDecimal newRealized = ((BigDecimal) commitment[0]).subtract((BigDecimal) link[3]);
+        if (newRealized.signum() < 0) throw new ConflictException("PROJECT_COMMITMENT_INVALID", "The commitment realized amount is inconsistent with its allocation history.");
+        jdbc.update("UPDATE project_expense_allocations SET status='CANCELLED',reason=? WHERE account_id=? AND project_id=? AND id=? AND status='ACTIVE'", reason, accountId, projectId, link[2]);
+        jdbc.update("UPDATE project_commitment_allocations SET reversed_at=NOW(),reversal_reason=?,reversal_idempotency_key=?,reversal_request_hash=? WHERE account_id=? AND project_id=? AND id=?", reason, k, requestHash, accountId, projectId, commitmentAllocationId);
+        jdbc.update("UPDATE project_commitments SET realized_amount=?,status='COMMITTED',updated_at=NOW() WHERE account_id=? AND project_id=? AND id=?", newRealized, accountId, projectId, link[0]);
+        ctx.audit("PROJECT_COMMITMENT_REALIZATION_REVERSED", "PROJECT", projectId, accountId, Map.of("commitmentId", link[0], "commitmentAllocationId", commitmentAllocationId, "reason", reason), Map.of("realizedAmount", commitment[0].toString()), Map.of("realizedAmount", newRealized.toString()));
     }
 
     @Transactional

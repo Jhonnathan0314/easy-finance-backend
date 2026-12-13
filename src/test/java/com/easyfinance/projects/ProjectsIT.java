@@ -93,9 +93,15 @@ class ProjectsIT extends FundsITSupport {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM project_commitment_allocations WHERE account_id=? AND commitment_id=?",Integer.class,a,cid)).isEqualTo(1);
         var intermediate=httpGet(fx.admin(),projects(a)+"/"+p+"/summary").body(); assertThat(intermediate.get("executed").decimalValue()).isEqualByComparingTo("40"); assertThat(intermediate.get("committed").decimalValue()).isEqualByComparingTo("60");
         assertThat(jdbc.queryForObject("SELECT committed FROM v_project_budget_status WHERE account_id=? AND project_id=?",java.math.BigDecimal.class,a,p)).isEqualByComparingTo("60");
-        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/commitments/"+cid+"/realize","{\"expenseId\":"+expense+",\"amount\":60,\"idempotencyKey\":\""+key("realize")+"\"}").status()).isEqualTo(204);
-        assertThat(jdbc.queryForObject("SELECT status FROM project_commitments WHERE account_id=? AND id=?",String.class,a,cid)).isEqualTo("REALIZED");
-        assertThat(httpGet(fx.admin(),projects(a)+"/"+p+"/summary").body().get("committed").decimalValue()).isEqualByComparingTo("0");
+        long commitmentAllocation=jdbc.queryForObject("SELECT id FROM project_commitment_allocations WHERE account_id=? AND commitment_id=?",Long.class,a,cid);
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/expense-allocations/"+jdbc.queryForObject("SELECT expense_allocation_id FROM project_commitment_allocations WHERE account_id=? AND id=?",Long.class,a,commitmentAllocation)+"/cancel","{\"reason\":\"primero revertir\"}").code()).isEqualTo("PROJECT_COMMITMENT_ALLOCATION_REQUIRES_REVERSAL");
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/commitment-allocations/"+commitmentAllocation+"/reverse","{\"reason\":\"corregir realización parcial\",\"idempotencyKey\":\""+key("reverse")+"\"}").status()).isEqualTo(204);
+        assertThat(jdbc.queryForObject("SELECT realized_amount FROM project_commitments WHERE account_id=? AND id=?",java.math.BigDecimal.class,a,cid)).isEqualByComparingTo("0");
+        assertThat(httpGet(fx.admin(),projects(a)+"/"+p+"/summary").body().get("committed").decimalValue()).isEqualByComparingTo("100");
+        assertThat(httpGet(fx.admin(),projects(a)+"/"+p+"/summary").body().get("executed").decimalValue()).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("SELECT status FROM project_expense_allocations WHERE account_id=? AND id=(SELECT expense_allocation_id FROM project_commitment_allocations WHERE account_id=? AND id=?)",String.class,a,a,commitmentAllocation)).isEqualTo("CANCELLED");
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/commitments/"+cid+"/realize","{\"expenseId\":"+expense+",\"amount\":60,\"idempotencyKey\":\""+key("realize-again")+"\"}").status()).isEqualTo(204);
+        assertThat(jdbc.queryForObject("SELECT realized_amount FROM project_commitments WHERE account_id=? AND id=?",java.math.BigDecimal.class,a,cid)).isEqualByComparingTo("60");
     }
 
     @Test

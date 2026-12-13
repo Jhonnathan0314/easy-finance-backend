@@ -39,6 +39,7 @@ public class ProjectsController {
     public record AllocationRequest(Long stageId, Long budgetLineId, @NotNull Long expenseId, @NotNull BigDecimal amount, String reason, @NotBlank String idempotencyKey) {}
     public record CommitmentRequest(Long stageId, Long budgetLineId, @NotBlank String description, @NotNull BigDecimal expectedAmount, LocalDate expectedDate, @NotBlank String idempotencyKey) {}
     public record RealizeRequest(@NotNull Long expenseId, @NotNull BigDecimal amount, @NotBlank String idempotencyKey) {}
+    public record ReversalRequest(@NotBlank String reason, @NotBlank String idempotencyKey) {}
     public record BudgetRevisionRequest(@NotNull BigDecimal plannedAmount, @NotBlank String reason, @NotBlank String idempotencyKey) {}
     public record FinancingRequest(@NotBlank String sourceKind, Long fundId, Long debtId, @NotNull BigDecimal plannedAmount, @NotBlank String idempotencyKey) {}
     public record FinancingAdjustmentRequest(@NotNull BigDecimal plannedAmount, @NotBlank String reason, @NotBlank String idempotencyKey) {}
@@ -87,6 +88,8 @@ public class ProjectsController {
     public ResponseEntity<Void> commitment(@PathVariable long accountId,@PathVariable long projectId,@Valid @RequestBody CommitmentRequest r) { projects.addCommitment(accountId,projectId,new Commitment(r.stageId(),r.budgetLineId(),r.description(),r.expectedAmount(),r.expectedDate(),r.idempotencyKey())); return ResponseEntity.status(HttpStatus.CREATED).build(); }
     @PostMapping("/{projectId}/commitments/{commitmentId}/realize")
     public ResponseEntity<Void> realize(@PathVariable long accountId,@PathVariable long projectId,@PathVariable long commitmentId,@Valid @RequestBody RealizeRequest r) { projects.realize(accountId,projectId,commitmentId,r.expenseId(),r.amount(),r.idempotencyKey()); return ResponseEntity.noContent().build(); }
+    @PostMapping("/{projectId}/commitment-allocations/{commitmentAllocationId}/reverse")
+    public ResponseEntity<Void> reverseRealization(@PathVariable long accountId,@PathVariable long projectId,@PathVariable long commitmentAllocationId,@Valid @RequestBody ReversalRequest r) { projects.reverseRealization(accountId,projectId,commitmentAllocationId,r.reason(),r.idempotencyKey()); return ResponseEntity.noContent().build(); }
     @PostMapping("/{projectId}/financing-plans")
     public ResponseEntity<Void> financing(@PathVariable long accountId,@PathVariable long projectId,@Valid @RequestBody FinancingRequest r) { projects.addFinancing(accountId,projectId,new Financing(r.sourceKind(),r.fundId(),r.debtId(),r.plannedAmount(),r.idempotencyKey())); return ResponseEntity.status(HttpStatus.CREATED).build(); }
     @PostMapping("/{projectId}/financing-plans/{planId}/adjust")
