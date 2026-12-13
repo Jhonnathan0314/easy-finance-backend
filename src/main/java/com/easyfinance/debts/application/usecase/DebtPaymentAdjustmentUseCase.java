@@ -112,7 +112,7 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         requireOwnFinancialAccount(access, payment, payment.paymentDate());
         requireOwnFinancialAccount(access, payment, command.paymentDate());
         if (expenseReconciliationPort.findByPayment(command.accountId(), command.paymentId()).isPresent()) {
-            return updateReconciledPaymentNotes(debt, payment, command);
+            return updateReconciledPaymentNotes(debt, payment, command, claim);
         }
         requireRevertible(debt);
 
@@ -179,7 +179,8 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
      * A reconciled payment supports the reconciliation (amounts, split, type and date are part of what the user
      * confirmed), so only its notes may change. Any other difference is rejected: unlink first.
      */
-    private RegisterDebtPaymentResponse updateReconciledPaymentNotes(Debt debt, DebtPayment payment, UpdateDebtPaymentCommand command) {
+    private RegisterDebtPaymentResponse updateReconciledPaymentNotes(Debt debt, DebtPayment payment, UpdateDebtPaymentCommand command,
+                                                                       IdempotencyService.Claim claim) {
         boolean sameFinancialData = payment.paymentType() == command.paymentType()
                 && payment.capitalAmount().amount().compareTo(command.capitalAmount().amount()) == 0
                 && payment.interestAmount().amount().compareTo(command.interestAmount().amount()) == 0
@@ -193,6 +194,9 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         DebtPayment saved = paymentRepository.save(payment.update(
                 payment.paymentType(), payment.capitalAmount(), payment.interestAmount(), payment.paymentDate(), command.notes()
         ));
+        if (audit != null) audit.record(new AuditEvent("DEBT_PAYMENT_UPDATED", "DEBT_PAYMENT", saved.id(), saved.accountId(),
+                currentUser().userId(), currentUser().participantId(), Map.of(), paymentSnapshot(payment), paymentSnapshot(saved)));
+        complete(claim, ResourceType.DEBT_PAYMENT, saved.id());
         return new RegisterDebtPaymentResponse(toPaymentResponse(saved), toDebtResponse(debt));
     }
 

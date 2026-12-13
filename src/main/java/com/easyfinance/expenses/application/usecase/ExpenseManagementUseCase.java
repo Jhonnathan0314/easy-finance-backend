@@ -361,6 +361,8 @@ public class ExpenseManagementUseCase implements
     public void cancelExpense(Long accountId, Long expenseId) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
+        var claim = claim(IdempotentOperation.CANCEL_EXPENSE, Map.of("accountId", accountId, "expenseId", expenseId), accountId, currentUser);
+        if (claim != null && claim.replay()) return;
         Expense expense = findExpenseForUpdate(accountId, expenseId);
         expense.ensureActive();
         ensureSimpleExpenseLifecycleOperation(expense, "INSTALLMENT_EXPENSE_CANCEL_NOT_ALLOWED", "Installment expense cancellation is not available in this phase.");
@@ -381,8 +383,6 @@ public class ExpenseManagementUseCase implements
         if (cardGuard != null) {
             cardGuard.requireExpenseCanChange(accountId, expense.id(), BigDecimal.ZERO);
         }
-        var claim = claim(IdempotentOperation.CANCEL_EXPENSE, Map.of("accountId", accountId, "expenseId", expenseId), accountId, currentUser);
-        if (claim != null && claim.replay()) return;
         Expense cancelled = expense.cancel();
         expenseRepository.save(cancelled);
         recordAudit("EXPENSE_CANCELLED", expense, expense, cancelled, currentUser);

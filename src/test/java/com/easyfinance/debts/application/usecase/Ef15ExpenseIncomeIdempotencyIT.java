@@ -10,6 +10,8 @@ import com.easyfinance.expenses.application.response.ExpenseResponse;
 import com.easyfinance.expenses.domain.model.ExpensePaymentState;
 import com.easyfinance.income.application.command.CreateIncomeCommand;
 import com.easyfinance.income.application.port.in.CreateIncomePort;
+import com.easyfinance.income.application.port.in.CancelIncomePort;
+import com.easyfinance.income.application.port.in.DuplicateIncomePort;
 import com.easyfinance.income.application.response.IncomeResponse;
 import com.easyfinance.shared.application.RequestIdempotencyContext;
 import org.junit.jupiter.api.AfterEach;
@@ -29,6 +31,8 @@ class Ef15ExpenseIncomeIdempotencyIT extends InterestOnlyITSupport {
     @Autowired CreateInstallmentExpensePort createInstallmentExpensePort;
     @Autowired DuplicateExpensePort duplicateExpensePort;
     @Autowired CreateIncomePort createIncomePort;
+    @Autowired CancelIncomePort cancelIncomePort;
+    @Autowired DuplicateIncomePort duplicateIncomePort;
 
     @AfterEach void clearKey() { RequestIdempotencyContext.clear(); }
 
@@ -66,6 +70,21 @@ class Ef15ExpenseIncomeIdempotencyIT extends InterestOnlyITSupport {
         assertThat(count("expenses WHERE account_id = " + fx.accountId() + " AND description = 'Duplicado EF15'")).isEqualTo(1);
     }
 
+    @Test
+    void duplicateIncomeIsIdempotentAndCancelledReplaySkipsActiveValidation() {
+        Fx fx = fixture();
+        IncomeResponse source = income(fx, "ef15-income-source-01", "120000");
+        IncomeResponse duplicate = duplicateIncome(fx, source.id(), "ef15-income-duplicate-01");
+        assertThat(duplicateIncome(fx, source.id(), "ef15-income-duplicate-01").id()).isEqualTo(duplicate.id());
+        assertThat(count("incomes WHERE account_id = " + fx.accountId() + " AND description = 'Duplicado EF15'")).isEqualTo(1);
+
+        RequestIdempotencyContext.set("ef15-income-cancel-01");
+        cancelIncomePort.cancelIncome(fx.accountId(), source.id());
+        cancelIncomePort.cancelIncome(fx.accountId(), source.id());
+        assertThat(count("incomes WHERE id = " + source.id() + " AND status = 'CANCELLED'")).isEqualTo(1);
+        assertThat(count("audit_events WHERE aggregate_type = 'INCOME' AND aggregate_id = " + source.id() + " AND event_type = 'INCOME_CANCELLED'")).isEqualTo(1);
+    }
+
     private ExpenseResponse expense(Fx fx, String key, String amount) {
         currentUser.set(fx.partA()); RequestIdempotencyContext.set(key);
         return createExpensePort.createExpense(new CreateExpenseCommand(fx.accountId(), fx.partA(), fx.catHouse(), fx.pmDebit(), "EF15", cop(amount), LocalDate.of(2026, 6, 2), ExpensePaymentState.PAID));
@@ -87,5 +106,11 @@ class Ef15ExpenseIncomeIdempotencyIT extends InterestOnlyITSupport {
         currentUser.set(fx.partA()); RequestIdempotencyContext.set(key);
         return duplicateExpensePort.duplicateExpense(new DuplicateExpenseCommand(fx.accountId(), sourceId,
                 LocalDate.of(2026, 6, 5), cop("80000"), "Duplicado EF15", ExpensePaymentState.PAID));
+    }
+
+    private IncomeResponse duplicateIncome(Fx fx, long sourceId, String key) {
+        currentUser.set(fx.partA()); RequestIdempotencyContext.set(key);
+        return duplicateIncomePort.duplicateIncome(new com.easyfinance.income.application.command.DuplicateIncomeCommand(
+                fx.accountId(), sourceId, LocalDate.of(2026, 6, 6), cop("120000"), "Duplicado EF15"));
     }
 }

@@ -216,6 +216,11 @@ public class IncomeManagementUseCase implements
     public IncomeResponse duplicateIncome(DuplicateIncomeCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        var claim = claim(IdempotentOperation.DUPLICATE_INCOME, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) {
+            return toResponse(incomeRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
+                    .orElseThrow(() -> new IllegalStateException("Idempotent duplicated income resource is missing.")));
+        }
         Income source = findIncome(command.accountId(), command.incomeId());
         ensureCanMutate(source, access, currentUser.participantId(), "INCOME_DUPLICATE_NOT_ALLOWED");
         if (source.status() != IncomeStatus.ACTIVE) {
@@ -233,7 +238,10 @@ public class IncomeManagementUseCase implements
                 command.amount() == null ? source.amount() : command.amount(),
                 command.incomeDate()
         );
-        return toResponse(incomeRepository.save(duplicate));
+        Income saved = incomeRepository.save(duplicate);
+        recordAudit("INCOME_CREATED", saved, null, saved, currentUser);
+        complete(claim, ResourceType.INCOME, saved.id());
+        return toResponse(saved);
     }
 
     @Override
@@ -241,6 +249,8 @@ public class IncomeManagementUseCase implements
     public void cancelIncome(Long accountId, Long incomeId) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
+        var claim = claim(IdempotentOperation.CANCEL_INCOME, Map.of("accountId", accountId, "incomeId", incomeId), accountId, currentUser);
+        if (claim != null && claim.replay()) return;
         Income income = findIncome(accountId, incomeId);
         income.ensureActive();
         ensureCanMutate(income, access, currentUser.participantId(), "INCOME_CANCEL_NOT_ALLOWED");
@@ -250,8 +260,6 @@ public class IncomeManagementUseCase implements
         if (assetGuard != null) {
             assetGuard.requireIncomeNotReferenced(accountId, income.id());
         }
-        var claim = claim(IdempotentOperation.CANCEL_INCOME, Map.of("accountId", accountId, "incomeId", incomeId), accountId, currentUser);
-        if (claim != null && claim.replay()) return;
         Income cancelled = income.cancel();
         incomeRepository.save(cancelled);
         recordAudit("INCOME_CANCELLED", income, income, cancelled, currentUser);

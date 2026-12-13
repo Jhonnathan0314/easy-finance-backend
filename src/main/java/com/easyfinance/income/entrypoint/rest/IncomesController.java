@@ -126,12 +126,13 @@ public class IncomesController {
     }
 
     @PostMapping("/{incomeId}/duplicate")
-    @ResponseStatus(HttpStatus.CREATED)
-    public IncomeResponseDto duplicate(
+    public ResponseEntity<IncomeResponseDto> duplicate(
             @PathVariable Long accountId,
             @PathVariable Long incomeId,
             @Valid @RequestBody DuplicateIncomeRequest request
     ) {
-        return IncomeRestMapper.toDto(duplicateIncomePort.duplicateIncome(IncomeRestMapper.toCommand(accountId, incomeId, request)));
+        IdempotencyOutcomeContext.clear();
+        IncomeResponseDto response = IncomeRestMapper.toDto(duplicateIncomePort.duplicateIncome(IncomeRestMapper.toCommand(accountId, incomeId, request)));
+        return ResponseEntity.status(IdempotencyOutcomeContext.replay() ? HttpStatus.OK : HttpStatus.CREATED).body(response);
     }
 }
