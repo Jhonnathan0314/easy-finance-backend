@@ -48,7 +48,7 @@ public class FundUseCase {
     }
 
     /** Null fields stay untouched; clearTarget removes the target amount and date (not allowed for RECURRING). */
-    public record UpdateFund(Long version, String name, String notes, BigDecimal targetAmount, LocalDate targetDate, DatePrecision targetDatePrecision, BigDecimal expectedAmount, Integer recurrenceMonths, Boolean clearTarget) {
+    public record UpdateFund(Long version, String name, String notes, BigDecimal targetAmount, LocalDate targetDate, DatePrecision targetDatePrecision, BigDecimal expectedAmount, Integer recurrenceMonths, Boolean clearTarget, Long cardFinancialAccountId, Boolean clearCardFinancialAccount) {
     }
 
     public record RenewFund(BigDecimal targetAmount, LocalDate targetDate, DatePrecision targetDatePrecision, BigDecimal expectedAmount, Integer recurrenceMonths, String reason, String idempotencyKey) {
@@ -191,8 +191,32 @@ public class FundUseCase {
             }
             next = next.withTarget(t.amount(), t.date(), t.precision(), t.expectedAmount(), t.recurrenceMonths());
         }
+        boolean cardChanged = false;
+        if (u.cardFinancialAccountId() != null || Boolean.TRUE.equals(u.clearCardFinancialAccount())) {
+            Long newCard = Boolean.TRUE.equals(u.clearCardFinancialAccount()) ? null : u.cardFinancialAccountId();
+            if (newCard != null && Boolean.TRUE.equals(u.clearCardFinancialAccount())) {
+                throw new BusinessRuleViolationException("FUND_CARD_ACCOUNT_INVALID", "cardFinancialAccountId and clearCardFinancialAccount are mutually exclusive.");
+            }
+            if (!Objects.equals(newCard, fund.cardFinancialAccountId())) {
+                if (newCard != null) {
+                    repository.lockFinancialAccountShared(accountId, newCard);
+                    var card = repository.findFinancialAccount(accountId, newCard).orElseThrow(() -> new BusinessRuleViolationException("FUND_CARD_ACCOUNT_INVALID", "cardFinancialAccountId must be a credit card of the account."));
+                    if (!"CREDIT_CARD".equals(card.kind())) {
+                        throw new BusinessRuleViolationException("FUND_CARD_ACCOUNT_INVALID", "cardFinancialAccountId must be a credit card of the account.");
+                    }
+                    if (!actor.admin() && !Objects.equals(card.ownerParticipantId(), actor.participantId())) {
+                        throw new com.easyfinance.shared.domain.ForbiddenOperationException(FundAccess.FINANCIAL_ACCOUNT_NOT_ALLOWED, "A member can only link a fund to a credit card it owns.");
+                    }
+                }
+                if (repository.activeCardWithdrawals(accountId, fundId) > 0) {
+                    throw new ConflictException("FUND_CARD_ACCOUNT_REFERENCED", "The fund has active withdrawals that reference card payments: cancel them before changing its card.");
+                }
+                next = next.withCard(newCard);
+                cardChanged = true;
+            }
+        }
         boolean targetChanged = !sameTarget(fund, next);
-        if (!targetChanged && Objects.equals(name, fund.name()) && Objects.equals(notes, fund.notes())) {
+        if (!targetChanged && !cardChanged && Objects.equals(name, fund.name()) && Objects.equals(notes, fund.notes())) {
             return assembler.view(assembler.context(accountId, ctx.today(), CycleMode.account()), fund, actor.viewer(), false);
         }
         BigDecimal balance = FundMath.balance(repository.activeFlows(accountId, fundId));
@@ -314,6 +338,6 @@ public class FundUseCase {
     static Map<String, Object> state(FundRow f) {
         return map("name", f.name(), "kind", f.kind().name(), "scope", f.scope().name(), "ownerParticipantId", f.ownerParticipantId(), "heldFinancialAccountId", f.heldFinancialAccountId(), "state", f.state().name(),
                 "targetAmount", f.targetAmount(), "targetDate", f.targetDate(), "targetDatePrecision", f.precision().name(), "expectedAmount", f.expectedAmount(), "recurrenceMonths", f.recurrenceMonths(),
-                "renewalCount", f.renewalCount(), "version", f.version());
+                "renewalCount", f.renewalCount(), "version", f.version(), "cardFinancialAccountId", f.cardFinancialAccountId());
     }
 }

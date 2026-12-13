@@ -20,6 +20,7 @@ import com.easyfinance.liquidity.application.response.LiquidityViews.UnassignedV
 import com.easyfinance.liquidity.application.response.LiquidityViews.UnlinkedMethod;
 import com.easyfinance.liquidity.application.response.LiquidityViews.Warning;
 import com.easyfinance.liquidity.application.service.BalanceService;
+import com.easyfinance.liquidity.application.service.CardLiabilityReader;
 import com.easyfinance.liquidity.application.service.CompletenessService;
 import com.easyfinance.liquidity.application.service.LiquidityContext;
 import com.easyfinance.liquidity.domain.BalanceMath;
@@ -50,8 +51,11 @@ public class LiquidityQueryUseCase implements Queries {
     private final BalanceService balances;
     private final PeriodResolutionService periods;
     private final CompletenessService completeness;
+    private final CardLiabilityReader cardReader;
 
-    public LiquidityQueryUseCase(LiquidityContext ctx, LiquidityRepositoryPort repository, BalanceService balances, PeriodResolutionService periods, CompletenessService completeness) {
+    public LiquidityQueryUseCase(LiquidityContext ctx, LiquidityRepositoryPort repository, BalanceService balances, PeriodResolutionService periods, CompletenessService completeness,
+                                 CardLiabilityReader cardReader) {
+        this.cardReader = cardReader;
         this.ctx = ctx;
         this.repository = repository;
         this.balances = balances;
@@ -133,7 +137,10 @@ public class LiquidityQueryUseCase implements Queries {
         List<FaRow> accounts = repository.listFinancialAccounts(accountId, "ACTIVE", null);
         Map<Long, OpeningRow> openings = repository.activeOpenings(accountId);
         Map<Long, Map<String, BigDecimal>> liquid = repository.totalsPerAccount(accountId, "LIQUIDITY", asOf);
-        Map<Long, Map<String, BigDecimal>> card = repository.totalsPerAccount(accountId, "CARD", asOf);
+        Map<Long, CardLiabilityReader.CardBalance> cardBalances = new LinkedHashMap<>();
+        for (CardLiabilityReader.CardBalance cb : cardReader.usableCards(accountId, asOf)) {
+            cardBalances.put(cb.account().id(), cb);
+        }
 
         List<AccountLine> liquidLines = new ArrayList<>();
         List<AccountLine> householdLines = new ArrayList<>();
@@ -150,7 +157,7 @@ public class LiquidityQueryUseCase implements Queries {
             if (usable) {
                 balance = fa.kind().isLiquid()
                         ? BalanceMath.liquid(opening.amount(), liquid.getOrDefault(fa.id(), Map.of())).computed()
-                        : BalanceMath.card(opening.amount(), card.getOrDefault(fa.id(), Map.of())).computed();
+                        : cardBalances.get(fa.id()).balance();
             }
             AccountLine line = new AccountLine(fa.id(), fa.name(), fa.kind().name(), fa.ownerParticipantId(), status, opening == null ? null : opening.balanceDate(), balance);
             boolean mine = owner == null || owner.equals(fa.ownerParticipantId());
@@ -183,14 +190,27 @@ public class LiquidityQueryUseCase implements Queries {
                 }
             }
         }
+        // INACTIVE cards that keep a residual liability still count (never disappear for being inactive) and are reported apart
+        List<Long> inactiveWithBalance = new ArrayList<>();
+        for (CardLiabilityReader.CardBalance cb : cardBalances.values()) {
+            if (cb.inactive() && (owner == null || owner.equals(cb.account().ownerParticipantId()))) {
+                cardLines.add(new AccountLine(cb.account().id(), cb.account().name(), cb.account().kind().name(), cb.account().ownerParticipantId(), "OK", cb.opening().balanceDate(), cb.balance()));
+                liabilityTotal = liabilityTotal.add(cb.balance());
+                inactiveWithBalance.add(cb.account().id());
+            }
+        }
         LocalDate cutoff = openings.values().stream().map(OpeningRow::balanceDate).min(LocalDate::compareTo).orElse(null);
         UnassignedView unassigned = balances.unassigned(accountId, "LIQUIDITY", cutoff, asOf);
         UnassignedView unassignedCard = balances.unassigned(accountId, "CARD", cutoff, asOf);
         var done = completeness.forAccount(accountId, asOf, null);
         List<Warning> data = new ArrayList<>(balances.dataWarnings(unassigned));
+        if (!inactiveWithBalance.isEmpty()) {
+            data.add(new Warning("INACTIVE_CARD_WITH_BALANCE", inactiveWithBalance.size() + " inactive card(s) keep a residual liability that still counts in the liability total.",
+                    Map.of("financialAccountIds", inactiveWithBalance, "inactive", true)));
+        }
         List<OwnerTotal> owners = byOwner.entrySet().stream().map(e -> new OwnerTotal(e.getKey(), e.getValue())).toList();
         return new LiquidityView(asOf, periodInfo, view, owner, liquidLines, liquidTotal, owners, householdLines, householdTotal, cardLines, liabilityTotal,
-                liquidTotal.subtract(liabilityTotal), unassigned, unassignedCard, done.status(), List.of(), data, done.limitations(), liquidTotal.subtract(liabilityTotal));
+                liquidTotal.subtract(liabilityTotal), unassigned, unassignedCard, done.status(), List.of(), data, done.limitations(), liquidTotal.subtract(liabilityTotal), BalanceMath.CARD_LIABILITY_BASIS);
     }
 
     private static PeriodType parse(String value) {

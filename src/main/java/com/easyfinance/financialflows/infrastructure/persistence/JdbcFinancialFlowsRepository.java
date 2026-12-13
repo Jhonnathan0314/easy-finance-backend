@@ -16,6 +16,9 @@ import java.util.Map;
 @Repository
 public class JdbcFinancialFlowsRepository implements FinancialFlowsRepositoryPort {
 
+    /** EF-11: the classification that carries the card liability of EVERY card expense and the card movements. v_financial_events (EF-09) is OBSOLETE (previous image only). */
+    static final String EVENTS_VIEW = "v_financial_events_v2";
+
     private final JdbcTemplate jdbc;
 
     public JdbcFinancialFlowsRepository(JdbcTemplate jdbc) {
@@ -33,7 +36,7 @@ public class JdbcFinancialFlowsRepository implements FinancialFlowsRepositoryPor
                 + "SUM(financial_net_worth_delta) AS net_worth FROM ("
                 + "SELECT e.*, CASE WHEN e.financial_account_id IS NOT NULL AND o.balance_date IS NOT NULL AND e.event_date > o.balance_date THEN 'C' "
                 + "WHEN e.financial_account_id IS NULL AND CAST(? AS date) IS NOT NULL AND e.event_date > CAST(? AS date) THEN 'U' ELSE 'V' END AS cap "
-                + "FROM v_financial_events e LEFT JOIN financial_account_opening_balances o ON o.account_id = e.account_id AND o.financial_account_id = e.financial_account_id AND o.status = 'ACTIVE' "
+                + "FROM " + EVENTS_VIEW + " e LEFT JOIN financial_account_opening_balances o ON o.account_id = e.account_id AND o.financial_account_id = e.financial_account_id AND o.status = 'ACTIVE' "
                 + "WHERE e.account_id = ? AND e.event_date >= ? AND e.event_date <= ?" + (participantId == null ? "" : " AND e.participant_id = ?") + ") x "
                 + "GROUP BY event_date, source_type, component, economic_class, cash_section, monetary, cap ORDER BY event_date, source_type, component";
         List<Object> args = new ArrayList<>(List.of(sql(cutoff) == null ? new java.sql.Date(0) : sql(cutoff), sql(cutoff) == null ? new java.sql.Date(0) : sql(cutoff), accountId, sql(from), sql(to)));
@@ -67,14 +70,14 @@ public class JdbcFinancialFlowsRepository implements FinancialFlowsRepositoryPor
 
     @Override
     public List<EventRow> events(long accountId, LocalDate from, LocalDate to, String economicClass, int page, int size) {
-        return jdbc.query("SELECT * FROM v_financial_events WHERE account_id = ? AND event_date >= ? AND event_date <= ?" + (economicClass == null ? "" : " AND economic_class = ?")
+        return jdbc.query("SELECT * FROM " + EVENTS_VIEW + " WHERE account_id = ? AND event_date >= ? AND event_date <= ?" + (economicClass == null ? "" : " AND economic_class = ?")
                 + " ORDER BY event_date, source_type, source_id, component LIMIT ? OFFSET ?", EVENT,
                 economicClass == null ? new Object[]{accountId, sql(from), sql(to), size, (long) page * size} : new Object[]{accountId, sql(from), sql(to), economicClass, size, (long) page * size});
     }
 
     @Override
     public long countEvents(long accountId, LocalDate from, LocalDate to, String economicClass) {
-        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM v_financial_events WHERE account_id = ? AND event_date >= ? AND event_date <= ?" + (economicClass == null ? "" : " AND economic_class = ?"),
+        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM " + EVENTS_VIEW + " WHERE account_id = ? AND event_date >= ? AND event_date <= ?" + (economicClass == null ? "" : " AND economic_class = ?"),
                 Long.class, economicClass == null ? new Object[]{accountId, sql(from), sql(to)} : new Object[]{accountId, sql(from), sql(to), economicClass});
         return n == null ? 0 : n;
     }
@@ -82,7 +85,7 @@ public class JdbcFinancialFlowsRepository implements FinancialFlowsRepositoryPor
     @Override
     public Map<String, Long> countsByClass(long accountId, LocalDate from, LocalDate to) {
         Map<String, Long> out = new LinkedHashMap<>();
-        jdbc.query("SELECT economic_class, COUNT(*) AS n FROM v_financial_events WHERE account_id = ? AND event_date >= ? AND event_date <= ? GROUP BY economic_class ORDER BY economic_class",
+        jdbc.query("SELECT economic_class, COUNT(*) AS n FROM " + EVENTS_VIEW + " WHERE account_id = ? AND event_date >= ? AND event_date <= ? GROUP BY economic_class ORDER BY economic_class",
                 rs -> {
                     out.put(rs.getString("economic_class"), rs.getLong("n"));
                 }, accountId, sql(from), sql(to));

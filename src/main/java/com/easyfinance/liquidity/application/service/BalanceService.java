@@ -27,10 +27,12 @@ public class BalanceService {
 
     private final LiquidityRepositoryPort repository;
     private final CompletenessService completeness;
+    private final CardLiabilityReader cards;
 
-    public BalanceService(LiquidityRepositoryPort repository, CompletenessService completeness) {
+    public BalanceService(LiquidityRepositoryPort repository, CompletenessService completeness, CardLiabilityReader cards) {
         this.repository = repository;
         this.completeness = completeness;
+        this.cards = cards;
     }
 
     public static String domain(FinancialAccountKind kind) {
@@ -67,14 +69,19 @@ public class BalanceService {
             throw new BusinessRuleViolationException("ASOF_BEFORE_OPENING", "asOf (" + asOf + ") precedes the opening balance date (" + opening.balanceDate() + ").");
         }
         String domain = domain(fa.kind());
-        Map<String, BigDecimal> totals = repository.totals(accountId, fa.id(), domain, opening.balanceDate(), asOf);
         UnassignedView unassigned = unassigned(accountId, domain, opening.balanceDate(), asOf);
         if (fa.kind().isLiquid()) {
+            Map<String, BigDecimal> totals = repository.totals(accountId, fa.id(), domain, opening.balanceDate(), asOf);
             BalanceMath.Breakdown b = BalanceMath.liquid(opening.amount(), totals);
             return new Computation(fa, opening, b.computed(), b, null, unassigned);
         }
-        BalanceMath.CardBreakdown c = BalanceMath.card(opening.amount(), totals);
+        BalanceMath.CardBreakdown c = cards.breakdown(accountId, fa.id(), opening, asOf);
         return new Computation(fa, opening, c.computed(), null, c, unassigned);
+    }
+
+    /** Additive field: how the liability of a card is interpreted (null for liquid accounts). */
+    static String basis(FaRow fa) {
+        return fa.kind().isLiquid() ? null : BalanceMath.CARD_LIABILITY_BASIS;
     }
 
     public BalanceView view(long accountId, FaRow fa, LocalDate asOf) {
@@ -82,7 +89,7 @@ public class BalanceService {
         if (opening == null) {
             var c = completeness.forFinancialAccount(accountId, fa, null, asOf);
             return new BalanceView(fa.id(), fa.name(), fa.kind().name(), fa.kind().accountClass(), asOf, null, null, null, null, null, null, null, null, null, "NOT_INITIALIZED", c.status(),
-                    List.of(), List.of(), new UnassignedView(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO), c.limitations(), null, null, null);
+                    List.of(), List.of(), new UnassignedView(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO), c.limitations(), null, null, null, basis(fa));
         }
         Computation c = compute(accountId, fa, opening, asOf);
         var done = completeness.forFinancialAccount(accountId, fa, opening, asOf);
@@ -92,6 +99,6 @@ public class BalanceService {
         return new BalanceView(fa.id(), fa.name(), fa.kind().name(), fa.kind().accountClass(), asOf, opening.balanceDate(), opening.amount(),
                 l == null ? null : l.inflows(), l == null ? null : l.outflows(), l == null ? null : l.transfersIn(), l == null ? null : l.transfersOut(),
                 card == null ? null : card.charges(), card == null ? null : card.payments(), c.computed(), "OK", done.status(), List.of(), data, c.unassigned(), done.limitations(),
-                l == null ? null : l.loanProceeds(), l == null ? null : l.moneyLent(), l == null ? null : l.collections());
+                l == null ? null : l.loanProceeds(), l == null ? null : l.moneyLent(), l == null ? null : l.collections(), basis(fa));
     }
 }

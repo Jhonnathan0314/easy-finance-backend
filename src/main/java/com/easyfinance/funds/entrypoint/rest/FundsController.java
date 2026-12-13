@@ -94,10 +94,17 @@ public class FundsController {
         return queries.eligibleTransfers(accountId, fundId, replacingMovementId);
     }
 
+    @GetMapping("/{fundId}/eligible-card-payments")
+    @Operation(summary = "Pagos de tarjeta (LIABILITY_PAYMENT ACTIVE hacia la tarjeta del fondo) con importe restante referenciable (> 0): transferId, date, amount, referenced (retiros activos de TODOS los fondos), remaining, cuenta origen. "
+            + "replacingMovementId opcional excluye la referencia del retiro que se reemplaza. Solo lectura; misma visibilidad que el fondo (404 FUND_NOT_FOUND); fondo sin tarjeta: lista vacia")
+    public com.easyfinance.funds.application.response.FundViews.FundEligibleCardPaymentsView eligibleCardPayments(@PathVariable Long accountId, @PathVariable Long fundId, @RequestParam(required = false) Long replacingMovementId) {
+        return queries.eligibleCardPayments(accountId, fundId, replacingMovementId);
+    }
+
     @PatchMapping("/{fundId}")
     @Operation(summary = "Editar nombre, notas u objetivo (version optimista, 409 FUND_VERSION_CONFLICT). Un cambio de objetivo queda en el historial (ADJUSTMENT)")
     public FundView update(@PathVariable Long accountId, @PathVariable Long fundId, @RequestBody UpdateFundRequest r) {
-        return funds.update(accountId, fundId, new UpdateFund(r.version(), r.name(), r.notes(), r.targetAmount(), r.targetDate(), r.targetDatePrecision(), r.expectedAmount(), r.recurrenceMonths(), r.clearTarget()));
+        return funds.update(accountId, fundId, new UpdateFund(r.version(), r.name(), r.notes(), r.targetAmount(), r.targetDate(), r.targetDatePrecision(), r.expectedAmount(), r.recurrenceMonths(), r.clearTarget(), r.cardFinancialAccountId(), r.clearCardFinancialAccount()));
     }
 
     @PostMapping("/{fundId}/close")

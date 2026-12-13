@@ -67,9 +67,9 @@ public class JdbcFundReferenceGuardAdapter implements FundReferenceGuardPort {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void requireTransferNotReferenced(Long accountId, Long transferId) {
-        Boolean referenced = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM fund_movements WHERE account_id = ? AND transfer_id = ? AND status = 'ACTIVE')", Boolean.class, accountId, transferId);
+        Boolean referenced = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM fund_movements WHERE account_id = ? AND (transfer_id = ? OR card_payment_transfer_id = ?) AND status = 'ACTIVE')", Boolean.class, accountId, transferId, transferId);
         if (Boolean.TRUE.equals(referenced)) {
-            throw new ConflictException(TRANSFER_REFERENCED_CODE, "The transfer is referenced by active fund contributions; cancel or replace those contributions first.");
+            throw new ConflictException(TRANSFER_REFERENCED_CODE, "The transfer is referenced by active fund movements (contributions or card payment withdrawals); cancel or replace those movements first.");
         }
     }
 }

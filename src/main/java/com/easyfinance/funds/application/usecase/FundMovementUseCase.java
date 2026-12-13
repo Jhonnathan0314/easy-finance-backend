@@ -49,7 +49,7 @@ import static com.easyfinance.liquidity.application.service.LiquidityContext.map
 @Service
 public class FundMovementUseCase {
 
-    public record RegisterMovement(MovementType movementType, BigDecimal amount, LocalDate movementDate, FundingMode fundingMode, Long transferId, Long expenseId, Long participantId, String reason, String idempotencyKey) {
+    public record RegisterMovement(MovementType movementType, BigDecimal amount, LocalDate movementDate, FundingMode fundingMode, Long transferId, Long expenseId, Long participantId, String reason, String idempotencyKey, Long cardPaymentTransferId) {
     }
 
     private final LiquidityContext ctx;
@@ -91,7 +91,7 @@ public class FundMovementUseCase {
         FundingMode mode = c.fundingMode() == null ? FundingMode.VIRTUAL : c.fundingMode();
         String reason = c.reason() == null || c.reason().isBlank() ? null : c.reason().trim();
         String hash = Hashes.sha256("fundmove|" + fundId + '|' + replacedId + '|' + c.movementType() + '|' + amount.toPlainString() + '|' + c.movementDate() + '|' + mode + '|' + c.transferId() + '|' + c.expenseId() + '|'
-                + c.participantId() + '|' + (reason == null ? "" : reason));
+                + c.participantId() + '|' + (reason == null ? "" : reason) + (c.cardPaymentTransferId() == null ? "" : "|card:" + c.cardPaymentTransferId()));
 
         ctx.lockAccountShared(accountId);
         repository.lockIdempotencyKey(accountId, "FUND_MOVEMENT:" + fundId, key);
@@ -141,6 +141,9 @@ public class FundMovementUseCase {
         if (c.expenseId() != null && c.movementType() != MovementType.UTILIZATION) {
             throw new BusinessRuleViolationException("FUND_MOVEMENT_INVALID", "expenseId is only valid for UTILIZATION.");
         }
+        if (c.cardPaymentTransferId() != null && c.movementType() != MovementType.WITHDRAWAL) {
+            throw new BusinessRuleViolationException("FUND_MOVEMENT_INVALID", "cardPaymentTransferId is only valid for WITHDRAWAL.");
+        }
         if (c.movementType() == MovementType.OPENING_BALANCE) {
             MovementRow opening = repository.activeOpening(accountId, fundId).orElse(null);
             if (opening != null && (replaced == null || opening.id() != replaced.id())) {
@@ -162,6 +165,9 @@ public class FundMovementUseCase {
         if (c.expenseId() != null) {
             requireExpenseCapacity(accountId, c.expenseId(), amount, excluded);
         }
+        if (c.cardPaymentTransferId() != null) {
+            requireCardPaymentCapacity(accountId, fund, c.cardPaymentTransferId(), amount, excluded);
+        }
         // the balance never negative over the whole chronological sequence (new flow = -1 id)
         Set<Long> remove = replaced == null ? Set.of() : Set.of(replaced.id());
         requireNonNegative(accountId, fund, remove, List.of(new Flow(-1, c.movementDate(), FundMath.signed(c.movementType(), amount))));
@@ -170,7 +176,7 @@ public class FundMovementUseCase {
             repository.cancelMovement(accountId, replaced.id(), "Replaced" + (reason == null ? "" : ": " + reason), actor.userId());
         }
         MovementRow created = repository.insertMovement(accountId, fundId, c.movementType(), amount, c.movementDate(), mode, mode == FundingMode.TRANSFERRED ? c.transferId() : null, c.expenseId(), participant, reason,
-                replacedId, key, hash, actor.userId());
+                replacedId, key, hash, actor.userId(), c.cardPaymentTransferId());
         if (replaced != null) {
             ctx.audit("FUND_MOVEMENT_REPLACED", "FUND_MOVEMENT", created.id(), accountId, map("fundId", fundId, "replacedMovementId", replaced.id()), movementState(replaced), movementState(created));
         } else {
@@ -189,6 +195,9 @@ public class FundMovementUseCase {
         }
         TransferRef transfer = repository.findTransfer(accountId, transferId, true).filter(t -> "ACTIVE".equals(t.status()))
                 .orElseThrow(() -> new BusinessRuleViolationException("FUND_REFERENCE_RECORD_UNAVAILABLE", "The referenced transfer does not exist in this account or is not active."));
+        if ("LIABILITY_PAYMENT".equals(transfer.kind())) {
+            throw new BusinessRuleViolationException("FUND_REFERENCE_RECORD_UNAVAILABLE", "A contribution can only reference an ASSET_TRANSFER, not a card payment.");
+        }
         if (transfer.toId() != fund.heldFinancialAccountId()) {
             throw new BusinessRuleViolationException("FUND_TRANSFER_DESTINATION_MISMATCH", "The destination of the transfer must be the financial account that holds the fund.");
         }
@@ -196,6 +205,30 @@ public class FundMovementUseCase {
         if (!CashReferenceMath.fits(transfer.amount(), referenced, adding)) {
             throw new BusinessRuleViolationException("FUND_REFERENCE_EXCEEDS_RECORD", "The transfer has an amount of " + transfer.amount().toPlainString() + ", of which " + referenced.toPlainString()
                     + " is already referenced by other active contributions; this movement adds " + adding.toPlainString() + ".");
+        }
+    }
+
+    /**
+     * EF-11 (additive): a WITHDRAWAL can state that it funds the payment of the credit card the fund is linked to. The referenced transfer must be an ACTIVE LIABILITY_PAYMENT into that card and the accumulated
+     * withdrawals that reference it never exceed its amount. Disjoint from the TRANSFERRED contributions, which only reference ASSET_TRANSFERs. Locks the transfer row FOR UPDATE.
+     */
+    private void requireCardPaymentCapacity(Long accountId, FundRow fund, Long transferId, BigDecimal adding, Long excludeMovementId) {
+        if (fund.cardFinancialAccountId() == null) {
+            throw new BusinessRuleViolationException("FUND_CARD_ACCOUNT_REQUIRED", "The fund is not linked to a credit card (cardFinancialAccountId): a withdrawal cannot reference a card payment.");
+        }
+        repository.lockFinancialAccountShared(accountId, fund.cardFinancialAccountId());
+        TransferRef transfer = repository.findTransfer(accountId, transferId, true).filter(t -> "ACTIVE".equals(t.status()))
+                .orElseThrow(() -> new BusinessRuleViolationException("FUND_REFERENCE_RECORD_UNAVAILABLE", "The referenced transfer does not exist in this account or is not active."));
+        if (!"LIABILITY_PAYMENT".equals(transfer.kind())) {
+            throw new BusinessRuleViolationException("FUND_REFERENCE_RECORD_UNAVAILABLE", "The referenced transfer must be a LIABILITY_PAYMENT (a payment of the card).");
+        }
+        if (transfer.toId() != fund.cardFinancialAccountId()) {
+            throw new BusinessRuleViolationException("FUND_TRANSFER_DESTINATION_MISMATCH", "The destination of the payment must be the credit card the fund is linked to.");
+        }
+        BigDecimal referenced = repository.cardPaymentReferenced(accountId, transferId, excludeMovementId);
+        if (!CashReferenceMath.fits(transfer.amount(), referenced, adding)) {
+            throw new BusinessRuleViolationException("FUND_REFERENCE_EXCEEDS_RECORD", "The card payment has an amount of " + transfer.amount().toPlainString() + ", of which " + referenced.toPlainString()
+                    + " is already referenced by other active withdrawals; this movement adds " + adding.toPlainString() + ".");
         }
     }
 
@@ -280,6 +313,6 @@ public class FundMovementUseCase {
 
     private static java.util.Map<String, Object> movementState(MovementRow m) {
         return map("movementType", m.type().name(), "amount", m.amount(), "movementDate", m.date(), "fundingMode", m.mode().name(), "transferId", m.transferId(), "expenseId", m.expenseId(),
-                "participantId", m.participantId(), "status", m.status());
+                "participantId", m.participantId(), "status", m.status(), "cardPaymentTransferId", m.cardPaymentTransferId());
     }
 }

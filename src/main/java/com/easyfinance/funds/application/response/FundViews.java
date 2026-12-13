@@ -34,11 +34,11 @@ public final class FundViews {
 
     public record FundView(Long id, String name, String kind, String scope, Long ownerParticipantId, String state, String notes, long version, int renewalCount, Long heldFinancialAccountId,
                            FundTarget target, BigDecimal balance, BigDecimal declaredOpeningBalance, BigDecimal shortfall, BigDecimal coverage, boolean overFunded, FundSuggestedContribution suggestedContribution,
-                           FundHeld held, List<Warning> dataWarnings, LocalDate balanceAsOf, Instant createdAt, Instant updatedAt, boolean replayed) {
+                           FundHeld held, List<Warning> dataWarnings, LocalDate balanceAsOf, Instant createdAt, Instant updatedAt, boolean replayed, Long cardFinancialAccountId, CardPaymentReserve cardPaymentReserve) {
     }
 
     public record FundMovementView(Long id, Long fundId, String movementType, BigDecimal amount, LocalDate movementDate, String fundingMode, Long transferId, Long expenseId, Long participantId,
-                               String reason, String status, String cancelReason, Long replacesMovementId, Instant createdAt) {
+                               String reason, String status, String cancelReason, Long replacesMovementId, Instant createdAt, Long cardPaymentTransferId) {
     }
 
     public record FundMovementResult(FundMovementView movement, FundView fund, boolean replayed) {
@@ -58,6 +58,20 @@ public final class FundViews {
                               BigDecimal totalPerCycleMin, BigDecimal totalPerCycleMax, int fundsWithoutSuggestion, int cycleStartDay, String cycleSource, boolean cycleTransition) {
     }
 
+    /** Informative (EF-11): obligations of the cards. NEVER subtracted from reserved / free. minimum null when not every obligation declares one. */
+    public record CardObligationsView(BigDecimal dueTotal, BigDecimal minimum, String basis, DateValue dueDate, List<CardObligationLine> cards) {
+    }
+
+    public record DateValue(LocalDate date, String basis) {
+    }
+
+    public record CardObligationLine(Long cardFinancialAccountId, BigDecimal dueTotal, boolean minimumKnown, String overdueKind) {
+    }
+
+    /** Payment reserve of a fund linked to a card: suggested = max(due - balance of the funds linked to that card, 0). Informative, nothing is moved. */
+    public record CardPaymentReserve(BigDecimal due, BigDecimal balance, BigDecimal suggested, String basis) {
+    }
+
     public record FundAccountAvailability(Long financialAccountId, String name, String kind, Long ownerParticipantId, BigDecimal balance, BigDecimal reservedHeld, BigDecimal free, BigDecimal availableToSpend) {
     }
 
@@ -68,7 +82,7 @@ public final class FundViews {
      */
     public record FundAvailabilityView(LocalDate asOf, String scope, Long participantId, String availability, BigDecimal total, BigDecimal reserved, String reservedLabel, BigDecimal free,
                                    BigDecimal availableToSpend, BigDecimal familyReserved, BigDecimal individualReserved, BigDecimal individualReservedAggregate, List<FundAccountAvailability> byAccount,
-                                   String completeness, List<Warning> limitations, List<Warning> dataWarnings) {
+                                   String completeness, List<Warning> limitations, List<Warning> dataWarnings, CardObligationsView cardObligations, BigDecimal freeAfterCardDue) {
     }
 
     public record FundExpenseCoverageLine(Long fundId, String fundName, Long movementId, BigDecimal amount, LocalDate movementDate) {
@@ -83,6 +97,12 @@ public final class FundViews {
     }
 
     /** replacingMovementId: when informed, that movement's own reference is excluded (the amounts a replacement could reuse). */
+    public record FundEligibleCardPayment(Long transferId, LocalDate date, BigDecimal amount, BigDecimal referenced, BigDecimal remaining, Long fromFinancialAccountId, String fromFinancialAccountName, String description) {
+    }
+
+    public record FundEligibleCardPaymentsView(Long fundId, Long cardFinancialAccountId, Long replacingMovementId, List<FundEligibleCardPayment> payments) {
+    }
+
     public record FundEligibleTransfersView(Long fundId, Long heldFinancialAccountId, Long replacingMovementId, List<FundEligibleTransfer> transfers) {
     }
 }

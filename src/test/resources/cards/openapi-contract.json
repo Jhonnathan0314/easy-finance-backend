@@ -1,0 +1,85 @@
+{
+  "paths" : {
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/billing-periods" : [ "get" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/movements" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/movements/{movementId}" : [ "get" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/movements/{movementId}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/opening-composition" : [ "get", "put" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/statements" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/statements/{statementId}" : [ "get" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/statements/{statementId}/cancel" : [ "post" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/statements/{statementId}/comparison" : [ "get" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/statements/{statementId}/reconciliations" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/statements/{statementId}/replace" : [ "post" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/summary" : [ "get" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/terms" : [ "get", "post" ],
+    "/api/v1/accounts/{accountId}/card-accounts/{faId}/terms/history" : [ "get" ],
+    "/api/v1/accounts/{accountId}/cards/obligations" : [ "get" ],
+    "/api/v1/accounts/{accountId}/cards/overview" : [ "get" ]
+  },
+  "schemas" : {
+    "BillingPeriodView" : {
+      "properties" : [ "basis", "charges", "credits", "cumulativePending", "cut", "declared", "due", "flags", "index", "minimumBasis", "minimumKnown", "minimumPayment", "overdueKind", "paymentApplication", "paymentsApplied", "paymentsInPeriod", "pending", "periodStart", "previousUnpaid", "status", "totalDue", "totalDueBasis" ]
+    },
+    "BillingPeriodsView" : {
+      "properties" : [ "asOf", "cardLiabilityBasis", "completeness", "dataWarnings", "financialAccountId", "limitations", "openingCarry", "paymentApplication", "periods" ]
+    },
+    "CancelRequest" : {
+      "properties" : [ "reason" ]
+    },
+    "CardSummaryView" : {
+      "properties" : [ "asOf", "available", "billed", "cardLiabilityBasis", "completeness", "dataWarnings", "declared", "financialAccountId", "inactive", "limit", "limitations", "name", "nextCut", "nextDue", "nextObligation", "openingStatus", "overdueKind", "ownerParticipantId", "paymentApplication", "periodStatus", "status", "totalBalance", "unbilled", "used" ]
+    },
+    "CardsOverviewView" : {
+      "properties" : [ "asOf", "cardLiabilityBasis", "cards", "dataWarnings", "paymentApplication", "totalLiability", "totalUsed" ]
+    },
+    "ComponentComparison" : {
+      "properties" : [ "calculated", "calculatedBasis", "component", "declared", "declaredBasis", "difference" ]
+    },
+    "CreateMovementRequest" : {
+      "properties" : [ "amount", "description", "expenseId", "idempotencyKey", "kind", "movementDate", "recordingMode", "reversedKind" ]
+    },
+    "CreateTermsRequest" : {
+      "properties" : [ "creditLimit", "cutDay", "cutRule", "defaultRate", "dueDay", "dueDays", "dueRule", "eaRate", "effectiveFrom", "idempotencyKey", "monthlyRate", "note" ]
+    },
+    "DeclareStatementRequest" : {
+      "properties" : [ "credits", "cutDate", "declaredAvailable", "declaredCreditLimit", "declaredUsed", "dueDate", "fees", "idempotencyKey", "installments", "interest", "minimumPayment", "otherCharges", "paymentTotal", "payments", "periodStart", "previousBalance", "purchases", "reason", "sourceRef", "statementTotal" ]
+    },
+    "MovementPage" : {
+      "properties" : [ "content", "page", "size", "totalElements", "totalPages" ]
+    },
+    "MovementView" : {
+      "properties" : [ "cancelKind", "cancelReason", "cancelledAt", "capitalAmount", "cashEffect", "cashIncludedInGeneralCashflow", "cashNoneReason", "cashReferenceId", "cashReferenceKind", "cashReferenceText", "createdAt", "date", "id", "interestAmount", "notes", "participantId", "paymentMethodId", "receivableId", "replacesMovementId", "status", "type" ]
+    },
+    "ObligationView" : {
+      "properties" : [ "cardName", "cut", "due", "financialAccountId", "inactive", "minimumBasis", "minimumKnown", "minimumPayment", "overdueKind", "paymentApplication", "paymentsApplied", "pending", "periodIndex", "statementId", "status", "totalDue", "totalDueBasis" ]
+    },
+    "ObligationsView" : {
+      "properties" : [ "asOf", "basis", "dataWarnings", "dueTotal", "from", "minimumKnownForAll", "minimumTotal", "obligations", "paymentApplication", "to" ]
+    },
+    "OpeningCompositionView" : {
+      "properties" : [ "asOfDate", "createdAt", "currentInstallmentCapital", "declaredBasis", "declaredTotal", "difference", "financialAccountId", "id", "installmentCapital", "installmentCapitalBasis", "installmentDebtIds", "installmentHash", "note", "openingAmount", "replayed", "revolvingBalance", "status", "warnings" ]
+    },
+    "ReconciliationView" : {
+      "properties" : [ "asOfDate", "causeCode", "completeness", "computedBalance", "createdAt", "dataWarnings", "declaredBalance", "difference", "differenceAfterUnassigned", "financialAccountId", "id", "limitations", "note", "replayed", "stale", "status", "structuralWarnings", "unassignedAmount", "unassignedCount" ]
+    },
+    "RegisterReconciliationRequest" : {
+      "properties" : [ "causes", "idempotencyKey", "note" ]
+    },
+    "SetOpeningCompositionRequest" : {
+      "properties" : [ "declaredTotal", "idempotencyKey", "note" ]
+    },
+    "StatementComparisonView" : {
+      "properties" : [ "completeness", "components", "cutDate", "dataWarnings", "financialAccountId", "limitations", "movementsHash", "periodStart", "reconcilable", "statementId", "statementStatus", "totalDifference" ]
+    },
+    "StatementView" : {
+      "properties" : [ "basis", "cancelReason", "createdAt", "credits", "cutDate", "declaredAvailable", "declaredCreditLimit", "declaredUsed", "dueDate", "fees", "financialAccountId", "id", "installments", "interest", "minimumKnown", "minimumPayment", "otherCharges", "paymentTotal", "payments", "periodStart", "previousBalance", "purchases", "replacesStatementId", "replayed", "sourceRef", "statementTotal", "status", "warnings" ]
+    },
+    "TermsListView" : {
+      "properties" : [ "asOf", "basis", "current", "financialAccountId", "versions" ]
+    },
+    "TermsView" : {
+      "properties" : [ "agreedInstallmentCount", "createdAt", "effective", "id", "installmentAmount", "interestPolicy", "logicalPosition", "notes", "periodicity", "reason", "receivableId", "replacesVersionId", "scheduleKind", "scope", "statedPeriodicRate", "status", "versionNumber", "voidReason", "voidedAt" ]
+    }
+  }
+}

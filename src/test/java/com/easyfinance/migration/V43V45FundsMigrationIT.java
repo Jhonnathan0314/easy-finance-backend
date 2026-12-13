@@ -91,7 +91,7 @@ class V43V45FundsMigrationIT {
         String rows = jdbc.queryForList(ROWS).toString();
         assertThat(views).contains(views.stream().filter(v -> v.startsWith("v_financial_events:")).findFirst().orElseThrow());
 
-        Flyway.configure().dataSource(ds).load().migrate();
+        Flyway.configure().dataSource(ds).target("45").load().migrate();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version IN ('43','44','45') AND success", Integer.class)).isEqualTo(3);
 
         // ADDITIVE: nothing that existed changed (tables, constraints, indexes, triggers, view definitions, rows)
@@ -151,7 +151,7 @@ class V43V45FundsMigrationIT {
         assertThat(jdbc.queryForList(VIEWS, String.class)).isEqualTo(views);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid = 'fund_movements'::regclass", Integer.class)).isEqualTo(3);
         assertThatThrownBy(() -> jdbc.update(insertMovement, acc, fund, "WITHDRAWAL", 401, "VIRTUAL", null, null, part, "mov-key-0006")).hasMessageContaining("trg_fund_movements_balance");
-        assertThat(Flyway.configure().dataSource(ds).load().migrate().migrationsExecuted).isZero();
+        assertThat(Flyway.configure().dataSource(ds).target("45").load().migrate().migrationsExecuted).isZero();
 
         // rollback: refused while fund rows exist (the tables stay), allowed when empty and then everything pre-existing is as before
         assertThatThrownBy(() -> jdbc.execute(DOWN)).hasMessageContaining("EF-10 down refused");

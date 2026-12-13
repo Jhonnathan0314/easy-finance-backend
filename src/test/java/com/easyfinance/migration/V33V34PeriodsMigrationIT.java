@@ -60,7 +60,7 @@ class V33V34PeriodsMigrationIT {
         List<String> constraintsBefore = jdbc.queryForList(UNRELATED_CONSTRAINTS, String.class);
         String businessBefore = jdbc.queryForList(BUDGET_BUSINESS_DATA).toString();
 
-        Flyway.configure().dataSource(ds).load().migrate();
+        Flyway.configure().dataSource(ds).target("34").load().migrate();
 
         assertThat(jdbc.queryForList("SELECT version FROM flyway_schema_history WHERE success AND version IN ('33','34') ORDER BY version::int", String.class)).containsExactly("33", "34");
         assertThat(jdbc.queryForList(UNRELATED_STRUCTURE).stream().map(Object::toString).toList()).isEqualTo(structureBefore);
@@ -88,7 +88,7 @@ class V33V34PeriodsMigrationIT {
                 .contains("CALENDAR_MONTH").contains("2028-09-01").contains("2028-09-30");
 
         // idempotent re-run: Flyway has nothing pending and both scripts can be executed again without changing anything
-        assertThat(Flyway.configure().dataSource(ds).load().migrate().migrationsExecuted).isZero();
+        assertThat(Flyway.configure().dataSource(ds).target("34").load().migrate().migrationsExecuted).isZero();
         String dataBefore = jdbc.queryForList("SELECT * FROM budgets ORDER BY id").toString();
         for (String script : List.of("V33__account_period_configs.sql", "V34__budget_period_snapshot.sql")) {
             jdbc.execute(Files.readString(Path.of("src/main/resources/db/migration", script)));
@@ -102,7 +102,7 @@ class V33V34PeriodsMigrationIT {
         DriverManagerDataSource ds = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
         JdbcTemplate jdbc = new JdbcTemplate(ds);
         Flyway.configure().dataSource(ds).cleanDisabled(false).load().clean();
-        Flyway.configure().dataSource(ds).load().migrate();
+        Flyway.configure().dataSource(ds).target("34").load().migrate();
         long a = jdbc.queryForObject("INSERT INTO accounts (name, status) VALUES ('Guard A','ACTIVE') RETURNING id", Long.class);
         long b = jdbc.queryForObject("INSERT INTO accounts (name, status) VALUES ('Guard B','ACTIVE') RETURNING id", Long.class);
 

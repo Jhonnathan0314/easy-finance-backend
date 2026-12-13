@@ -33,21 +33,25 @@ public interface FundRepositoryPort {
     // ------------------------------------------------------------------------------------------------ funds
     record FundRow(long id, long accountId, String name, FundKind kind, FundScope scope, Long ownerParticipantId, Long heldFinancialAccountId, BigDecimal targetAmount, LocalDate targetDate,
                    DatePrecision precision, Integer recurrenceMonths, BigDecimal expectedAmount, FundState state, String notes, long version, int renewalCount, Instant createdAt,
-                   Instant updatedAt, String requestHash) {
+                   Instant updatedAt, String requestHash, Long cardFinancialAccountId) {
+        public FundRow withCard(Long card) {
+            return new FundRow(id, accountId, name, kind, scope, ownerParticipantId, heldFinancialAccountId, targetAmount, targetDate, precision, recurrenceMonths, expectedAmount, state, notes, version, renewalCount, createdAt, updatedAt, requestHash, card);
+        }
+
         public FundRow withTarget(BigDecimal amount, LocalDate date, DatePrecision p, BigDecimal expected, Integer months) {
-            return new FundRow(id, accountId, name, kind, scope, ownerParticipantId, heldFinancialAccountId, amount, date, p, months, expected, state, notes, version, renewalCount, createdAt, updatedAt, requestHash);
+            return new FundRow(id, accountId, name, kind, scope, ownerParticipantId, heldFinancialAccountId, amount, date, p, months, expected, state, notes, version, renewalCount, createdAt, updatedAt, requestHash, cardFinancialAccountId);
         }
 
         public FundRow withState(FundState s) {
-            return new FundRow(id, accountId, name, kind, scope, ownerParticipantId, heldFinancialAccountId, targetAmount, targetDate, precision, recurrenceMonths, expectedAmount, s, notes, version, renewalCount, createdAt, updatedAt, requestHash);
+            return new FundRow(id, accountId, name, kind, scope, ownerParticipantId, heldFinancialAccountId, targetAmount, targetDate, precision, recurrenceMonths, expectedAmount, s, notes, version, renewalCount, createdAt, updatedAt, requestHash, cardFinancialAccountId);
         }
 
         public FundRow withNameNotes(String n, String nt) {
-            return new FundRow(id, accountId, n, kind, scope, ownerParticipantId, heldFinancialAccountId, targetAmount, targetDate, precision, recurrenceMonths, expectedAmount, state, nt, version, renewalCount, createdAt, updatedAt, requestHash);
+            return new FundRow(id, accountId, n, kind, scope, ownerParticipantId, heldFinancialAccountId, targetAmount, targetDate, precision, recurrenceMonths, expectedAmount, state, nt, version, renewalCount, createdAt, updatedAt, requestHash, cardFinancialAccountId);
         }
 
         public FundRow withRenewals(int n) {
-            return new FundRow(id, accountId, name, kind, scope, ownerParticipantId, heldFinancialAccountId, targetAmount, targetDate, precision, recurrenceMonths, expectedAmount, state, notes, version, n, createdAt, updatedAt, requestHash);
+            return new FundRow(id, accountId, name, kind, scope, ownerParticipantId, heldFinancialAccountId, targetAmount, targetDate, precision, recurrenceMonths, expectedAmount, state, notes, version, n, createdAt, updatedAt, requestHash, cardFinancialAccountId);
         }
     }
 
@@ -81,11 +85,11 @@ public interface FundRepositoryPort {
 
     // ------------------------------------------------------------------------------------------------ movements
     record MovementRow(long id, long fundId, MovementType type, BigDecimal amount, LocalDate date, FundingMode mode, Long transferId, Long expenseId, long participantId, String reason,
-                       String status, String cancelReason, Long replacesMovementId, Instant createdAt, Long createdBy, String requestHash) {
+                       String status, String cancelReason, Long replacesMovementId, Instant createdAt, Long createdBy, String requestHash, Long cardPaymentTransferId) {
     }
 
     MovementRow insertMovement(long accountId, long fundId, MovementType type, BigDecimal amount, LocalDate date, FundingMode mode, Long transferId, Long expenseId, long participantId, String reason,
-                               Long replacesMovementId, String key, String requestHash, Long by);
+                               Long replacesMovementId, String key, String requestHash, Long by, Long cardPaymentTransferId);
 
     Optional<MovementRow> findMovement(long accountId, long fundId, long movementId);
 
@@ -123,6 +127,9 @@ public interface FundRepositoryPort {
 
     List<TransferCandidate> activeAssetTransfersInto(long accountId, long toFinancialAccountId);
 
+    /** ACTIVE LIABILITY_PAYMENT transfers INTO the credit card (newest first) with the name of the origin account (EF-11, additive). */
+    List<TransferCandidate> activeLiabilityPaymentsInto(long accountId, long cardFinancialAccountId);
+
     /** Sum of the ACTIVE TRANSFERRED contributions that reference the transfer, excluding {@code excludeMovementId}. */
     BigDecimal transferReferenced(long accountId, long transferId, Long excludeMovementId);
 
@@ -133,6 +140,12 @@ public interface FundRepositoryPort {
     Optional<ExpenseRef> findExpense(long accountId, long expenseId, boolean forUpdate);
 
     BigDecimal expenseUtilized(long accountId, long expenseId, Long excludeMovementId);
+
+    /** Sum of the ACTIVE WITHDRAWALs that reference the LIABILITY_PAYMENT transfer as the payment of a card, excluding {@code excludeMovementId} (EF-11, additive). */
+    BigDecimal cardPaymentReferenced(long accountId, long transferId, Long excludeMovementId);
+
+    /** ACTIVE WITHDRAWALs of the fund that reference a card payment transfer (the card link of the fund cannot change while they exist). */
+    long activeCardWithdrawals(long accountId, long fundId);
 
     // ------------------------------------------------------------------------------------------------ reads for warnings and coverage
     record ReferenceIssue(long fundId, long movementId, String kind, long recordId, String code, BigDecimal referenced, BigDecimal recordAmount) {

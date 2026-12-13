@@ -35,7 +35,7 @@ public final class FlowsMath {
     }
 
     public record Totals(Consumption consumption, Income income, BigDecimal economicResult, Cash cash, NonMonetary nonMonetary, ByFlows byFlows,
-                         BigDecimal netWorthColumn, BigDecimal unassigned, BigDecimal uncovered, BigDecimal composition) {
+                         BigDecimal netWorthColumn, BigDecimal unassigned, BigDecimal uncovered, BigDecimal composition, BigDecimal unclassifiedCardCredits) {
     }
 
     private static BigDecimal sum(List<EventAgg> rows, Predicate<EventAgg> filter, java.util.function.Function<EventAgg, BigDecimal> value) {
@@ -85,7 +85,8 @@ public final class FlowsMath {
         BigDecimal unassigned = sum(rows, r -> "U".equals(r.capture()), r -> r.liquidity().subtract(r.card()));
         BigDecimal uncovered = sum(rows, r -> "V".equals(r.capture()), r -> r.liquidity().subtract(r.card()));
         BigDecimal composition = sum(rows, r -> true, r -> r.liquidity().subtract(r.card()).add(r.receivable()).subtract(r.debt()).subtract(r.netWorth()));
-        return new Totals(consumption, income, economicResult, cash, nonMonetary, byFlows, sum(rows, r -> true, EventAgg::netWorth), unassigned, uncovered, composition);
+        return new Totals(consumption, income, economicResult, cash, nonMonetary, byFlows, sum(rows, r -> true, EventAgg::netWorth), unassigned, uncovered, composition,
+                sum(rows, r -> "CARD_MOVEMENT".equals(r.sourceType()) && "OTHER_CREDIT".equals(r.component()) && "C".equals(r.capture()), r -> r.card().negate()));
     }
 
     /**
@@ -99,6 +100,9 @@ public final class FlowsMath {
         }
         if (t.uncovered().signum() != 0) {
             out.add(new Explanation("MOVEMENTS_NOT_COVERED_BY_BALANCES", t.uncovered().negate(), "Movements dated before the opening of their account, or of an account without opening balance."));
+        }
+        if (t.unclassifiedCardCredits().signum() != 0) {
+            out.add(new Explanation("UNCLASSIFIED_CARD_CREDITS", t.unclassifiedCardCredits(), "Card credits without a classification (OTHER_CREDIT) lower the card liability without being income or consumption."));
         }
         if (t.composition().signum() != 0) {
             out.add(new Explanation("NON_CASH_MOVEMENTS", t.composition(), "Loans or amounts lent registered without cash effect change the debts / receivables without money."));
@@ -118,12 +122,15 @@ public final class FlowsMath {
     public static List<BridgeLine> bridge(List<EventAgg> rows) {
         BigDecimal legacyOutflow = sum(rows, r -> ("EXPENSE".equals(r.sourceType()) || "DEBT_PAYMENT".equals(r.sourceType())) && r.monetary() && !"NONE".equals(r.cashSection())
                 && List.of("CONSUMPTION", "LENDING", "PRINCIPAL_REPAYMENT", "FINANCIAL_COST").contains(r.economicClass()), EventAgg::amount);
-        BigDecimal unpaid = sum(rows, r -> "EXPENSE".equals(r.sourceType()) && "CONSUMPTION".equals(r.component()) && "CONSUMPTION".equals(r.economicClass()) && "NONE".equals(r.cashSection()), EventAgg::amount);
+        BigDecimal unpaid = sum(rows, r -> "EXPENSE".equals(r.sourceType()) && "NONE".equals(r.cashSection())
+                && (("CONSUMPTION".equals(r.component()) && "CONSUMPTION".equals(r.economicClass())) || ("RECLASSIFIED".equals(r.component()) && "FINANCIAL_COST".equals(r.economicClass()))), EventAgg::amount);
+        // EF-11: card movements (interest, fees, insurance, taxes: +; refunds and reversals: -, on the date of the movement) are consumption that no expense / debt payment carries
+        BigDecimal cardMovements = sum(rows, r -> "CARD_MOVEMENT".equals(r.sourceType()) && r.monetary(), EventAgg::consumption);
         BigDecimal purchases = sum(rows, r -> "EXPENSE".equals(r.sourceType()) && "PURCHASE".equals(r.component()), EventAgg::amount);
         BigDecimal principal = sum(rows, r -> "PRINCIPAL_REPAYMENT".equals(r.economicClass()), EventAgg::amount);
         BigDecimal lent = sum(rows, r -> "EXPENSE".equals(r.sourceType()) && "LENDING".equals(r.economicClass()) && !"NONE".equals(r.cashSection()), EventAgg::amount);
         BigDecimal withheld = sum(rows, r -> !r.monetary() && "FINANCIAL_COST".equals(r.economicClass()), EventAgg::consumption);
-        BigDecimal total = legacyOutflow.add(unpaid).add(purchases).subtract(principal).subtract(lent).add(withheld);
+        BigDecimal total = legacyOutflow.add(unpaid).add(purchases).subtract(principal).subtract(lent).add(withheld).add(cardMovements);
         List<BridgeLine> lines = new ArrayList<>();
         lines.add(new BridgeLine("LEGACY_CASH_OUTFLOW", "Caja legada: gastos simples pagados (neto EF-03) + pagos de deuda en efectivo", legacyOutflow));
         lines.add(new BridgeLine("UNPAID_SIMPLE_EXPENSES", "+ gastos simples no pagados aun (consumo sin caja)", unpaid));
@@ -131,6 +138,9 @@ public final class FlowsMath {
         lines.add(new BridgeLine("PRINCIPAL_REPAYMENTS", "- capital de deudas pagado (amortizacion: pasivo, no consumo; incluye el gasto generado de cada cuota)", principal.negate()));
         lines.add(new BridgeLine("MONEY_LENT_AS_EXPENSE", "- gastos que son dinero prestado (referencia verificada a un movimiento por cobrar)", lent.negate()));
         lines.add(new BridgeLine("WITHHELD_INTEREST", "+ interes retenido antes de recibir el ingreso (costo financiero sin caja)", withheld));
+        if (cardMovements.signum() != 0) {
+            lines.add(new BridgeLine("CARD_MOVEMENTS", "+ cargos y creditos de tarjeta no registrados como gasto (intereses, comisiones, seguros, impuestos; devoluciones restan en su fecha)", cardMovements));
+        }
         lines.add(new BridgeLine("ECONOMIC_CONSUMPTION", "= consumo economico", total));
         return lines;
     }

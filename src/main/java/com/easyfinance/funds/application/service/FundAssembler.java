@@ -134,6 +134,25 @@ public class FundAssembler {
     private final FundRepositoryPort repository;
     private final FundLiquidityReader liquidity;
     private final PeriodResolutionService periods;
+    private com.easyfinance.shared.application.CardObligationsPort cardObligations;
+
+    /** EF-11: informative payment reserve of the funds linked to a card. Absent in plain unit tests. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCardObligations(com.easyfinance.shared.application.CardObligationsPort cardObligations) {
+        this.cardObligations = cardObligations;
+    }
+
+    private com.easyfinance.funds.application.response.FundViews.CardPaymentReserve cardReserve(Ctx ctx, FundRow f) {
+        if (f.cardFinancialAccountId() == null || cardObligations == null) {
+            return null;
+        }
+        var o = cardObligations.obligations(f.accountId(), ctx.today(), null);
+        BigDecimal due = o.cards().stream().filter(c -> c.cardFinancialAccountId().equals(f.cardFinancialAccountId())).map(com.easyfinance.shared.application.CardObligationsPort.Card::dueTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal balance = ctx.funds().stream().filter(x -> f.cardFinancialAccountId().equals(x.cardFinancialAccountId()) && x.state() == com.easyfinance.funds.domain.FundState.ACTIVE)
+                .map(x -> ctx.balance(x.id())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new com.easyfinance.funds.application.response.FundViews.CardPaymentReserve(due, balance, due.subtract(balance).max(BigDecimal.ZERO), "ESTIMATED");
+    }
 
     public FundAssembler(FundRepositoryPort repository, FundLiquidityReader liquidity, PeriodResolutionService periods) {
         this.repository = repository;
@@ -180,7 +199,7 @@ public class FundAssembler {
             warnings.add(issueWarning(i));
         }
         return new FundView(f.id(), f.name(), f.kind().name(), f.scope().name(), f.ownerParticipantId(), f.state().name(), f.notes(), f.version(), f.renewalCount(), f.heldFinancialAccountId(), target(f), balance,
-                opening, shortfall, coverage, coverage != null && coverage.compareTo(BigDecimal.ONE) > 0, suggestion(ctx, f, balance), held, warnings, ctx.today(), f.createdAt(), f.updatedAt(), replayed);
+                opening, shortfall, coverage, coverage != null && coverage.compareTo(BigDecimal.ONE) > 0, suggestion(ctx, f, balance), held, warnings, ctx.today(), f.createdAt(), f.updatedAt(), replayed, f.cardFinancialAccountId(), cardReserve(ctx, f));
     }
 
     public static Warning issueWarning(ReferenceIssue i) {
@@ -226,7 +245,7 @@ public class FundAssembler {
 
     public static FundMovementView movement(MovementRow m) {
         return new FundMovementView(m.id(), m.fundId(), m.type().name(), m.amount(), m.date(), m.mode().name(), m.transferId(), m.expenseId(), m.participantId(), m.reason(), m.status(), m.cancelReason(),
-                m.replacesMovementId(), m.createdAt());
+                m.replacesMovementId(), m.createdAt(), m.cardPaymentTransferId());
     }
 
     public static FundTargetHistoryView history(HistoryRow h) {

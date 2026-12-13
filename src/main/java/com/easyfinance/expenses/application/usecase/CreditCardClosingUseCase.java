@@ -39,6 +39,17 @@ public class CreditCardClosingUseCase implements PreviewCreditCardClosingPort, C
     private final CatalogValidationPort catalogValidationPort;
     private final GetCategoryPort getCategoryPort;
     private final ExpenseRepositoryPort expenseRepository;
+    private com.easyfinance.shared.application.CardClosingOverlapPort overlapPort;
+
+    /** EF-11: only adds the CLOSING_OVERLAPS_STATEMENT warning; the closing itself is unchanged. Absent in plain unit tests. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOverlapPort(com.easyfinance.shared.application.CardClosingOverlapPort overlapPort) {
+        this.overlapPort = overlapPort;
+    }
+
+    private List<String> overlapWarnings(CreditCardClosingCommand command) {
+        return overlapPort == null ? List.of() : overlapPort.warnings(command.accountId(), command.paymentMethodId(), command.from(), command.to());
+    }
 
     public CreditCardClosingUseCase(
             CurrentUserProvider currentUserProvider,
@@ -84,7 +95,7 @@ public class CreditCardClosingUseCase implements PreviewCreditCardClosingPort, C
         List<Expense> updated = eligible.stream().map(expense -> expense.changePaymentState(command.targetState())).toList();
         List<Expense> saved = expenseRepository.saveAll(updated);
         BigDecimal total = saved.stream().map(expense -> expense.amount().amount()).reduce(BigDecimal.ZERO, BigDecimal::add);
-        return new CreditCardClosingResultResponse(command.paymentMethodId(), command.from(), command.to(), total, saved.size(), command.targetState());
+        return new CreditCardClosingResultResponse(command.paymentMethodId(), command.from(), command.to(), total, saved.size(), command.targetState(), overlapWarnings(command));
     }
 
     private CurrentUser currentUser() {
@@ -126,7 +137,7 @@ public class CreditCardClosingUseCase implements PreviewCreditCardClosingPort, C
                 .sorted(Comparator.comparing(Expense::expenseDate))
                 .map(CreditCardClosingUseCase::toResponse)
                 .toList();
-        return new CreditCardClosingPreviewResponse(command.paymentMethodId(), command.from(), command.to(), total, eligible.size(), items, expenseResponses);
+        return new CreditCardClosingPreviewResponse(command.paymentMethodId(), command.from(), command.to(), total, eligible.size(), items, expenseResponses, overlapWarnings(command));
     }
 
     private static ExpenseResponse toResponse(Expense expense) {

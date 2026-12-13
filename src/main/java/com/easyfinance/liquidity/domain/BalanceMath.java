@@ -17,9 +17,15 @@ public final class BalanceMath {
     public static final Set<String> LIQUID_SOURCE_TYPES = Set.of("INCOME", "EXPENSE", "DEBT_PAYMENT", "TRANSFER_IN", "TRANSFER_OUT",
             "LOAN_DISBURSEMENT", "RECEIVABLE_DISBURSEMENT", "RECEIVABLE_COLLECTION");
 
-    /** Source types of v_card_liability_movements. */
+    /** The ONE card liability view (EF-11): every consumer of the card liability reads it. v_card_liability_movements (EF-08 / EF-09) is OBSOLETE: it only serves the previous application image. */
+    public static final String CARD_LIABILITY_VIEW = "v_card_liability_events_v2";
+
+    /** Value of the additive {@code cardLiabilityBasis} field: every charge of the card counts from its date whatever its payment state (PENDING, PARTIAL, IN_POCKET, PAID). */
+    public static final String CARD_LIABILITY_BASIS = "ALL_CARD_CHARGES";
+
+    /** Source types of v_card_liability_events_v2. */
     public static final Set<String> CARD_SOURCE_TYPES = Set.of("EXPENSE_CHARGE", "DEBT_PAYMENT_CHARGE", "CARD_PAYMENT",
-            "RECEIVABLE_DISBURSEMENT_CHARGE", "LOAN_DISBURSEMENT_PAYMENT", "RECEIVABLE_COLLECTION_PAYMENT");
+            "RECEIVABLE_DISBURSEMENT_CHARGE", "LOAN_DISBURSEMENT_PAYMENT", "RECEIVABLE_COLLECTION_PAYMENT", "CARD_MOVEMENT_CHARGE", "CARD_MOVEMENT_CREDIT");
 
     /**
      * inflows = incomes, outflows = expenses + debt payments (positive), transfersIn/Out as before; EF-09 adds loanProceeds (loans received), moneyLent (positive
@@ -64,11 +70,14 @@ public final class BalanceMath {
         return new Breakdown(opening, inflows, outflows, in, out, computed, loans, lent, collected);
     }
 
-    /** Credit card: debt = opening + charges - payments (payments of the card, loans or collections paid into it). */
+    /**
+     * Credit card: debt = opening + charges - payments. charges = expenses of the card (any payment state), debt payments / money lent charged to it and card charges (interest, fees...);
+     * payments = LIABILITY_PAYMENTs, loans / collections paid into it and card credits (refunds, reversals). Installment purchases never appear: their debt is the liability.
+     */
     public static CardBreakdown card(BigDecimal opening, Map<String, BigDecimal> signedBySource) {
-        requireKnown(signedBySource, CARD_SOURCE_TYPES, "v_card_liability_movements");
-        BigDecimal charges = of(signedBySource, "EXPENSE_CHARGE").add(of(signedBySource, "DEBT_PAYMENT_CHARGE")).add(of(signedBySource, "RECEIVABLE_DISBURSEMENT_CHARGE"));
-        BigDecimal payments = of(signedBySource, "CARD_PAYMENT").add(of(signedBySource, "LOAN_DISBURSEMENT_PAYMENT")).add(of(signedBySource, "RECEIVABLE_COLLECTION_PAYMENT")).negate();
+        requireKnown(signedBySource, CARD_SOURCE_TYPES, CARD_LIABILITY_VIEW);
+        BigDecimal charges = of(signedBySource, "EXPENSE_CHARGE").add(of(signedBySource, "DEBT_PAYMENT_CHARGE")).add(of(signedBySource, "RECEIVABLE_DISBURSEMENT_CHARGE")).add(of(signedBySource, "CARD_MOVEMENT_CHARGE"));
+        BigDecimal payments = of(signedBySource, "CARD_PAYMENT").add(of(signedBySource, "LOAN_DISBURSEMENT_PAYMENT")).add(of(signedBySource, "RECEIVABLE_COLLECTION_PAYMENT")).add(of(signedBySource, "CARD_MOVEMENT_CREDIT")).negate();
         return new CardBreakdown(opening, charges, payments, opening.add(charges).subtract(payments));
     }
 }

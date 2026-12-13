@@ -61,7 +61,7 @@ class V39V41FinancialFlowsMigrationIT {
         String paymentsBefore = jdbc.queryForList("SELECT to_jsonb(p) AS j FROM debt_payments p ORDER BY id").toString();
         String reconBefore = jdbc.queryForList("SELECT id, declared_balance, computed_balance, difference, completeness, status FROM balance_reconciliations ORDER BY id").toString();
 
-        Flyway.configure().dataSource(ds).load().migrate();
+        Flyway.configure().dataSource(ds).target("41").load().migrate();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version IN ('39','40','41') AND success", Integer.class)).isEqualTo(3);
 
         // untouched tables are identical; touched rows keep every value; nothing is backfilled
@@ -109,7 +109,7 @@ class V39V41FinancialFlowsMigrationIT {
             jdbc.execute(sql);
         }
         assertThat(jdbc.queryForList("SELECT * FROM debt_capital_movements ORDER BY id").toString() + jdbc.queryForList("SELECT * FROM debt_payments ORDER BY id").toString()).isEqualTo(rows);
-        assertThat(Flyway.configure().dataSource(ds).load().migrate().migrationsExecuted).isZero();
+        assertThat(Flyway.configure().dataSource(ds).target("41").load().migrate().migrationsExecuted).isZero();
         assertThat(TOUCHED).hasSize(3);
     }
 }

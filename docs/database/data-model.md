@@ -547,3 +547,17 @@ Additive and re-runnable (`IF NOT EXISTS`, guarded constraints, `CREATE OR REPLA
 - Views (V45): `v_fund_balances`, `v_fund_expense_coverage` (read-only, new).
 - Lock order: account FOR SHARE -> idempotency advisory lock -> fund FOR UPDATE -> held financial account FOR SHARE -> transfer / expense FOR UPDATE.
 - No EF-09 event or cash movement is produced by funds: a virtual fund is a reserve, not money movement.
+
+## EF-11 — Credit-card billing and management (V46–V49)
+
+Additive and re-runnable; new tables and new views only (plus two nullable columns in the EF-10 fund tables); no backfill; the legacy views (`v_card_liability_movements`, `v_financial_events`, `v_liquidity_movements`) are NOT modified and are obsolete (kept for the previous image).
+
+- `card_terms` (V46): versioned DECLARED terms (limit, cut rule FIXED_DAY|PER_STATEMENT, due rule DAYS_AFTER_CUT|FIXED_DAY|PER_STATEMENT, informative rates). Trigger: no overlap of active versions, immutable except closing `effective_to` / cancelling.
+- `card_opening_composition` (V46): declared_total = installment_capital (calculated, ids + hash frozen) + revolving_balance; one ACTIVE per card.
+- `card_statements` (V47): bank-declared statements, immutable (only ACTIVE -> CANCELLED), no overlap of ACTIVE periods per card, `replaces_statement_id`.
+- `card_movements` (V48): charges (INTEREST, LATE_INTEREST, FEE, INSURANCE, TAX, OTHER_CHARGE; NEW_CHARGE or CLASSIFY_EXISTING_EXPENSE) and credits (REFUND with expense, CHARGE_REVERSAL with reversed_kind, OTHER_CREDIT). Immutable, cancel only.
+- `card_statement_reconciliations` (V48): immutable comparison + causes + `movements_hash` (stale detection).
+- `funds.card_financial_account_id`, `fund_movements.card_payment_transfer_id` (V48, nullable; WITHDRAWAL only). `fund_movements_immutable()` also covers the new column.
+- Views (V49): `v_card_expense_charges_v2`, `v_card_liability_events_v2` (THE canonical card liability: every card charge whatever its payment state), `v_card_expense_reclass_v2`, `v_fe_expense_base_v2`, `v_financial_events_v2` (EF-09 events + card liability delta + card movements), `v_card_billing_periods`, `v_card_obligations`.
+- Installment-purchase capital is the purchase debt (`INSTALLMENT_EXPENSE`), never a card liability; cupo used = revolving liability + installment capital, counted once.
+- Lock order: account FOR SHARE -> idempotency key -> card financial account FOR UPDATE -> statement -> referenced expense / transfer FOR UPDATE.

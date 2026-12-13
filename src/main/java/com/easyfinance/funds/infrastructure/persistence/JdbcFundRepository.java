@@ -35,8 +35,8 @@ public class JdbcFundRepository implements FundRepositoryPort {
     static final String EXPENSE_ACTIVE = "(e.status = 'ACTIVE' AND e.expense_type = 'SIMPLE' AND e.source_type <> 'DEBT_PAYMENT')";
 
     private static final String FUND_COLS = "id, account_id, name, kind, scope, owner_participant_id, held_financial_account_id, target_amount, target_date, target_date_precision, recurrence_months, "
-            + "expected_amount, state, notes, version, renewal_count, created_at, updated_at, request_hash";
-    private static final String MOVEMENT_COLS = "id, fund_id, movement_type, amount, movement_date, funding_mode, transfer_id, expense_id, participant_id, reason, status, cancel_reason, replaces_movement_id, created_at, created_by, request_hash";
+            + "expected_amount, state, notes, version, renewal_count, created_at, updated_at, request_hash, card_financial_account_id";
+    private static final String MOVEMENT_COLS = "id, fund_id, movement_type, amount, movement_date, funding_mode, transfer_id, expense_id, participant_id, reason, status, cancel_reason, replaces_movement_id, created_at, created_by, request_hash, card_payment_transfer_id";
 
     private final JdbcTemplate jdbc;
 
@@ -62,11 +62,11 @@ public class JdbcFundRepository implements FundRepositoryPort {
     private static final RowMapper<FundRow> FUND = (rs, n) -> new FundRow(rs.getLong("id"), rs.getLong("account_id"), rs.getString("name"), FundKind.valueOf(rs.getString("kind")),
             FundScope.valueOf(rs.getString("scope")), nullableLong(rs, "owner_participant_id"), nullableLong(rs, "held_financial_account_id"), rs.getBigDecimal("target_amount"), date(rs, "target_date"),
             DatePrecision.valueOf(rs.getString("target_date_precision")), nullableInt(rs, "recurrence_months"), rs.getBigDecimal("expected_amount"), FundState.valueOf(rs.getString("state")),
-            rs.getString("notes"), rs.getLong("version"), rs.getInt("renewal_count"), rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), rs.getString("request_hash"));
+            rs.getString("notes"), rs.getLong("version"), rs.getInt("renewal_count"), rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), rs.getString("request_hash"), nullableLong(rs, "card_financial_account_id"));
 
     private static final RowMapper<MovementRow> MOVEMENT = (rs, n) -> new MovementRow(rs.getLong("id"), rs.getLong("fund_id"), MovementType.valueOf(rs.getString("movement_type")), rs.getBigDecimal("amount"),
             date(rs, "movement_date"), FundingMode.valueOf(rs.getString("funding_mode")), nullableLong(rs, "transfer_id"), nullableLong(rs, "expense_id"), rs.getLong("participant_id"), rs.getString("reason"),
-            rs.getString("status"), rs.getString("cancel_reason"), nullableLong(rs, "replaces_movement_id"), rs.getTimestamp("created_at").toInstant(), nullableLong(rs, "created_by"), rs.getString("request_hash"));
+            rs.getString("status"), rs.getString("cancel_reason"), nullableLong(rs, "replaces_movement_id"), rs.getTimestamp("created_at").toInstant(), nullableLong(rs, "created_by"), rs.getString("request_hash"), nullableLong(rs, "card_payment_transfer_id"));
 
     private static final RowMapper<HistoryRow> HISTORY = (rs, n) -> new HistoryRow(rs.getLong("id"), rs.getLong("fund_id"), rs.getString("change_type"), rs.getInt("sequence_number"),
             rs.getBigDecimal("previous_target_amount"), date(rs, "previous_target_date"), DatePrecision.valueOf(rs.getString("previous_target_date_precision")), rs.getBigDecimal("previous_expected_amount"),
@@ -125,8 +125,8 @@ public class JdbcFundRepository implements FundRepositoryPort {
     @Override
     public FundRow saveFund(FundRow n, String normalizedName, Long by) {
         return jdbc.queryForObject("UPDATE funds SET name = ?, normalized_name = ?, notes = ?, target_amount = ?, target_date = ?, target_date_precision = ?, recurrence_months = ?, expected_amount = ?, "
-                + "state = ?, renewal_count = ?, closed_at = CASE WHEN ? = 'CLOSED' THEN NOW() ELSE NULL END, version = version + 1, updated_at = NOW(), updated_by = ? WHERE account_id = ? AND id = ? RETURNING "
-                + FUND_COLS, FUND, n.name(), normalizedName, n.notes(), n.targetAmount(), sql(n.targetDate()), n.precision().name(), n.recurrenceMonths(), n.expectedAmount(), n.state().name(), n.renewalCount(),
+                + "card_financial_account_id = ?, state = ?, renewal_count = ?, closed_at = CASE WHEN ? = 'CLOSED' THEN NOW() ELSE NULL END, version = version + 1, updated_at = NOW(), updated_by = ? WHERE account_id = ? AND id = ? RETURNING "
+                + FUND_COLS, FUND, n.name(), normalizedName, n.notes(), n.targetAmount(), sql(n.targetDate()), n.precision().name(), n.recurrenceMonths(), n.expectedAmount(), n.cardFinancialAccountId(), n.state().name(), n.renewalCount(),
                 n.state().name(), by, n.accountId(), n.id());
     }
 
@@ -169,10 +169,21 @@ public class JdbcFundRepository implements FundRepositoryPort {
     // ------------------------------------------------------------------------------------------------ movements
     @Override
     public MovementRow insertMovement(long accountId, long fundId, MovementType type, BigDecimal amount, LocalDate date, FundingMode mode, Long transferId, Long expenseId, long participantId, String reason,
-                                      Long replacesMovementId, String key, String requestHash, Long by) {
+                                      Long replacesMovementId, String key, String requestHash, Long by, Long cardPaymentTransferId) {
         return jdbc.queryForObject("INSERT INTO fund_movements (account_id, fund_id, movement_type, amount, movement_date, funding_mode, transfer_id, expense_id, participant_id, reason, replaces_movement_id, "
-                + "idempotency_key, request_hash, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING " + MOVEMENT_COLS, MOVEMENT, accountId, fundId, type.name(), amount, sql(date), mode.name(), transferId,
-                expenseId, participantId, reason, replacesMovementId, key, requestHash, by);
+                + "idempotency_key, request_hash, created_by, card_payment_transfer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING " + MOVEMENT_COLS, MOVEMENT, accountId, fundId, type.name(), amount, sql(date), mode.name(), transferId,
+                expenseId, participantId, reason, replacesMovementId, key, requestHash, by, cardPaymentTransferId);
+    }
+
+    @Override
+    public BigDecimal cardPaymentReferenced(long accountId, long transferId, Long excludeMovementId) {
+        return jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM fund_movements WHERE account_id = ? AND card_payment_transfer_id = ? AND status = 'ACTIVE' AND (CAST(? AS bigint) IS NULL OR id <> ?)",
+                BigDecimal.class, accountId, transferId, excludeMovementId, excludeMovementId);
+    }
+
+    @Override
+    public long activeCardWithdrawals(long accountId, long fundId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM fund_movements WHERE account_id = ? AND fund_id = ? AND card_payment_transfer_id IS NOT NULL AND status = 'ACTIVE'", Long.class, accountId, fundId);
     }
 
     @Override
@@ -243,6 +254,15 @@ public class JdbcFundRepository implements FundRepositoryPort {
                 + "WHERE t.account_id = ? AND t.to_financial_account_id = ? AND t.status = 'ACTIVE' AND t.transfer_kind = 'ASSET_TRANSFER' ORDER BY t.transfer_date DESC, t.id DESC",
                 (rs, n) -> new TransferCandidate(rs.getLong("id"), rs.getDate("transfer_date").toLocalDate(), rs.getBigDecimal("amount"), rs.getLong("from_financial_account_id"), rs.getString("from_name"), rs.getString("description")),
                 accountId, toFinancialAccountId);
+    }
+
+    @Override
+    public List<TransferCandidate> activeLiabilityPaymentsInto(long accountId, long cardFinancialAccountId) {
+        return jdbc.query("SELECT t.id, t.transfer_date, t.amount, t.from_financial_account_id, fa.name AS from_name, t.description FROM account_transfers t "
+                + "JOIN financial_accounts fa ON fa.account_id = t.account_id AND fa.id = t.from_financial_account_id "
+                + "WHERE t.account_id = ? AND t.to_financial_account_id = ? AND t.status = 'ACTIVE' AND t.transfer_kind = 'LIABILITY_PAYMENT' ORDER BY t.transfer_date DESC, t.id DESC",
+                (rs, n) -> new TransferCandidate(rs.getLong("id"), rs.getDate("transfer_date").toLocalDate(), rs.getBigDecimal("amount"), rs.getLong("from_financial_account_id"), rs.getString("from_name"), rs.getString("description")),
+                accountId, cardFinancialAccountId);
     }
 
     @Override

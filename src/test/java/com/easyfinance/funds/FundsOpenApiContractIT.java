@@ -21,7 +21,7 @@ class FundsOpenApiContractIT extends LiquidityITSupport {
     private static final Path GOLDEN = Path.of("src/test/resources/funds/openapi-contract.json");
     private static final List<String> SCHEMAS = List.of("FundView", "FundTarget", "FundSuggestedContribution", "FundHeld", "FundReconciliation", "FundMovementView", "FundMovementResult", "FundTargetHistoryView", "FundRenewalResult", "FundSummaryView",
             "FundSummaryLine", "FundAvailabilityView", "FundAccountAvailability", "FundExpenseCoverageView", "FundExpenseCoverageLine", "CreateFundRequest", "UpdateFundRequest", "FundStateChangeRequest", "RenewFundRequest",
-            "RegisterFundMovementRequest", "CancelFundMovementRequest", "FundEligibleTransfersView", "FundEligibleTransfer");
+            "RegisterFundMovementRequest", "CancelFundMovementRequest", "FundEligibleTransfersView", "FundEligibleTransfer", "CardObligationsView", "CardObligationLine", "CardPaymentReserve", "FundEligibleCardPaymentsView", "FundEligibleCardPayment");
 
     private JsonNode apiDocs() throws Exception {
         return JSON.readTree(MockMvcBuilders.webAppContextSetup(context).build().perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/v3/api-docs")).andReturn().getResponse().getContentAsString());

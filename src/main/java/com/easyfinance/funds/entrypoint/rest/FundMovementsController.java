@@ -36,7 +36,7 @@ public class FundMovementsController {
     }
 
     private static RegisterMovement command(RegisterFundMovementRequest r) {
-        return new RegisterMovement(r.movementType(), r.amount(), r.movementDate(), r.fundingMode(), r.transferId(), r.expenseId(), r.participantId(), r.reason(), r.idempotencyKey());
+        return new RegisterMovement(r.movementType(), r.amount(), r.movementDate(), r.fundingMode(), r.transferId(), r.expenseId(), r.participantId(), r.reason(), r.idempotencyKey(), r.cardPaymentTransferId());
     }
 
     @PostMapping

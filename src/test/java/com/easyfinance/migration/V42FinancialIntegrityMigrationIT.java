@@ -56,7 +56,7 @@ class V42FinancialIntegrityMigrationIT {
         int v41ChangeRows = jdbc.queryForObject("SELECT COUNT(*) FROM v_debt_principal_changes", Integer.class);   // payments only
         assertThat(v41ChangeRows).isEqualTo(1);
 
-        Flyway.configure().dataSource(ds).load().migrate();
+        Flyway.configure().dataSource(ds).target("42").load().migrate();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '42' AND success", Integer.class)).isEqualTo(1);
         // the plain debt is born at its start date with the principal it had (remaining 700 + paid 300); the exact initial principal at its movement date; don Victor never
         assertThat(jdbc.queryForList("SELECT source_type, delta FROM v_debt_principal_changes WHERE debt_id = ? ORDER BY change_date", plain).toString()).contains("DEBT_ORIGIN").contains("1000");
@@ -81,6 +81,6 @@ class V42FinancialIntegrityMigrationIT {
         jdbc.execute(sql);
         assertThat(jdbc.queryForList(CHANGES).toString()).isEqualTo(changes);
         assertThat(jdbc.queryForList("SELECT event_id, event_date, amount, debt_delta, receivable_delta FROM v_financial_events ORDER BY event_id").toString()).isEqualTo(events);
-        assertThat(Flyway.configure().dataSource(ds).load().migrate().migrationsExecuted).isZero();
+        assertThat(Flyway.configure().dataSource(ds).target("42").load().migrate().migrationsExecuted).isZero();
     }
 }

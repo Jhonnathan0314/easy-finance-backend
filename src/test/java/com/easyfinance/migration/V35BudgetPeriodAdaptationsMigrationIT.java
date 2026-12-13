@@ -48,7 +48,7 @@ class V35BudgetPeriodAdaptationsMigrationIT {
         List<String> triggers = jdbc.queryForList(TRIGGERS, String.class);
         String budgets = jdbc.queryForList("SELECT * FROM budgets ORDER BY id").toString();
 
-        Flyway.configure().dataSource(ds).load().migrate();
+        Flyway.configure().dataSource(ds).target("35").load().migrate();
         assertThat(jdbc.queryForObject("SELECT success FROM flyway_schema_history WHERE version = '35'", Boolean.class)).isTrue();
 
         // additive: nothing existing changed
@@ -67,7 +67,7 @@ class V35BudgetPeriodAdaptationsMigrationIT {
         jdbc.execute(script);
         jdbc.execute(script);
         assertThat(jdbc.queryForList("SELECT * FROM budget_period_adaptations").toString()).isEqualTo(rows);
-        assertThat(Flyway.configure().dataSource(ds).load().migrate().migrationsExecuted).isZero();
+        assertThat(Flyway.configure().dataSource(ds).target("35").load().migrate().migrationsExecuted).isZero();
         assertThat(jdbc.queryForList(STRUCTURE).stream().map(Object::toString).toList()).isEqualTo(structure);
         assertThat(jdbc.queryForList(CONSTRAINTS, String.class)).isEqualTo(constraints);
 
