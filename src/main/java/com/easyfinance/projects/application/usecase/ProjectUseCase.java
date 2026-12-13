@@ -18,6 +18,7 @@ import java.time.LocalDate;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** EF-13 application service. Project records are references and plans; they never post financial events. */
 @Service
@@ -187,7 +188,7 @@ public class ProjectUseCase {
         mutableProject(accountId,projectId); String k=key(replacement.idempotencyKey()); lockKey(accountId,"ALLOCATION_REPLACE:"+allocationId,k);
         Object[] old=jdbc.query("SELECT expense_id,amount,status FROM project_expense_allocations WHERE account_id=? AND project_id=? AND id=? FOR UPDATE",(rs,n)->new Object[]{rs.getLong(1),rs.getBigDecimal(2),rs.getString(3)},accountId,projectId,allocationId).stream().findFirst().orElseThrow(()->new NotFoundException("PROJECT_ALLOCATION_NOT_FOUND","Allocation was not found."));
         if (!"ACTIVE".equals(old[2])) throw new ConflictException("PROJECT_ALLOCATION_INVALID","Only active allocations can be replaced.");
-        if (replacement.expenseId() != (Long)old[0]) throw new BusinessRuleViolationException("PROJECT_ALLOCATION_REPLACEMENT_INVALID","Replacement must keep the original expense.");
+        if (!Objects.equals(replacement.expenseId(), (Long)old[0])) throw new BusinessRuleViolationException("PROJECT_ALLOCATION_REPLACEMENT_INVALID","Replacement must keep the original expense.");
         BigDecimal amount=LiquidityContext.scale2(replacement.amount(),"PROJECT_EXPENSE_ALLOCATION_INVALID","amount must have at most two decimals.");
         var expense=jdbc.query("SELECT e.status,"+ECONOMIC_COST+" FROM expenses e WHERE e.account_id=? AND e.id=? FOR UPDATE",(rs,n)->new Object[]{rs.getString(1),rs.getBigDecimal(2)},accountId,replacement.expenseId()).stream().findFirst().orElseThrow(()->new NotFoundException("PROJECT_EXPENSE_NOT_FOUND","Expense was not found."));
         BigDecimal used=jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM project_expense_allocations WHERE account_id=? AND expense_id=? AND status='ACTIVE' AND id<>?",BigDecimal.class,accountId,replacement.expenseId(),allocationId);

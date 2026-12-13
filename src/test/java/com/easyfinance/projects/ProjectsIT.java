@@ -139,7 +139,7 @@ class ProjectsIT extends FundsITSupport {
         Fx fx=fixture(); long a=fx.accountId(), p=createProject(fx.admin(),a,"Corrections"); long cat=category(a,"EXPENSE"), pm=method(a,"DEBIT_CARD"), e=expense(a,cat,pm,fx.admin().participantId(),100,"2026-12-18","PAID","SIMPLE","ACTIVE");
         assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/expense-allocations","{\"expenseId\":"+e+",\"amount\":60,\"idempotencyKey\":\""+key("association")+"\"}").status()).isEqualTo(201);
         long allocation=jdbc.queryForObject("SELECT id FROM project_expense_allocations WHERE account_id=? AND project_id=?",Long.class,a,p);
-        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/expense-allocations/"+allocation+"/replace","{\"expenseId\":"+e+",\"amount\":30,\"reason\":\"corregir\",\"idempotencyKey\":\""+key("replace")+"\"}").status()).isEqualTo(201);
+        Reply replaced=httpPost(fx.admin(),projects(a)+"/"+p+"/expense-allocations/"+allocation+"/replace","{\"expenseId\":"+e+",\"amount\":30,\"reason\":\"corregir\",\"idempotencyKey\":\""+key("replace")+"\"}"); assertThat(replaced.status()).as(replaced.body().toString()).isEqualTo(201);
         assertThat(jdbc.queryForObject("SELECT status FROM project_expense_allocations WHERE account_id=? AND id=?",String.class,a,allocation)).isEqualTo("CANCELLED");
         long replacement=jdbc.queryForObject("SELECT id FROM project_expense_allocations WHERE account_id=? AND project_id=? AND status='ACTIVE'",Long.class,a,p);
         assertThat(jdbc.queryForObject("SELECT amount FROM project_expense_allocations WHERE account_id=? AND id=?",java.math.BigDecimal.class,a,replacement)).isEqualByComparingTo("30");
