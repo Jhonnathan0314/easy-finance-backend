@@ -1,6 +1,7 @@
 package com.easyfinance.savings.application.usecase;
 
 import com.easyfinance.funds.application.response.FundViews.FundView;
+import com.easyfinance.funds.application.port.out.FundRepositoryPort;
 import com.easyfinance.funds.application.service.FundAccess;
 import com.easyfinance.funds.application.service.FundAccess.Actor;
 import com.easyfinance.funds.application.usecase.FundQueryUseCase;
@@ -47,9 +48,10 @@ public class SavingsGoalUseCase {
     private final FundAccess access;
     private final FundUseCase funds;
     private final FundQueryUseCase fundQueries;
+    private final FundRepositoryPort fundRepository;
 
-    public SavingsGoalUseCase(JdbcTemplate jdbc, LiquidityContext ctx, FundAccess access, FundUseCase funds, FundQueryUseCase fundQueries) {
-        this.jdbc = jdbc; this.ctx = ctx; this.access = access; this.funds = funds; this.fundQueries = fundQueries;
+    public SavingsGoalUseCase(JdbcTemplate jdbc, LiquidityContext ctx, FundAccess access, FundUseCase funds, FundQueryUseCase fundQueries, FundRepositoryPort fundRepository) {
+        this.jdbc = jdbc; this.ctx = ctx; this.access = access; this.funds = funds; this.fundQueries = fundQueries; this.fundRepository = fundRepository;
     }
 
     @Transactional
@@ -63,6 +65,7 @@ public class SavingsGoalUseCase {
         FundKind kind = c.kind() == null ? FundKind.FUTURE_EXPENSE : c.kind();
         DatePrecision precision = c.targetDatePrecision() == null ? (c.targetDate() == null ? DatePrecision.NONE : DatePrecision.EXACT) : c.targetDatePrecision();
         ctx.lockAccountShared(accountId);
+        fundRepository.lockIdempotencyKey(accountId, "FUND_GOAL", key);
         GoalRow existing = byKey(accountId, key);
         if (existing != null) {
             FundAccess.requireManage(actor, access.visible(accountId, existing.fundId(), actor));
@@ -89,6 +92,7 @@ public class SavingsGoalUseCase {
     public SavingsGoalView attach(long accountId, long fundId, AttachGoal c) {
         Actor actor = access.writer(accountId); String key = key(c.idempotencyKey());
         ctx.lockAccountShared(accountId);
+        fundRepository.lockIdempotencyKey(accountId, "FUND_GOAL", key);
         var fund = access.visibleLocked(accountId, fundId, actor); FundAccess.requireManage(actor, fund);
         GoalRow replay = byKey(accountId, key);
         if (replay != null) {

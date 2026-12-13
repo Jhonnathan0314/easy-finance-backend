@@ -6,6 +6,11 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.sql.Date;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -108,6 +113,23 @@ class SavingsGoalsIT extends FundsITSupport {
         assertThat(httpPost(fx.admin(), goals(a), body).status()).isEqualTo(200);
         assertThat(httpPost(fx.admin(), goals(a), body.replace("100000", "200000")).status()).isEqualTo(409);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fund_goal_profiles WHERE account_id=?", Integer.class, a)).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentIdenticalCreationReturnsCreateOrReplayAndPersistsOneFundAndProfile() throws Exception {
+        Fx fx = fixture(); long a = fx.accountId(); String key = "goal-concurrent-12345678";
+        String body = "{\"name\":\"Concurrent\",\"scope\":\"FAMILY\",\"targetAmount\":100000,\"idempotencyKey\":\"" + key + "\"}";
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Reply>> replies = pool.invokeAll(List.of(
+                    (Callable<Reply>) () -> httpPost(fx.admin(), goals(a), body),
+                    (Callable<Reply>) () -> httpPost(fx.admin(), goals(a), body)));
+            assertThat(List.of(replies.get(0).get().status(), replies.get(1).get().status())).containsExactlyInAnyOrder(201, 200);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM funds WHERE account_id=? AND idempotency_key=?", Integer.class, a, key)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fund_goal_profiles WHERE account_id=? AND idempotency_key=?", Integer.class, a, key)).isEqualTo(1);
     }
 
     @Test
