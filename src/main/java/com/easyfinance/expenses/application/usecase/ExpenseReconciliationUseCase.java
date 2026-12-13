@@ -28,6 +28,7 @@ public class ExpenseReconciliationUseCase implements ExpenseReconciliationPort {
     private com.easyfinance.shared.application.FundReferenceGuardPort fundGuard;
     private com.easyfinance.shared.application.CardReferenceGuardPort cardGuard;
     private com.easyfinance.shared.application.AssetReferenceGuardPort assetGuard;
+    private com.easyfinance.shared.application.ProjectReferenceGuardPort projectGuard;
 
     /** EF-12: reconciling changes the effective amount of the expense, which an active asset capitalization references. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -51,6 +52,11 @@ public class ExpenseReconciliationUseCase implements ExpenseReconciliationPort {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setReferenceGuard(com.easyfinance.shared.application.CashReferenceGuardPort referenceGuard) {
         this.referenceGuard = referenceGuard;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProjectGuard(com.easyfinance.shared.application.ProjectReferenceGuardPort projectGuard) {
+        this.projectGuard = projectGuard;
     }
 
     public ExpenseReconciliationUseCase(ExpenseRepositoryPort expenseRepository) {
@@ -125,6 +131,9 @@ public class ExpenseReconciliationUseCase implements ExpenseReconciliationPort {
         }
         if (assetGuard != null) {
             assetGuard.requireExpenseNotReferenced(accountId, expenseId);
+        }
+        if (projectGuard != null) {
+            projectGuard.requireExpenseNotReconciled(accountId, expenseId);
         }
         Expense reconciled = expense.reconcile(new ExpenseReconciliation(debtPaymentId, treatment, Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS), reconciledByUserId));
         return toResponse(expenseRepository.saveReconciliation(reconciled));

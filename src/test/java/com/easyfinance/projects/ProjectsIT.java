@@ -1,6 +1,8 @@
 package com.easyfinance.projects;
 
-import com.easyfinance.liquidity.LiquidityITSupport;
+import com.easyfinance.funds.FundsITSupport;
+import com.easyfinance.shared.application.ProjectReferenceGuardPort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -8,9 +10,12 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** EF-13 focused integration checks over synthetic PostgreSQL data. */
-class ProjectsIT extends LiquidityITSupport {
+class ProjectsIT extends FundsITSupport {
+
+    @Autowired ProjectReferenceGuardPort projectReferenceGuard;
 
     private static String projects(long accountId) { return api(accountId) + "/projects"; }
     private static String key(String prefix) { return prefix + "-" + System.nanoTime(); }
@@ -50,15 +55,15 @@ class ProjectsIT extends LiquidityITSupport {
         Reply commitment = httpPost(fx.admin(), projects(accountId) + "/" + projectId + "/commitments", "{\"description\":\"Purchase\",\"expectedAmount\":100,\"idempotencyKey\":\"" + key("commit") + "\"}");
         assertThat(commitment.status()).isEqualTo(201);
         long commitmentId = jdbc.queryForObject("SELECT id FROM project_commitments WHERE account_id=? AND project_id=?", Long.class, accountId, projectId);
-        Reply realized = httpPost(fx.admin(), projects(accountId) + "/" + projectId + "/commitments/" + commitmentId + "/realize", "{\"expenseId\":" + expenseId + "}");
+        Reply realized = httpPost(fx.admin(), projects(accountId) + "/" + projectId + "/commitments/" + commitmentId + "/realize", "{\"expenseId\":" + expenseId + ",\"amount\":100,\"idempotencyKey\":\"" + key("realize") + "\"}");
         assertThat(realized.status()).isEqualTo(204);
-        Reply allocation = httpPost(fx.admin(), projects(accountId) + "/" + projectId + "/expense-allocations", "{\"expenseId\":" + expenseId + ",\"amount\":100,\"idempotencyKey\":\"" + key("alloc") + "\"}");
-        assertThat(allocation.status()).isEqualTo(201);
         Reply summary = httpGet(fx.admin(), projects(accountId) + "/" + projectId + "/summary");
         assertThat(summary.body().get("executed").decimalValue()).isEqualByComparingTo("100");
         assertThat(summary.body().get("committed").decimalValue()).isEqualByComparingTo("0");
         Reply cancel = httpPatch(fx.admin(), api(accountId) + "/expenses/" + expenseId + "/cancel", "");
         assertThat(cancel.code()).isEqualTo("RECORD_REFERENCED_BY_PROJECT");
+        assertThatThrownBy(() -> projectReferenceGuard.requireExpenseNotReconciled(accountId, expenseId))
+                .hasMessageContaining("referenced by an active project allocation");
     }
 
     @Test
@@ -75,5 +80,53 @@ class ProjectsIT extends LiquidityITSupport {
         Reply reopened = httpPost(fx.admin(), projects(accountId) + "/" + projectId + "/reopen", "{\"reason\":\"continuar\"}");
         assertThat(reopened.status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE account_id=? AND event_type LIKE 'PROJECT_%'", Integer.class, accountId)).isGreaterThanOrEqualTo(3);
+    }
+
+    @Test
+    void partialCommitmentRealizationsKeepPendingBalanceAndAtomicExpenseLinks() throws Exception {
+        Fx fx = fixture(); long a=fx.accountId(), p=createProject(fx.admin(),a,"Partial commitment");
+        long cat=category(a,"EXPENSE"), pm=method(a,"DEBIT_CARD"), expense=expense(a,cat,pm,fx.admin().participantId(),100,"2026-12-18","PAID","SIMPLE","ACTIVE");
+        Reply c=httpPost(fx.admin(),projects(a)+"/"+p+"/commitments","{\"description\":\"phased\",\"expectedAmount\":100,\"idempotencyKey\":\""+key("commit")+"\"}");
+        long cid=jdbc.queryForObject("SELECT id FROM project_commitments WHERE account_id=? AND project_id=?",Long.class,a,p);
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/commitments/"+cid+"/realize","{\"expenseId\":"+expense+",\"amount\":40,\"idempotencyKey\":\""+key("realize")+"\"}").status()).isEqualTo(204);
+        assertThat(jdbc.queryForObject("SELECT realized_amount FROM project_commitments WHERE account_id=? AND id=?",java.math.BigDecimal.class,a,cid)).isEqualByComparingTo("40");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM project_commitment_allocations WHERE account_id=? AND commitment_id=?",Integer.class,a,cid)).isEqualTo(1);
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/commitments/"+cid+"/realize","{\"expenseId\":"+expense+",\"amount\":60,\"idempotencyKey\":\""+key("realize")+"\"}").status()).isEqualTo(204);
+        assertThat(jdbc.queryForObject("SELECT status FROM project_commitments WHERE account_id=? AND id=?",String.class,a,cid)).isEqualTo("REALIZED");
+        assertThat(httpGet(fx.admin(),projects(a)+"/"+p+"/summary").body().get("committed").decimalValue()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void sharedFundReservationsAreAccumulatedAcrossProjects() throws Exception {
+        Fx fx=fixture(); long a=fx.accountId(), f=fund(fx.admin(),a,"Shared","CONTINGENCY","FAMILY",null);
+        assertThat(mv(fx.admin(),a,f,"OPENING_BALANCE","100","2026-12-18",null).status()).isEqualTo(201);
+        long p1=createProject(fx.admin(),a,"Fund A"), p2=createProject(fx.admin(),a,"Fund B");
+        String body="{\"sourceKind\":\"FUND\",\"fundId\":"+f+",\"plannedAmount\":60,\"idempotencyKey\":\""+key("fund")+"\"}";
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p1+"/financing-plans",body).status()).isEqualTo(201);
+        Reply second=httpPost(fx.admin(),projects(a)+"/"+p2+"/financing-plans",body.replace("fund-","fund-other-"));
+        assertThat(second.code()).isEqualTo("PROJECT_FUND_RESERVATION_EXCEEDS_BALANCE");
+    }
+
+    @Test
+    void installmentCapitalUsesDebtBalanceAndDebtPaymentExpensesAreExcluded() throws Exception {
+        Fx fx=fixture(); long a=fx.accountId(), p=createProject(fx.admin(),a,"Installment"); long cat=category(a,"EXPENSE"), pm=method(a,"CREDIT_CARD"), purchase=expense(a,cat,pm,fx.admin().participantId(),600,"2026-12-15","PAID","INSTALLMENT","ACTIVE");
+        long d=debt(a,fx.admin().participantId(),"INSTALLMENT_EXPENSE",purchase,"Purchase",600,"ACTIVE"); debtPayment(a,d,fx.admin().participantId(),200,"2026-12-18","CASH_OUTFLOW"); jdbc.update("UPDATE debts SET remaining_amount=200 WHERE account_id=? AND id=?",a,d);
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p+"/expense-allocations","{\"expenseId\":"+purchase+",\"amount\":600,\"idempotencyKey\":\""+key("installment")+"\"}").status()).isEqualTo(201);
+        var s=httpGet(fx.admin(),projects(a)+"/"+p+"/summary").body();
+        assertThat(s.get("executed").decimalValue()).isEqualByComparingTo("600"); assertThat(s.get("capitalPaid").decimalValue()).isEqualByComparingTo("400"); assertThat(s.get("capitalPending").decimalValue()).isEqualByComparingTo("200");
+    }
+
+    @Test
+    void idempotencyContentAndProjectOwnershipAreEnforcedAndBudgetHistoryIsImmutable() throws Exception {
+        Fx fx=fixture(); long a=fx.accountId(), p1=createProject(fx.admin(),a,"Owner A"), p2=createProject(fx.admin(),a,"Owner B");
+        String stageKey=key("stage"); assertThat(httpPost(fx.admin(),projects(a)+"/"+p1+"/stages","{\"name\":\"one\",\"sequenceNumber\":1,\"idempotencyKey\":\""+stageKey+"\"}").status()).isEqualTo(201);
+        long stage=jdbc.queryForObject("SELECT id FROM project_stages WHERE account_id=? AND project_id=?",Long.class,a,p1);
+        Reply wrong=httpPost(fx.admin(),projects(a)+"/"+p2+"/budget-lines","{\"name\":\"bad\",\"stageId\":"+stage+",\"plannedAmount\":10,\"idempotencyKey\":\""+key("line")+"\"}"); assertThat(wrong.code()).isEqualTo("PROJECT_STAGE_NOT_FOUND");
+        String lineKey=key("line"); String line="{\"name\":\"x\",\"plannedAmount\":100,\"idempotencyKey\":\""+lineKey+"\"}"; assertThat(httpPost(fx.admin(),projects(a)+"/"+p1+"/budget-lines",line).status()).isEqualTo(201);
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p1+"/budget-lines",line.replace("100","101")).code()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
+        long lineId=jdbc.queryForObject("SELECT id FROM project_budget_lines WHERE account_id=? AND project_id=?",Long.class,a,p1);
+        assertThat(httpPost(fx.admin(),projects(a)+"/"+p1+"/budget-lines/"+lineId+"/revisions","{\"plannedAmount\":120,\"reason\":\"scope\",\"idempotencyKey\":\""+key("revision")+"\"}").status()).isEqualTo(201);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM project_budget_revisions WHERE account_id=? AND budget_line_id=?",Integer.class,a,lineId)).isEqualTo(2);
+        assertThatThrownBy(() -> jdbc.update("DELETE FROM project_budget_revisions WHERE account_id=? AND budget_line_id=?",a,lineId)).isInstanceOf(Exception.class);
     }
 }

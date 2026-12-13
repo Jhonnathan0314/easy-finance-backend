@@ -10,4 +10,6 @@ public interface ProjectReferenceGuardPort {
     void requireExpenseCanChange(Long accountId, Long expenseId, BigDecimal newEconomicCost);
 
     void requireExpenseUnchanged(Long accountId, Long expenseId, BigDecimal newAmount, LocalDate newDate, Long newPaymentMethodId);
+
+    void requireExpenseNotReconciled(Long accountId, Long expenseId);
 }

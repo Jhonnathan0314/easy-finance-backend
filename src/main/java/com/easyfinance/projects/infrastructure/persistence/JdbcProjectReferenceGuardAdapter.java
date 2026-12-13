@@ -29,5 +29,11 @@ public class JdbcProjectReferenceGuardAdapter implements ProjectReferenceGuardPo
         if ((newAmount != null && newAmount.compareTo((BigDecimal)row[0]) != 0) || (newDate != null && !newDate.equals(row[1])) || (newPaymentMethodId != null && !newPaymentMethodId.equals(((Number)row[2]).longValue()))) throw blocked();
     }
 
+    @Override
+    public void requireExpenseNotReconciled(Long accountId, Long expenseId) {
+        Boolean referenced = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM project_expense_allocations WHERE account_id=? AND expense_id=? AND status='ACTIVE')", Boolean.class, accountId, expenseId);
+        if (Boolean.TRUE.equals(referenced)) throw blocked();
+    }
+
     private ConflictException blocked() { return new ConflictException(RECORD_REFERENCED_CODE, "The expense is referenced by an active project allocation; cancel or replace the allocation first."); }
 }
