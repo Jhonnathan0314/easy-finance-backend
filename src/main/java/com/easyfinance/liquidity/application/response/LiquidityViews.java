@@ -43,7 +43,8 @@ public final class LiquidityViews {
     public record BalanceView(Long financialAccountId, String name, String kind, String accountClass, LocalDate asOf, LocalDate balanceDate, BigDecimal openingAmount,
                               BigDecimal inflows, BigDecimal outflows, BigDecimal transfersIn, BigDecimal transfersOut, BigDecimal charges, BigDecimal payments,
                               BigDecimal computedBalance, String status, String completeness, List<Warning> structuralWarnings, List<Warning> dataWarnings,
-                              UnassignedView unassigned, List<Warning> limitations, BigDecimal loanProceeds, BigDecimal moneyLent, BigDecimal collections) {
+                              UnassignedView unassigned, List<Warning> limitations, BigDecimal loanProceeds, BigDecimal moneyLent, BigDecimal collections,
+                              String cardLiabilityBasis) {
     }
 
     public record LedgerEntry(LocalDate date, String sourceType, Long sourceId, String description, BigDecimal signedAmount, BigDecimal runningBalance, Long paymentMethodId) {
@@ -64,7 +65,8 @@ public final class LiquidityViews {
     public record LiquidityView(LocalDate asOf, PeriodInfo period, String view, Long participantId, List<AccountLine> liquid, BigDecimal liquidTotal, List<OwnerTotal> byOwner,
                                 List<AccountLine> household, BigDecimal householdTotal, List<AccountLine> cardLiabilities, BigDecimal liabilityTotal,
                                 BigDecimal financialNetPosition, UnassignedView unassigned, UnassignedView unassignedCardCharges, String completeness,
-                                List<Warning> structuralWarnings, List<Warning> dataWarnings, List<Warning> limitations, BigDecimal liquidNetPosition) {
+                                List<Warning> structuralWarnings, List<Warning> dataWarnings, List<Warning> limitations, BigDecimal liquidNetPosition,
+                                String cardLiabilityBasis) {
         /**
          * EF-08 compatibility. {@code financialNetPosition} here is ONLY liquidity minus card liabilities (same number as {@code liquidNetPosition}); it is NOT the
          * financial net worth of {@code /analytics/financial-position}, which also adds receivables and subtracts debts. Prefer {@code liquidNetPosition}.

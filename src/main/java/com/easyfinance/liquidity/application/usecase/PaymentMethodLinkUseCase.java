@@ -30,6 +30,13 @@ public class PaymentMethodLinkUseCase implements PaymentMethodLinks {
 
     private final LiquidityContext ctx;
     private final LiquidityRepositoryPort repository;
+    private com.easyfinance.shared.application.CardLinkGuardPort cardGuard;
+
+    /** EF-11: a link change cannot silently reassign installment debts, liabilities or obligations of a card that already has history. Absent in plain unit tests. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCardGuard(com.easyfinance.shared.application.CardLinkGuardPort cardGuard) {
+        this.cardGuard = cardGuard;
+    }
 
     public PaymentMethodLinkUseCase(LiquidityContext ctx, LiquidityRepositoryPort repository) {
         this.ctx = ctx;
@@ -61,6 +68,9 @@ public class PaymentMethodLinkUseCase implements PaymentMethodLinks {
             if (!today.isAfter(open.effectiveFrom())) {
                 throw new BusinessRuleViolationException("LINK_EFFECTIVE_FROM_NOT_AFTER_CURRENT", "The link started today or later; it cannot be removed before tomorrow.");
             }
+            if (cardGuard != null) {
+                cardGuard.requireLinkChangeAllowed(accountId, paymentMethodId, null, today);
+            }
             repository.closeLink(accountId, open.id(), LinkRules.closeDate(today), user.userId());
             ctx.audit("PAYMENT_METHOD_ACCOUNT_LINK_REMOVED", "PAYMENT_METHOD", paymentMethodId, accountId, map("effectiveTo", LinkRules.closeDate(today)),
                     linkState(open), null);
@@ -91,6 +101,9 @@ public class PaymentMethodLinkUseCase implements PaymentMethodLinks {
         LinkRules.Action action = LinkRules.plan(open == null ? null : open.financialAccountId(), open == null ? null : open.effectiveFrom(), fa.id(), explicitFrom, effective);
         if (action == LinkRules.Action.NO_CHANGE) {
             return new PaymentMethodLinkView(paymentMethodId, "UNCHANGED", view(open), null);
+        }
+        if (cardGuard != null) {
+            cardGuard.requireLinkChangeAllowed(accountId, paymentMethodId, fa.id(), effective);
         }
         LinkRow previous = null;
         if (action == LinkRules.Action.RELINK) {

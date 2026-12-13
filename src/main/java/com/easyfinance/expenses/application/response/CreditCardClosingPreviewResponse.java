@@ -11,6 +11,11 @@ public record CreditCardClosingPreviewResponse(
         BigDecimal totalAmount,
         long totalCount,
         List<CreditCardClosingCategoryItem> byCategory,
-        List<ExpenseResponse> expenses
+        List<ExpenseResponse> expenses,
+        List<String> warnings
 ) {
+    public CreditCardClosingPreviewResponse(Long paymentMethodId, LocalDate from, LocalDate to, BigDecimal totalAmount, long totalCount, List<CreditCardClosingCategoryItem> byCategory,
+                                            List<ExpenseResponse> expenses) {
+        this(paymentMethodId, from, to, totalAmount, totalCount, byCategory, expenses, List.of());
+    }
 }

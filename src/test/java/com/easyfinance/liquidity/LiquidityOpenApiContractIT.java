@@ -32,7 +32,7 @@ class LiquidityOpenApiContractIT extends LiquidityITSupport {
     }
 
     private static boolean liquidityPath(String path) {
-        return path.contains("/financial-account") || path.contains("/liquidity") || path.contains("/transfers") || path.contains("/reconciliations");
+        return !path.contains("/card-accounts/") && (path.contains("/financial-account") || path.contains("/liquidity") || path.contains("/transfers") || path.contains("/reconciliations"));
     }
 
     private static List<String> list(java.util.Iterator<?> it, boolean text) {

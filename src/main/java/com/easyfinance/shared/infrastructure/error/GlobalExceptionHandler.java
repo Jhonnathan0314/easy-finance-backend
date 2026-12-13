@@ -91,6 +91,11 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.UNPROCESSABLE_ENTITY, ex.code(), ex.getMessage(), request, List.of());
     }
 
+    @ExceptionHandler(com.easyfinance.shared.domain.DetailedConflictException.class)
+    public ResponseEntity<ApiErrorResponse> handleDetailedConflict(com.easyfinance.shared.domain.DetailedConflictException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, ex.code(), ex.getMessage(), request, ex.details().stream().map(d -> new FieldErrorResponse(d.field(), d.message())).toList());
+    }
+
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ApiErrorResponse> handleConflict(ConflictException ex, HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, ex.code(), ex.getMessage(), request, List.of());

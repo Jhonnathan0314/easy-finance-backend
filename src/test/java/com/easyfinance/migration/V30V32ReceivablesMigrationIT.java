@@ -45,7 +45,7 @@ class V30V32ReceivablesMigrationIT {
         String debtsBefore = jdbc.queryForList("SELECT * FROM debts ORDER BY id").toString();
         String accountsBefore = jdbc.queryForList("SELECT * FROM accounts ORDER BY id").toString();
 
-        Flyway.configure().dataSource(ds).load().migrate();
+        Flyway.configure().dataSource(ds).target("32").load().migrate();
 
         assertThat(jdbc.queryForList("SELECT version FROM flyway_schema_history WHERE success AND version IN ('30','31','32') ORDER BY version::int", String.class))
                 .containsExactly("30", "31", "32");
@@ -57,6 +57,6 @@ class V30V32ReceivablesMigrationIT {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).as(table + " starts empty (no backfill)").isZero();
         }
         // idempotent re-run: nothing pending
-        assertThat(Flyway.configure().dataSource(ds).load().migrate().migrationsExecuted).isZero();
+        assertThat(Flyway.configure().dataSource(ds).target("32").load().migrate().migrationsExecuted).isZero();
     }
 }

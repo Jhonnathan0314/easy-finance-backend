@@ -39,7 +39,8 @@ public final class CreditCardClosingRestMapper {
                 response.totalAmount(),
                 response.totalCount(),
                 response.byCategory().stream().map(CreditCardClosingRestMapper::toDto).toList(),
-                response.expenses().stream().map(ExpenseRestMapper::toDto).toList()
+                response.expenses().stream().map(ExpenseRestMapper::toDto).toList(),
+                response.warnings()
         );
     }
 
@@ -50,7 +51,8 @@ public final class CreditCardClosingRestMapper {
                 response.to(),
                 response.totalAmount(),
                 response.updatedCount(),
-                response.targetState().name()
+                response.targetState().name(),
+                response.warnings()
         );
     }
 

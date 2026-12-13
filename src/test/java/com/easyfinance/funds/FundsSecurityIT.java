@@ -106,7 +106,11 @@ class FundsSecurityIT extends FundsITSupport {
         // privacy: the administrator's individual fund is invisible for the member in every endpoint; the family fund and its own are visible
         JsonNode list = httpGet(member, funds(a)).body();
         assertThat(list.size()).isEqualTo(3);                                              // familiar, mio, para miembro
-        assertThat(list.toString()).doesNotContain("Del admin").doesNotContain("777");
+        assertThat(list.toString()).doesNotContain("Del admin");
+        for (JsonNode fundNode : list) {                                                    // by id and amount fields (not by numeric substring: ids / timestamps can contain "777")
+            assertThat(fundNode.get("id").asLong()).isNotEqualTo(adminOwn);
+            assertThat(bd(fundNode.get("balance"))).isNotEqualByComparingTo("777");
+        }
         assertThat(httpGet(member, funds(a) + "/" + adminOwn).code()).isEqualTo("FUND_NOT_FOUND");
         assertThat(httpGet(member, funds(a) + "/" + adminOwn + "/movements").code()).isEqualTo("FUND_NOT_FOUND");
         assertThat(httpGet(member, funds(a) + "/" + adminOwn + "/target-history").code()).isEqualTo("FUND_NOT_FOUND");

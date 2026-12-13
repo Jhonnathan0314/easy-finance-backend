@@ -66,7 +66,7 @@ class V36V38LiquidityMigrationIT {
         String expensesBefore = jdbc.queryForList("SELECT * FROM expenses ORDER BY id").toString();
         String methodsBefore = jdbc.queryForList("SELECT * FROM payment_methods ORDER BY id").toString();
 
-        Flyway.configure().dataSource(ds).load().migrate();
+        Flyway.configure().dataSource(ds).target("38").load().migrate();
         assertThat(jdbc.queryForList("SELECT version FROM flyway_schema_history WHERE success AND version IN ('36','37','38') ORDER BY version::int", String.class)).containsExactly("36", "37", "38");
 
         // the ONLY structural difference of existing tables: incomes.financial_account_id, nullable, no default
@@ -109,7 +109,7 @@ class V36V38LiquidityMigrationIT {
             jdbc.execute(sql);
         }
         assertThat(jdbc.queryForList("SELECT * FROM payment_method_account_links").toString() + jdbc.queryForList("SELECT * FROM financial_accounts").toString()).isEqualTo(rows);
-        assertThat(Flyway.configure().dataSource(ds).load().migrate().migrationsExecuted).isZero();
+        assertThat(Flyway.configure().dataSource(ds).target("38").load().migrate().migrationsExecuted).isZero();
         assertThat(jdbc.queryForList(STRUCTURE).stream().map(Object::toString).toList()).isEqualTo(structureAfter);
 
         // guards the services rely on

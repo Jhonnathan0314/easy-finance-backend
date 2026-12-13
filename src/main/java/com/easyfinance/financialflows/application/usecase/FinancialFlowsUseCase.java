@@ -208,8 +208,12 @@ public class FinancialFlowsUseCase {
         if (asOf.isBefore(ctx.today())) {
             addOriginWarnings(accountId, data);
         }
+        if (!s.inactiveCardIds().isEmpty()) {
+            data.add(new Warning("INACTIVE_CARD_WITH_BALANCE", s.inactiveCardIds().size() + " inactive card(s) keep a residual liability that still counts in the card liabilities.",
+                    Map.of("financialAccountIds", s.inactiveCardIds(), "inactive", true)));
+        }
         return new FinancialPositionView(accountId, asOf, SCOPE, components, net, null, new PositionCoverage(s.liquidityAvailable() ? "AVAILABLE" : "UNAVAILABLE", cutoff, "EXACT_DATED_CHANGES_ONLY", "EXACT_DATED_CHANGES_ONLY"),
-                done.status(), done.limitations(), structural(false), data, reconciliation);
+                done.status(), done.limitations(), structural(false), data, reconciliation, com.easyfinance.liquidity.domain.BalanceMath.CARD_LIABILITY_BASIS);
     }
 
     @Transactional(readOnly = true)

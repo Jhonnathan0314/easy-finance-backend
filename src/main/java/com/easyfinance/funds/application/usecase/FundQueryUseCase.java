@@ -9,6 +9,7 @@ import com.easyfinance.funds.application.port.out.FundRepositoryPort.TransferCan
 import com.easyfinance.funds.application.response.FundViews.FundEligibleTransfer;
 import com.easyfinance.funds.application.response.FundViews.FundEligibleTransfersView;
 import com.easyfinance.shared.infrastructure.cashreference.CashReferenceMath;
+import com.easyfinance.funds.application.response.FundViews;
 import com.easyfinance.funds.application.response.FundViews.FundAccountAvailability;
 import com.easyfinance.funds.application.response.FundViews.FundAvailabilityView;
 import com.easyfinance.funds.application.response.FundViews.FundExpenseCoverageLine;
@@ -59,6 +60,13 @@ public class FundQueryUseCase {
     private final FundAssembler assembler;
     private final FundLiquidityReader liquidity;
     private final CompletenessService completeness;
+    private com.easyfinance.shared.application.CardObligationsPort cardObligations;
+
+    /** EF-11: informative card obligations in the availability. Absent in plain unit tests. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCardObligations(com.easyfinance.shared.application.CardObligationsPort cardObligations) {
+        this.cardObligations = cardObligations;
+    }
 
     public FundQueryUseCase(LiquidityContext ctx, FundAccess access, FundRepositoryPort repository, FundAssembler assembler, FundLiquidityReader liquidity, CompletenessService completeness) {
         this.ctx = ctx;
@@ -188,8 +196,41 @@ public class FundQueryUseCase {
                 .filter(f -> assembler.visible(actor.viewer(), f) && (participantId == null || (f.scope() == FundScope.INDIVIDUAL && participantId.equals(f.ownerParticipantId()))) && balances.getOrDefault(f.id(), BigDecimal.ZERO).signum() > 0)
                 .forEach(f -> data.add(new Warning("RESERVE_RELEASED_BY_CLOSE", "The closed fund '" + f.name() + "' still holds a balance that is no longer reserved; reopen it to reserve it again.",
                         Map.of("fundId", f.id(), "fundName", f.name(), "balance", balances.get(f.id())))));
+        FundViews.CardObligationsView cards = null;
+        BigDecimal afterDue = null;
+        if (cardObligations != null) {
+            var o = cardObligations.obligations(accountId, asOf, participantId);
+            cards = new FundViews.CardObligationsView(o.dueTotal(), o.minimum(), o.basis(), new FundViews.DateValue(o.dueDate(), o.dueDateBasis()),
+                    o.cards().stream().map(c -> new FundViews.CardObligationLine(c.cardFinancialAccountId(), c.dueTotal(), c.minimumKnown(), c.overdueKind())).toList());
+            afterDue = spend == null ? null : spend.subtract(o.dueTotal());          // informative: never subtracted from free / reserved
+        }
         return new FundAvailabilityView(asOf, participantId == null ? "FAMILY" : "INDIVIDUAL", participantId, available ? "AVAILABLE" : "NOT_AVAILABLE", total, r.reserved(), RESERVED_LABEL, free, spend, r.family(),
-                r.individualVisible(), r.individualOthersAggregate(), byAccount, done.status(), done.limitations(), data);
+                r.individualVisible(), r.individualOthersAggregate(), byAccount, done.status(), done.limitations(), data, cards, afterDue);
+    }
+
+    /**
+     * Read-only (EF-11): the ACTIVE LIABILITY_PAYMENTs INTO the credit card the fund is linked to, with the remaining amount a WITHDRAWAL can still reference. referenced sums the ACTIVE withdrawals of ALL the funds
+     * (repository.cardPaymentReferenced, the same query as the accumulated guard + CashReferenceMath.fits). Same visibility as the fund; fund without a card: empty list.
+     */
+    @Transactional(readOnly = true)
+    public FundViews.FundEligibleCardPaymentsView eligibleCardPayments(Long accountId, Long fundId, Long replacingMovementId) {
+        Actor actor = access.reader(accountId);
+        FundRow fund = access.visible(accountId, fundId, actor);
+        Long excluded = null;
+        if (replacingMovementId != null) {
+            excluded = repository.findMovement(accountId, fundId, replacingMovementId).orElseThrow(() -> new NotFoundException("FUND_MOVEMENT_NOT_FOUND", "Fund movement was not found.")).id();
+        }
+        List<FundViews.FundEligibleCardPayment> out = new ArrayList<>();
+        if (fund.cardFinancialAccountId() != null) {
+            for (TransferCandidate t : repository.activeLiabilityPaymentsInto(accountId, fund.cardFinancialAccountId())) {
+                BigDecimal referenced = repository.cardPaymentReferenced(accountId, t.id(), excluded);
+                BigDecimal remaining = t.amount().subtract(referenced);
+                if (remaining.signum() > 0 && CashReferenceMath.fits(t.amount(), referenced, remaining)) {
+                    out.add(new FundViews.FundEligibleCardPayment(t.id(), t.date(), t.amount(), referenced, remaining, t.fromId(), t.fromName(), t.description()));
+                }
+            }
+        }
+        return new FundViews.FundEligibleCardPaymentsView(fundId, fund.cardFinancialAccountId(), excluded, out);
     }
 
     /**

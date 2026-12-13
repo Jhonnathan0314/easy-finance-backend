@@ -19,7 +19,7 @@ public final class FundRequests {
     }
 
     public record UpdateFundRequest(Long version, String name, String notes, BigDecimal targetAmount, LocalDate targetDate, DatePrecision targetDatePrecision, BigDecimal expectedAmount,
-                                    Integer recurrenceMonths, Boolean clearTarget) {
+                                    Integer recurrenceMonths, Boolean clearTarget, Long cardFinancialAccountId, Boolean clearCardFinancialAccount) {
     }
 
     public record FundStateChangeRequest(String reason, Boolean confirmReleaseBalance) {
@@ -29,7 +29,7 @@ public final class FundRequests {
     }
 
     public record RegisterFundMovementRequest(MovementType movementType, BigDecimal amount, LocalDate movementDate, FundingMode fundingMode, Long transferId, Long expenseId, Long participantId,
-                                          String reason, String idempotencyKey) {
+                                          String reason, String idempotencyKey, Long cardPaymentTransferId) {
     }
 
     public record CancelFundMovementRequest(String reason) {

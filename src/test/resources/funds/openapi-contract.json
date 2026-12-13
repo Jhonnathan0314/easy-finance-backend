@@ -7,6 +7,7 @@
     "/api/v1/accounts/{accountId}/funds/{fundId}" : [ "get", "patch" ],
     "/api/v1/accounts/{accountId}/funds/{fundId}/archive" : [ "post" ],
     "/api/v1/accounts/{accountId}/funds/{fundId}/close" : [ "post" ],
+    "/api/v1/accounts/{accountId}/funds/{fundId}/eligible-card-payments" : [ "get" ],
     "/api/v1/accounts/{accountId}/funds/{fundId}/eligible-transfers" : [ "get" ],
     "/api/v1/accounts/{accountId}/funds/{fundId}/movements" : [ "get", "post" ],
     "/api/v1/accounts/{accountId}/funds/{fundId}/movements/{movementId}/cancel" : [ "post" ],
@@ -19,6 +20,15 @@
     "CancelFundMovementRequest" : {
       "properties" : [ "reason" ]
     },
+    "CardObligationLine" : {
+      "properties" : [ "cardFinancialAccountId", "dueTotal", "minimumKnown", "overdueKind" ]
+    },
+    "CardObligationsView" : {
+      "properties" : [ "basis", "cards", "dueDate", "dueTotal", "minimum" ]
+    },
+    "CardPaymentReserve" : {
+      "properties" : [ "balance", "basis", "due", "suggested" ]
+    },
     "CreateFundRequest" : {
       "properties" : [ "expectedAmount", "heldFinancialAccountId", "idempotencyKey", "kind", "name", "notes", "ownerParticipantId", "recurrenceMonths", "scope", "targetAmount", "targetDate", "targetDatePrecision" ]
     },
@@ -26,7 +36,13 @@
       "properties" : [ "availableToSpend", "balance", "financialAccountId", "free", "kind", "name", "ownerParticipantId", "reservedHeld" ]
     },
     "FundAvailabilityView" : {
-      "properties" : [ "asOf", "availability", "availableToSpend", "byAccount", "completeness", "dataWarnings", "familyReserved", "free", "individualReserved", "individualReservedAggregate", "limitations", "participantId", "reserved", "reservedLabel", "scope", "total" ]
+      "properties" : [ "asOf", "availability", "availableToSpend", "byAccount", "cardObligations", "completeness", "dataWarnings", "familyReserved", "free", "freeAfterCardDue", "individualReserved", "individualReservedAggregate", "limitations", "participantId", "reserved", "reservedLabel", "scope", "total" ]
+    },
+    "FundEligibleCardPayment" : {
+      "properties" : [ "amount", "date", "description", "fromFinancialAccountId", "fromFinancialAccountName", "referenced", "remaining", "transferId" ]
+    },
+    "FundEligibleCardPaymentsView" : {
+      "properties" : [ "cardFinancialAccountId", "fundId", "payments", "replacingMovementId" ]
     },
     "FundEligibleTransfer" : {
       "properties" : [ "amount", "date", "description", "fromFinancialAccountId", "fromFinancialAccountName", "referenced", "remaining", "transferId" ]
@@ -47,7 +63,7 @@
       "properties" : [ "fund", "movement", "replayed" ]
     },
     "FundMovementView" : {
-      "properties" : [ "amount", "cancelReason", "createdAt", "expenseId", "fundId", "fundingMode", "id", "movementDate", "movementType", "participantId", "reason", "replacesMovementId", "status", "transferId" ]
+      "properties" : [ "amount", "cancelReason", "cardPaymentTransferId", "createdAt", "expenseId", "fundId", "fundingMode", "id", "movementDate", "movementType", "participantId", "reason", "replacesMovementId", "status", "transferId" ]
     },
     "FundReconciliation" : {
       "properties" : [ "accountBalance", "difference", "expectedAccountShare", "note", "status" ]
@@ -74,16 +90,16 @@
       "properties" : [ "balanceAtChange", "changeType", "changedAt", "changedBy", "id", "newTarget", "previousState", "previousTarget", "reason", "sequenceNumber" ]
     },
     "FundView" : {
-      "properties" : [ "balance", "balanceAsOf", "coverage", "createdAt", "dataWarnings", "declaredOpeningBalance", "held", "heldFinancialAccountId", "id", "kind", "name", "notes", "overFunded", "ownerParticipantId", "renewalCount", "replayed", "scope", "shortfall", "state", "suggestedContribution", "target", "updatedAt", "version" ]
+      "properties" : [ "balance", "balanceAsOf", "cardFinancialAccountId", "cardPaymentReserve", "coverage", "createdAt", "dataWarnings", "declaredOpeningBalance", "held", "heldFinancialAccountId", "id", "kind", "name", "notes", "overFunded", "ownerParticipantId", "renewalCount", "replayed", "scope", "shortfall", "state", "suggestedContribution", "target", "updatedAt", "version" ]
     },
     "RegisterFundMovementRequest" : {
-      "properties" : [ "amount", "expenseId", "fundingMode", "idempotencyKey", "movementDate", "movementType", "participantId", "reason", "transferId" ]
+      "properties" : [ "amount", "cardPaymentTransferId", "expenseId", "fundingMode", "idempotencyKey", "movementDate", "movementType", "participantId", "reason", "transferId" ]
     },
     "RenewFundRequest" : {
       "properties" : [ "expectedAmount", "idempotencyKey", "reason", "recurrenceMonths", "targetAmount", "targetDate", "targetDatePrecision" ]
     },
     "UpdateFundRequest" : {
-      "properties" : [ "clearTarget", "expectedAmount", "name", "notes", "recurrenceMonths", "targetAmount", "targetDate", "targetDatePrecision", "version" ]
+      "properties" : [ "cardFinancialAccountId", "clearCardFinancialAccount", "clearTarget", "expectedAmount", "name", "notes", "recurrenceMonths", "targetAmount", "targetDate", "targetDatePrecision", "version" ]
     }
   }
 }

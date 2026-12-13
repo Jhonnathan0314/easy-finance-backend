@@ -115,7 +115,7 @@ public final class FlowViews {
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record FinancialPositionView(Long accountId, LocalDate asOf, String scope, PositionComponents components, BigDecimal financialNetPosition, BigDecimal totalNetWorth,
                                         PositionCoverage coverage, String completeness, List<Warning> limitations, List<Warning> structuralWarnings, List<Warning> dataWarnings,
-                                        ReconciliationToLiquidity reconciliationToLiquidity) {
+                                        ReconciliationToLiquidity reconciliationToLiquidity, String cardLiabilityBasis) {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)

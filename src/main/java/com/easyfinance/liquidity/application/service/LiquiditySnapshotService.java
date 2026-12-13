@@ -23,13 +23,15 @@ public class LiquiditySnapshotService {
 
     /** liquidityAvailable: at least one liquid account is usable; cardAvailable likewise for cards. */
     public record Snapshot(LocalDate asOf, BigDecimal liquidity, BigDecimal cardLiabilities, boolean liquidityAvailable, boolean cardAvailable, int activeAccounts, int usableAccounts,
-                           List<Long> notYetOpenAccountIds, List<Long> uninitializedAccountIds) {
+                           List<Long> notYetOpenAccountIds, List<Long> uninitializedAccountIds, List<Long> inactiveCardIds) {
     }
 
     private final LiquidityRepositoryPort repository;
+    private final CardLiabilityReader cards;
 
-    public LiquiditySnapshotService(LiquidityRepositoryPort repository) {
+    public LiquiditySnapshotService(LiquidityRepositoryPort repository, CardLiabilityReader cards) {
         this.repository = repository;
+        this.cards = cards;
     }
 
     /** Earliest ACTIVE opening balance date of the account (the "cutoff"), if any account is initialized. */
@@ -41,7 +43,6 @@ public class LiquiditySnapshotService {
         List<FaRow> accounts = repository.listFinancialAccounts(accountId, "ACTIVE", null);
         Map<Long, OpeningRow> openings = repository.activeOpenings(accountId);
         Map<Long, Map<String, BigDecimal>> liquid = repository.totalsPerAccount(accountId, "LIQUIDITY", asOf);
-        Map<Long, Map<String, BigDecimal>> card = repository.totalsPerAccount(accountId, "CARD", asOf);
         BigDecimal liquidity = BigDecimal.ZERO;
         BigDecimal liabilities = BigDecimal.ZERO;
         boolean liquidityAvailable = false;
@@ -63,11 +64,18 @@ public class LiquiditySnapshotService {
             if (fa.kind().isLiquid()) {
                 liquidityAvailable = true;
                 liquidity = liquidity.add(BalanceMath.liquid(opening.amount(), liquid.getOrDefault(fa.id(), Map.of())).computed());
-            } else {
-                cardAvailable = true;
-                liabilities = liabilities.add(BalanceMath.card(opening.amount(), card.getOrDefault(fa.id(), Map.of())).computed());
             }
         }
-        return new Snapshot(asOf, liquidity, liabilities, liquidityAvailable, cardAvailable, accounts.size(), usable, notYet, uninitialized);
+        // cards: ONE reader (EF-11). ACTIVE cards plus INACTIVE ones that keep a residual liability, which never disappears from the liability / position.
+        List<Long> inactiveCards = new ArrayList<>();
+        for (CardLiabilityReader.CardBalance c : cards.usableCards(accountId, asOf)) {
+            cardAvailable = true;
+            liabilities = liabilities.add(c.balance());
+            if (c.inactive()) {
+                usable++;
+                inactiveCards.add(c.account().id());
+            }
+        }
+        return new Snapshot(asOf, liquidity, liabilities, liquidityAvailable, cardAvailable, accounts.size(), usable, notYet, uninitialized, inactiveCards);
     }
 }
