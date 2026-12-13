@@ -64,6 +64,15 @@ public class JdbcCashReferenceGuardAdapter implements CashReferenceGuardPort {
         return sum == null ? BigDecimal.ZERO : sum;
     }
 
+    /** Amount of the record reclassified by ACTIVE asset capitalizations (ACQUISITION / IMPROVEMENT) or disposals (sale proceeds). */
+    private BigDecimal assetReclassified(Long accountId, RecordKind kind, Long recordId) {
+        BigDecimal sum = kind == RecordKind.EXPENSE
+                ? jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM asset_capitalizations WHERE account_id = ? AND expense_id = ? AND status = 'ACTIVE' AND treatment IN ('ACQUISITION', 'IMPROVEMENT')", BigDecimal.class, accountId, recordId)
+                : jdbc.queryForObject("SELECT COALESCE(SUM(di.amount), 0) FROM asset_disposal_incomes di JOIN asset_disposals d ON d.account_id = di.account_id AND d.id = di.disposal_id "
+                        + "WHERE di.account_id = ? AND di.income_id = ? AND d.status = 'ACTIVE'", BigDecimal.class, accountId, recordId);
+        return sum == null ? BigDecimal.ZERO : sum;
+    }
+
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void requireCapacity(Long accountId, RecordKind kind, Long recordId, BigDecimal adding, Long excludeReceivableMovementId) {
@@ -80,7 +89,8 @@ public class JdbcCashReferenceGuardAdapter implements CashReferenceGuardPort {
         if (record == null || !record.active()) {
             throw new BusinessRuleViolationException(NOT_FOUND_CODE, "The referenced " + label(kind) + " does not exist in this account or is not active.");
         }
-        BigDecimal referenced = referenced(accountId, kind, recordId, excludeReceivableMovementId);
+        // EF-12: the asset capitalizations (expenses) / disposals (incomes) reclassify the same record: the accumulated guard is ONE (both directions)
+        BigDecimal referenced = referenced(accountId, kind, recordId, excludeReceivableMovementId).add(assetReclassified(accountId, kind, recordId));
         if (!CashReferenceMath.fits(record.effective(), referenced, adding)) {
             throw new BusinessRuleViolationException(EXCEEDS_CODE, "The referenced " + label(kind) + " has an amount of " + record.effective().toPlainString() + ", of which "
                     + referenced.toPlainString() + " is already referenced by other active movements; this movement adds " + adding.toPlainString() + ".");
