@@ -27,6 +27,40 @@ class ProjectsIT extends FundsITSupport {
     }
 
     @Test
+    void emptyProjectListWithoutStateFilterReturnsEmptyArray() throws Exception {
+        Fx fx = fixture();
+        Reply response = httpGet(fx.admin(), projects(fx.accountId()));
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.body()).isEmpty();
+    }
+
+    @Test
+    void projectListWithoutStateFilterReturnsCreatedProjects() throws Exception {
+        Fx fx = fixture();
+        createProject(fx.admin(), fx.accountId(), "First project");
+        createProject(fx.admin(), fx.accountId(), "Second project");
+
+        Reply response = httpGet(fx.admin(), projects(fx.accountId()));
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.body()).hasSize(2);
+        assertThat(response.body().findValuesAsText("name")).containsExactly("First project", "Second project");
+    }
+
+    @Test
+    void projectListFiltersByState() throws Exception {
+        Fx fx = fixture();
+        createProject(fx.admin(), fx.accountId(), "Draft project");
+        Reply active = httpPost(fx.admin(), projects(fx.accountId()), "{\"name\":\"Active project\",\"state\":\"ACTIVE\",\"scope\":\"FAMILY\",\"idempotencyKey\":\"" + key("project") + "\"}");
+        assertThat(active.status()).isEqualTo(201);
+
+        Reply response = httpGet(fx.admin(), projects(fx.accountId()) + "?state=ACTIVE");
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(response.body()).hasSize(1);
+        assertThat(response.body().get(0).get("name").asText()).isEqualTo("Active project");
+        assertThat(response.body().get(0).get("state").asText()).isEqualTo("ACTIVE");
+    }
+
+    @Test
     void concurrentPartialAllocationsNeverExceedEconomicCost() throws Exception {
         Fx fx = fixture(); long accountId = fx.accountId();
         long categoryId = category(accountId, "EXPENSE"); long paymentMethodId = method(accountId, "DEBIT_CARD");

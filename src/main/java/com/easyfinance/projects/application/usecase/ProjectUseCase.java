@@ -99,8 +99,13 @@ public class ProjectUseCase {
 
     public List<ProjectView> list(long accountId, String state) {
         ctx.reader(accountId);
-        return jdbc.query("SELECT id,name,description,state,scope,owner_participant_id,planned_start_date,planned_end_date,version FROM projects WHERE account_id=? AND (? IS NULL OR state=?) ORDER BY id",
-                (rs,n)->new ProjectView(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getObject(6,Long.class),rs.getObject(7,LocalDate.class),rs.getObject(8,LocalDate.class),rs.getLong(9)),accountId,state,state);
+        String select = "SELECT id,name,description,state,scope,owner_participant_id,planned_start_date,planned_end_date,version FROM projects WHERE account_id=?";
+        String order = " ORDER BY id";
+        var mapper = (org.springframework.jdbc.core.RowMapper<ProjectView>) (rs,n) -> new ProjectView(
+                rs.getLong(1),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),
+                rs.getObject(6,Long.class),rs.getObject(7,LocalDate.class),rs.getObject(8,LocalDate.class),rs.getLong(9));
+        if (state == null) return jdbc.query(select + order, mapper, accountId);
+        return jdbc.query(select + " AND state=?" + order, mapper, accountId, state);
     }
 
     public ProjectDetail get(long accountId,long projectId) { ctx.reader(accountId); return new ProjectDetail(project(accountId,projectId,false), summary(accountId,projectId)); }
