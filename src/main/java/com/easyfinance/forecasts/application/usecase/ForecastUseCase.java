@@ -21,6 +21,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -71,9 +72,12 @@ public class ForecastUseCase {
         BigDecimal opening = openingLiquidity(accountId, effectiveAsOf);
         BigDecimal reserved = reservedFunds(accountId);
         List<ForecastPeriod> out = new ArrayList<>();
+        Map<Long, BigDecimal> receivableRemaining = new HashMap<>();
+        Map<Long, BigDecimal> debtRemaining = new HashMap<>();
         BigDecimal delta = ZERO;
         BigDecimal previousDelta = ZERO;
-        BigDecimal unknownReceivableCapital = receivablePrincipal(accountId);
+        boolean unknownComponents = false;
+        List<String> globalWarnings = new ArrayList<>();
         for (ResolvedPeriod p : resolved) {
             LocalDate start = p.start();
             LocalDate end = p.end();
@@ -85,46 +89,58 @@ public class ForecastUseCase {
             BigDecimal interest = totals.consumption().financialCost().paid().add(totals.consumption().financialCost().withheld());
             BigDecimal cashIn = totals.cash() == null ? ZERO : totals.cash().netLiquidityChange().max(ZERO);
             BigDecimal cashOut = totals.cash() == null ? ZERO : totals.cash().netLiquidityChange().min(ZERO).abs();
-            boolean future = end.isAfter(effectiveAsOf);
-            boolean hasFuture = future && end.isAfter(effectiveAsOf);
-            DebtEstimate debt = futureDebt(accountId, effectiveAsOf, start, end);
+            boolean hasFuture = end.isAfter(effectiveAsOf);
+            DebtEstimate debt = futureDebt(accountId, effectiveAsOf, start, end, debtRemaining);
             BigDecimal estCashOut = debt.cashOut;
             BigDecimal estCapital = debt.capital;
             BigDecimal estInterest = debt.interest;
-            ReceivableEstimate receivables = futureReceivables(accountId, effectiveAsOf, start, end);
+            ReceivableEstimate receivables = futureReceivables(accountId, effectiveAsOf, start, end, inFactor, receivableRemaining);
             BigDecimal committed = futureCommitments(accountId, start, end);
             BigDecimal budgetPlan = futureBudgetPlan(accountId, p.label());
             BigDecimal executed = futureBudgetExecution(accountId, p.label());
+            BigDecimal pendingBudget = budgetPlan.subtract(executed).subtract(committed).max(ZERO);
             BigDecimal estimatedIncome = scenarioIncome(manualIncome, sc, hasFuture, inFactor);
             BigDecimal estimatedOut = scenarioOut(estCashOut.add(manualExpense), sc, hasFuture, outFactor);
-            BigDecimal estimatedCashIn = scenarioIn(receivables.cashIn, sc, hasFuture, inFactor);
-            BigDecimal estimatedReceivableCapital = scenarioIn(receivables.capital, sc, hasFuture, inFactor);
-            BigDecimal estimatedReceivableInterest = scenarioIn(receivables.interest, sc, hasFuture, inFactor);
+            BigDecimal estimatedCashIn = estimatedIncome.add(nullableZero(receivables.cashIn));
+            BigDecimal estimatedReceivableCapital = receivables.capital;
+            BigDecimal estimatedReceivableInterest = receivables.interest;
             BigDecimal confirmedDelta = cashIn.subtract(cashOut);
             BigDecimal confirmedDeficit = income.subtract(consumption).min(ZERO).abs();
             BigDecimal estimatedConsumption = scenarioOut(manualExpense, sc, hasFuture, outFactor).add(nullableZero(estInterest));
-            BigDecimal opDef = estimatedIncome.add(nullableZero(estimatedCashIn)).subtract(estimatedConsumption).min(ZERO).abs();
-            BigDecimal liqDef = opening == null ? null : opening.add(delta).add(confirmedDelta).add(estimatedIncome).add(nullableZero(estimatedCashIn)).subtract(estimatedOut).min(ZERO).abs();
+            // Capital recovery is a balance-sheet movement, never operating income.
+            BigDecimal operatingIn = estimatedIncome.add(nullableZero(estimatedReceivableInterest));
+            BigDecimal opDef = operatingIn.subtract(estimatedConsumption).min(ZERO).abs();
+            BigDecimal liqDef = opening == null ? null : opening.add(delta).add(confirmedDelta).add(estimatedCashIn).subtract(estimatedOut).min(ZERO).abs();
             previousDelta = delta;
-            delta = delta.add(confirmedDelta).add(estimatedIncome).add(nullableZero(estimatedCashIn)).subtract(estimatedOut);
-            ForecastTotals c = totals(income, consumption, capital, interest, cashIn, cashOut, ZERO, ZERO, consumption, confirmedDeficit, opening == null ? null : opening.add(previousDelta).add(confirmedDelta).min(ZERO).abs(), ZERO, ZERO, "CONFIRMED");
+            delta = delta.add(confirmedDelta).add(estimatedCashIn).subtract(estimatedOut);
+            ForecastTotals c = totals(income, consumption, capital, interest, cashIn, cashOut, ZERO, ZERO, consumption, confirmedDeficit, opening == null ? null : opening.add(previousDelta).add(confirmedDelta).min(ZERO).abs(), ZERO, ZERO, ZERO, "CONFIRMED");
             ForecastTotals e = totals(estimatedIncome, estimatedConsumption, estCapital, estInterest, estimatedCashIn, estimatedOut, committed, budgetPlan, executed, opDef, liqDef,
-                    estimatedReceivableCapital, estimatedReceivableInterest, "ESTIMATED");
-            ForecastTotals u = totals(null, null, null, null, null, null, null, null, null, null,
-                    opening == null ? estimatedOut : null, p.equals(resolved.get(0)) ? unknownReceivableCapital : null, null, "UNKNOWN");
+                    estimatedReceivableCapital, estimatedReceivableInterest, pendingBudget, "ESTIMATED");
+            ForecastTotals u = totals(null, null, null, null, null,
+                    opening == null ? estimatedOut : debt.unknownCashOut,
+                    null, null, null, null, null,
+                    sum(debt.unknownCapital, receivables.unknownCapital), debt.unknownInterest, null, "UNKNOWN");
+            unknownComponents |= debt.hasUnknown || receivables.hasUnknown;
+            List<String> periodWarnings = new ArrayList<>();
+            periodWarnings.addAll(debt.warnings);
+            periodWarnings.addAll(receivables.warnings);
+            if (opening == null) periodWarnings.add("OPENING_LIQUIDITY_UNKNOWN_COR05");
+            globalWarnings.addAll(periodWarnings);
             Amount close = opening == null ? new Amount(null, "UNKNOWN") : new Amount(opening.add(delta), "ESTIMATED");
             out.add(new ForecastPeriod(p.label().toString(), start, end, c, e, u,
                     opening == null ? new Amount(null, "UNKNOWN") : new Amount(opening.add(previousDelta), "ESTIMATED"),
                     close, new Amount(reserved, reserved == null ? "UNKNOWN" : "ESTIMATED"),
                     opening == null ? new Amount(null, "UNKNOWN") : new Amount(opening.add(delta).subtract(reserved), "ESTIMATED"),
-                    opening == null ? List.of("OPENING_LIQUIDITY_UNKNOWN_COR05") : receivables.warnings));
+                    periodWarnings));
         }
         Amount openingAmount = new Amount(opening, opening == null ? "UNKNOWN" : "CONFIRMED");
         Amount deltaAmount = new Amount(delta, "ESTIMATED");
+        boolean complete = opening != null && !unknownComponents;
+        List<String> warnings = globalWarnings.stream().distinct().toList();
         return new ForecastViews.ForecastView(accountId, effectiveAsOf, sc, h, type.name(), openingAmount, deltaAmount,
                 opening == null ? new Amount(null, "UNKNOWN") : new Amount(opening.add(delta), "ESTIMATED"), out,
                 List.of("SCENARIO=" + sc, "HORIZON=" + h, "INCOME_FACTOR=" + inFactor, "EXPENSE_FACTOR=" + outFactor,
-                        "EXPECTED_INCOME=" + manualIncome, "EXPECTED_EXPENSE=" + manualExpense), opening == null ? List.of("OPENING_LIQUIDITY_UNKNOWN_COR05") : List.of(), opening == null ? "PARTIAL" : "COMPLETE");
+                        "EXPECTED_INCOME=" + manualIncome, "EXPECTED_EXPENSE=" + manualExpense), warnings, complete ? "COMPLETE" : "PARTIAL");
     }
 
     private static BigDecimal defaultIncomeFactor(String scenario) {
@@ -136,53 +152,93 @@ public class ForecastUseCase {
     }
 
     private static BigDecimal nullableZero(BigDecimal value) { return value == null ? ZERO : value; }
+    private static BigDecimal sum(BigDecimal left, BigDecimal right) {
+        if (left == null) return right;
+        if (right == null) return left;
+        return left.add(right);
+    }
 
     private static ForecastTotals totals(BigDecimal income, BigDecimal consumption, BigDecimal capital, BigDecimal interest, BigDecimal cashIn, BigDecimal cashOut,
                                          BigDecimal committed, BigDecimal budgetPlan, BigDecimal executed, BigDecimal opDef, BigDecimal liqDef,
-                                         BigDecimal receivablesCapital, BigDecimal receivablesInterest, String ignored) {
+                                         BigDecimal receivablesCapital, BigDecimal receivablesInterest, BigDecimal pendingBudget, String ignored) {
         return new ForecastTotals(a(income, ignored), a(consumption, ignored), a(capital, ignored), a(interest, ignored), a(cashIn, ignored), a(cashOut, ignored),
                 a(committed, ignored), a(budgetPlan, ignored), a(executed, ignored), a(opDef, ignored), a(liqDef, liqDef == null ? "UNKNOWN" : ignored),
-                a(receivablesCapital, receivablesCapital == null ? "UNKNOWN" : ignored), a(receivablesInterest, receivablesInterest == null ? "UNKNOWN" : ignored));
+                a(receivablesCapital, receivablesCapital == null ? "UNKNOWN" : ignored), a(receivablesInterest, receivablesInterest == null ? "UNKNOWN" : ignored),
+                a(pendingBudget, pendingBudget == null ? "UNKNOWN" : ignored));
     }
     private static Amount a(BigDecimal v, String certainty) { return new Amount(v, v == null ? "UNKNOWN" : certainty); }
     private BigDecimal openingLiquidity(long id, LocalDate asOf) { var snapshot = snapshots.at(id, asOf); return snapshot.liquidityAvailable() ? snapshot.liquidity() : null; }
     private BigDecimal reservedFunds(long id) { return jdbc.queryForObject("SELECT COALESCE(SUM(balance),0) FROM v_fund_balances WHERE account_id=?", BigDecimal.class, id); }
-    private BigDecimal receivablePrincipal(long id) { return jdbc.queryForObject("SELECT COALESCE(SUM(principal_outstanding),0) FROM receivables WHERE account_id=? AND state='ACTIVE'", BigDecimal.class, id); }
     private BigDecimal futureCommitments(long id, LocalDate from, LocalDate to) { return jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount-realized_amount),0) FROM project_commitments WHERE account_id=? AND status IN ('PLANNED','COMMITTED') AND expected_date BETWEEN ? AND ?", BigDecimal.class, id, from, to); }
     private BigDecimal futureBudgetPlan(long id, YearMonth label) { return jdbc.queryForObject("SELECT COALESCE(SUM(sb.planned_amount),0) FROM sub_budgets sb JOIN budgets b ON b.account_id=sb.account_id AND b.id=sb.budget_id WHERE sb.account_id=? AND b.year=? AND b.month=? AND sb.status='ACTIVE'", BigDecimal.class, id, label.getYear(), label.getMonthValue()); }
     private BigDecimal futureBudgetExecution(long id, YearMonth label) { return jdbc.queryForObject("SELECT COALESCE(SUM(sb.spent_amount),0) FROM sub_budgets sb JOIN budgets b ON b.account_id=sb.account_id AND b.id=sb.budget_id WHERE sb.account_id=? AND b.year=? AND b.month=? AND sb.status='ACTIVE'", BigDecimal.class, id, label.getYear(), label.getMonthValue()); }
     private BigDecimal scenarioIncome(BigDecimal v, String sc, boolean future, BigDecimal factor) { return future ? v.multiply(factor) : ZERO; }
     private BigDecimal scenarioOut(BigDecimal v, String sc, boolean future, BigDecimal factor) { return future ? v.multiply(factor) : ZERO; }
-    private BigDecimal scenarioIn(BigDecimal v, String sc, boolean future, BigDecimal factor) { return v == null || !future ? (v == null ? null : ZERO) : v.multiply(factor); }
-    private DebtEstimate futureDebt(long id, LocalDate asOf, LocalDate from, LocalDate to) {
-        BigDecimal[] out = {ZERO, ZERO, ZERO}; boolean[] unknown = {false};
-        jdbc.query("SELECT d.id,installment_amount,installment_count,start_date,repayment_mode,periodic_interest_rate,remaining_amount FROM debts d WHERE d.account_id=? AND d.state='ACTIVE' AND (d.installment_amount IS NOT NULL OR d.repayment_mode='INTEREST_ONLY')", rs -> {
-            long debtId = rs.getLong(1); BigDecimal amount = rs.getBigDecimal(2); int count = rs.getInt(3); LocalDate start = rs.getObject(4, LocalDate.class); String mode = rs.getString(5); BigDecimal rate = rs.getBigDecimal(6); BigDecimal remaining = rs.getBigDecimal(7);
-            int occurrences = count == 0 ? 120 : count;
-            for (int i=0;i<occurrences;i++) { LocalDate d=start.plusMonths(i); if (d.isAfter(asOf) && !d.isBefore(from) && !d.isAfter(to)
-                    && jdbc.queryForObject("SELECT COUNT(*) FROM debt_payments WHERE account_id=? AND debt_id=? AND payment_date=? AND status='ACTIVE'", Integer.class, id, debtId, d) == 0) {
-                if ("INTEREST_ONLY".equals(mode) && rate != null) { BigDecimal interest = remaining.multiply(rate).setScale(2, RoundingMode.HALF_UP); out[0]=out[0].add(interest); out[2]=out[2].add(interest); }
-                else if (amount != null) { out[0]=out[0].add(amount); unknown[0] = true; }
+    private DebtEstimate futureDebt(long id, LocalDate asOf, LocalDate from, LocalDate to, Map<Long, BigDecimal> remainingByDebt) {
+        BigDecimal[] out = {ZERO, ZERO, ZERO, ZERO, ZERO, ZERO};
+        boolean[] unknown = {false}; List<String> warnings = new ArrayList<>();
+        jdbc.query("SELECT d.id,installment_amount,installment_count,start_date,repayment_mode,periodic_interest_rate,remaining_amount FROM debts d WHERE d.account_id=? AND d.state='ACTIVE' AND d.remaining_amount>0 AND (d.installment_amount IS NOT NULL OR d.repayment_mode='INTEREST_ONLY')", rs -> {
+            long debtId = rs.getLong(1); BigDecimal amount = rs.getBigDecimal(2); int count = rs.getInt(3); LocalDate start = rs.getObject(4, LocalDate.class); String mode = rs.getString(5); BigDecimal rate = rs.getBigDecimal(6); BigDecimal remaining = remainingByDebt.get(debtId);
+            if (remaining == null) { remaining = rs.getBigDecimal(7); remainingByDebt.put(debtId, remaining); }
+            int paymentCount = jdbc.queryForObject("SELECT COUNT(*) FROM debt_payments WHERE account_id=? AND debt_id=? AND status='ACTIVE'", Integer.class, id, debtId);
+            int withheldCount = jdbc.queryForObject("SELECT COUNT(*) FROM debt_payments WHERE account_id=? AND debt_id=? AND status='ACTIVE' AND cashflow_treatment='ALREADY_WITHHELD'", Integer.class, id, debtId);
+            boolean withheld = paymentCount > 0 && withheldCount == paymentCount;
+            boolean treatmentUnknown = paymentCount == 0 || (withheldCount > 0 && withheldCount < paymentCount);
+            if (treatmentUnknown) { unknown[0] = true; warnings.add("DEBT_CASHFLOW_TREATMENT_UNKNOWN"); }
+            if ("INTEREST_ONLY".equals(mode)) {
+                if (rate == null) { unknown[0] = true; warnings.add("INTEREST_ONLY_RATE_UNKNOWN"); return; }
+                LocalDate d = start;
+                while (d.isBefore(from)) d = d.plusMonths(1);
+                while (!d.isAfter(to)) {
+                    if (d.isAfter(asOf) && jdbc.queryForObject("SELECT COUNT(*) FROM debt_payments WHERE account_id=? AND debt_id=? AND payment_date=? AND status='ACTIVE'", Integer.class, id, debtId, d) == 0) {
+                        BigDecimal interest = remaining.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+                        out[2] = out[2].add(interest);
+                        if (withheld) { /* economic cost remains, but no cash leaves */ }
+                        else { out[0] = out[0].add(interest); if (treatmentUnknown) out[3] = out[3].add(interest); }
+                    }
+                    d = d.plusMonths(1);
+                }
+                return;
             }
-        }}, id);
-        return new DebtEstimate(out[0], unknown[0] ? null : out[1], unknown[0] ? null : out[2]);
+            if (count <= 0 || amount == null) return;
+            BigDecimal remainingCapital = remaining;
+            for (int i=0;i<count;i++) { LocalDate d=start.plusMonths(i); if (d.isAfter(asOf) && !d.isBefore(from) && !d.isAfter(to)
+                    && jdbc.queryForObject("SELECT COUNT(*) FROM debt_payments WHERE account_id=? AND debt_id=? AND payment_date=? AND status='ACTIVE'", Integer.class, id, debtId, d) == 0) {
+                if (remainingCapital.signum() <= 0) break;
+                BigDecimal projectedInstallment = amount.min(remainingCapital);
+                if (!withheld) { out[0]=out[0].add(projectedInstallment); if (treatmentUnknown) out[3] = out[3].add(projectedInstallment); }
+                // Standard installment schedules do not state a capital/interest split.
+                out[4] = out[4].add(projectedInstallment);
+                remainingCapital = remainingCapital.subtract(projectedInstallment);
+                remainingByDebt.put(debtId, remainingCapital);
+                unknown[0] = true;
+                warnings.add("DEBT_CAPITAL_INTEREST_UNKNOWN");
+            }}
+        }, id);
+        return new DebtEstimate(out[0], null, out[2], out[4], null, out[3], unknown[0], warnings);
     }
 
-    private ReceivableEstimate futureReceivables(long id, LocalDate asOf, LocalDate from, LocalDate to) {
-        BigDecimal[] totals = {ZERO, ZERO, ZERO}; boolean[] unknown = {false};
+    private ReceivableEstimate futureReceivables(long id, LocalDate asOf, LocalDate from, LocalDate to, BigDecimal factor, Map<Long, BigDecimal> remainingByReceivable) {
+        BigDecimal[] totals = {ZERO, ZERO, ZERO, ZERO}; boolean[] unknown = {false};
         jdbc.query("SELECT r.id,r.principal_outstanding,t.schedule_kind,t.agreed_installment_count,t.installment_amount,t.interest_policy,t.stated_periodic_rate,t.effective_on FROM receivables r LEFT JOIN LATERAL (SELECT * FROM receivable_terms rt WHERE rt.account_id=r.account_id AND rt.receivable_id=r.id AND rt.status='ACTIVE' ORDER BY rt.logical_position DESC LIMIT 1) t ON TRUE WHERE r.account_id=? AND r.state='ACTIVE'", rs -> {
-            long receivableId = rs.getLong(1); BigDecimal outstanding = rs.getBigDecimal(2); String kind = rs.getString(3); int count = rs.getInt(4); BigDecimal amount = rs.getBigDecimal(5); String policy = rs.getString(6); BigDecimal rate = rs.getBigDecimal(7); LocalDate effective = rs.getObject(8, LocalDate.class);
-            if (!"FIXED_INSTALLMENTS".equals(kind) || amount == null || effective == null) { unknown[0] = true; return; }
+            long receivableId = rs.getLong(1); BigDecimal outstanding = rs.getBigDecimal(2); BigDecimal remaining = remainingByReceivable.computeIfAbsent(receivableId, ignored -> outstanding); String kind = rs.getString(3); int count = rs.getInt(4); BigDecimal amount = rs.getBigDecimal(5); String policy = rs.getString(6); BigDecimal rate = rs.getBigDecimal(7); LocalDate effective = rs.getObject(8, LocalDate.class);
+            if (!"FIXED_INSTALLMENTS".equals(kind) || amount == null || effective == null) { unknown[0] = true; totals[3] = totals[3].add(outstanding); return; }
             for (int i=0;i<count;i++) { LocalDate d=effective.plusMonths(i); if (d.isAfter(asOf) && !d.isBefore(from) && !d.isAfter(to)
                     && jdbc.queryForObject("SELECT COUNT(*) FROM receivable_movements WHERE account_id=? AND receivable_id=? AND movement_type='COLLECTION' AND status='ACTIVE' AND movement_date=?", Integer.class, id, receivableId, d) == 0) {
-                BigDecimal interest = "STATED_RATE".equals(policy) && rate != null ? outstanding.multiply(rate).setScale(2, RoundingMode.HALF_UP).min(amount) : ("NONE".equals(policy) ? ZERO : null);
-                BigDecimal capital = interest == null ? null : amount.subtract(interest).max(ZERO).min(outstanding);
-                totals[0]=totals[0].add(amount); if (capital == null) unknown[0]=true; else { totals[1]=totals[1].add(capital); totals[2]=totals[2].add(interest); }
+                BigDecimal interest = "STATED_RATE".equals(policy) && rate != null ? remaining.multiply(rate).setScale(2, RoundingMode.HALF_UP).min(amount) : ("NONE".equals(policy) ? ZERO : null);
+                if (interest == null) { unknown[0]=true; totals[3] = totals[3].add(remaining); totals[0]=totals[0].add(amount.multiply(factor)); continue; }
+                BigDecimal capital = amount.subtract(interest).max(ZERO).min(remaining);
+                BigDecimal projectedCapital = capital.multiply(factor).min(remaining).max(ZERO);
+                BigDecimal projectedInterest = interest.multiply(factor).max(ZERO);
+                BigDecimal projectedCash = projectedCapital.add(projectedInterest);
+                totals[0]=totals[0].add(projectedCash); totals[1]=totals[1].add(projectedCapital); totals[2]=totals[2].add(projectedInterest);
+                remaining = remaining.subtract(projectedCapital).max(ZERO);
+                remainingByReceivable.put(receivableId, remaining);
             }
         }}, id);
-        return new ReceivableEstimate(totals[0], unknown[0] ? null : totals[1], unknown[0] ? null : totals[2], unknown[0] ? List.of("RECEIVABLE_SCHEDULE_PARTIAL") : List.of());
+        return new ReceivableEstimate(totals[0], unknown[0] ? null : totals[1], unknown[0] ? null : totals[2], totals[3], unknown[0] ? List.of("RECEIVABLE_SCHEDULE_PARTIAL") : List.of(), unknown[0]);
     }
 
-    private record DebtEstimate(BigDecimal cashOut, BigDecimal capital, BigDecimal interest) {}
-    private record ReceivableEstimate(BigDecimal cashIn, BigDecimal capital, BigDecimal interest, List<String> warnings) {}
+    private record DebtEstimate(BigDecimal cashOut, BigDecimal capital, BigDecimal interest, BigDecimal unknownCapital, BigDecimal unknownInterest, BigDecimal unknownCashOut, boolean hasUnknown, List<String> warnings) {}
+    private record ReceivableEstimate(BigDecimal cashIn, BigDecimal capital, BigDecimal interest, BigDecimal unknownCapital, List<String> warnings, boolean hasUnknown) {}
 }

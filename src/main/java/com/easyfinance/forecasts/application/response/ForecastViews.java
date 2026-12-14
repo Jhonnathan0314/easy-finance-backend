@@ -14,7 +14,7 @@ public final class ForecastViews {
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record ForecastTotals(Amount income, Amount consumption, Amount capital, Amount interest, Amount cashIn, Amount cashOut,
                                  Amount committed, Amount budgetPlanned, Amount executed, Amount operationalDeficit, Amount liquidityDeficit,
-                                 Amount receivablesCapital, Amount receivablesInterest) {}
+                                 Amount receivablesCapital, Amount receivablesInterest, Amount pendingBudget) {}
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record ForecastPeriod(String label, LocalDate start, LocalDate end, ForecastTotals confirmed, ForecastTotals estimated,
