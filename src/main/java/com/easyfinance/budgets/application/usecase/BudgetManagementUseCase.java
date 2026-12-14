@@ -282,11 +282,13 @@ public class BudgetManagementUseCase implements
     @Transactional
     public SubBudgetResponse createSubBudget(CreateSubBudgetCommand command) {
         AccountAccess access = accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), currentParticipantId());
+        lockAccountWrite(command.accountId());
         Budget budget = findBudget(command.accountId(), command.budgetId());
         budget.ensureActive();
         validateActiveCategory(command.accountId(), command.categoryId());
         Long assignedParticipantId = assignedParticipantValidator.resolveNullableAssignedParticipantId(access, command.participantId());
-        SubBudget subBudget = SubBudget.createManual(command.accountId(), command.budgetId(), command.categoryId(), assignedParticipantId, command.name(), command.plannedAmount());
+        rejectOverlappingScope(command.accountId(), command.budgetId(), assignedParticipantId, command.categoryId(), command.categoryScope(), null);
+        SubBudget subBudget = SubBudget.createManual(command.accountId(), command.budgetId(), command.categoryId(), assignedParticipantId, command.name(), command.plannedAmount(), command.categoryScope());
         return toSubBudgetResponse(subBudgetRepository.save(subBudget));
     }
 
@@ -294,12 +296,14 @@ public class BudgetManagementUseCase implements
     @Transactional
     public SubBudgetResponse updateSubBudget(UpdateSubBudgetCommand command) {
         AccountAccess access = accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), currentParticipantId());
+        lockAccountWrite(command.accountId());
         Budget budget = findBudget(command.accountId(), command.budgetId());
         budget.ensureActive();
         validateActiveCategory(command.accountId(), command.categoryId());
         SubBudget subBudget = findSubBudget(command.accountId(), command.budgetId(), command.subBudgetId());
         Long assignedParticipantId = assignedParticipantValidator.resolveNullableAssignedParticipantId(access, command.participantId());
-        return toSubBudgetResponse(subBudgetRepository.save(subBudget.updateManual(command.categoryId(), assignedParticipantId, command.name(), command.plannedAmount())));
+        rejectOverlappingScope(command.accountId(), command.budgetId(), assignedParticipantId, command.categoryId(), command.categoryScope(), command.subBudgetId());
+        return toSubBudgetResponse(subBudgetRepository.save(subBudget.updateManual(command.categoryId(), assignedParticipantId, command.name(), command.plannedAmount(), command.categoryScope())));
     }
 
     @Override
@@ -509,6 +513,16 @@ public class BudgetManagementUseCase implements
     private void lockAccountShared(Long accountId) {
         if (accountWriteLock != null) {
             accountWriteLock.lockShared(accountId);
+        }
+    }
+
+    private void lockAccountWrite(Long accountId) {
+        if (accountWriteLock != null) accountWriteLock.lockWrite(accountId);
+    }
+
+    private void rejectOverlappingScope(Long accountId, Long budgetId, Long participantId, Long categoryId, com.easyfinance.budgets.domain.model.CategoryBudgetScope scope, Long excludedId) {
+        if (categoryId != null && subBudgetRepository.existsActiveOverlappingCategory(accountId, budgetId, participantId, categoryId, scope, excludedId)) {
+            throw new ConflictException("BUDGET_CATEGORY_SCOPE_OVERLAP", "The category budget scope overlaps another active line for this budget and participant.");
         }
     }
 
@@ -804,6 +818,7 @@ public class BudgetManagementUseCase implements
                 subBudget.accountId(),
                 subBudget.budgetId(),
                 subBudget.categoryId(),
+                subBudget.categoryScope(),
                 subBudget.participantId(),
                 subBudget.debtId(),
                 subBudget.name(),
@@ -840,18 +855,23 @@ public class BudgetManagementUseCase implements
     }
 
     private Map<Long, BigDecimal> manualSpentByGlobalCategory(Budget budget, List<SubBudget> subBudgets) {
-        List<Long> categoryIds = subBudgets.stream()
+        List<BudgetExpenseExecutionQueryPort.CategoryScopeKey> categoryIds = subBudgets.stream()
                 .filter(subBudget -> subBudget.status() == SubBudgetStatus.ACTIVE)
                 .filter(subBudget -> subBudget.sourceType() == SubBudgetSourceType.MANUAL)
                 .filter(subBudget -> subBudget.participantId() == null)
-                .map(SubBudget::categoryId)
-                .filter(Objects::nonNull)
+                .filter(subBudget -> subBudget.categoryId() != null)
+                .map(subBudget -> new BudgetExpenseExecutionQueryPort.CategoryScopeKey(subBudget.categoryId(), subBudget.categoryScope()))
                 .distinct()
                 .toList();
         if (categoryIds.isEmpty()) {
             return Map.of();
         }
-        return expenseExecutionQueryPort.sumManualExecutionByCategory(
+        if (categoryIds.stream().allMatch(key -> key.scope() == com.easyfinance.budgets.domain.model.CategoryBudgetScope.EXACT)) {
+            return expenseExecutionQueryPort.sumManualExecutionByCategory(
+                    budget.accountId(), budget.periodStart(), budget.periodEnd(),
+                    categoryIds.stream().map(BudgetExpenseExecutionQueryPort.CategoryScopeKey::categoryId).toList());
+        }
+        return expenseExecutionQueryPort.sumManualExecutionByCategoryScope(
                 budget.accountId(),
                 budget.periodStart(),
                 budget.periodEnd(),
@@ -860,18 +880,22 @@ public class BudgetManagementUseCase implements
     }
 
     private Map<BudgetExpenseExecutionQueryPort.CategoryParticipantKey, BigDecimal> manualSpentByAssignedCategoryAndParticipant(Budget budget, List<SubBudget> subBudgets) {
-        List<BudgetExpenseExecutionQueryPort.CategoryParticipantKey> keys = subBudgets.stream()
+        List<BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey> keys = subBudgets.stream()
                 .filter(subBudget -> subBudget.status() == SubBudgetStatus.ACTIVE)
                 .filter(subBudget -> subBudget.sourceType() == SubBudgetSourceType.MANUAL)
                 .filter(subBudget -> subBudget.categoryId() != null)
                 .filter(subBudget -> subBudget.participantId() != null)
-                .map(subBudget -> new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(subBudget.categoryId(), subBudget.participantId()))
+                .map(subBudget -> new BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey(subBudget.categoryId(), subBudget.participantId(), subBudget.categoryScope()))
                 .distinct()
                 .toList();
         if (keys.isEmpty()) {
             return Map.of();
         }
-        return expenseExecutionQueryPort.sumManualExecutionByCategoryAndParticipant(
+        if (keys.stream().allMatch(key -> key.scope() == com.easyfinance.budgets.domain.model.CategoryBudgetScope.EXACT)) {
+            return expenseExecutionQueryPort.sumManualExecutionByCategoryAndParticipant(
+                    budget.accountId(), budget.periodStart(), budget.periodEnd(), keys.stream().map(key -> new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(key.categoryId(), key.participantId())).toList());
+        }
+        return expenseExecutionQueryPort.sumManualExecutionByCategoryParticipantScope(
                 budget.accountId(),
                 budget.periodStart(),
                 budget.periodEnd(),

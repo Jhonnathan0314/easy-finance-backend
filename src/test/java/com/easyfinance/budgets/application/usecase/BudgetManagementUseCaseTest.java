@@ -30,6 +30,7 @@ import com.easyfinance.budgets.domain.model.Budget;
 import com.easyfinance.budgets.domain.model.BudgetImpact;
 import com.easyfinance.budgets.domain.model.BudgetImpactStatus;
 import com.easyfinance.budgets.domain.model.BudgetStatus;
+import com.easyfinance.budgets.domain.model.CategoryBudgetScope;
 import com.easyfinance.budgets.domain.model.SubBudget;
 import com.easyfinance.budgets.domain.model.SubBudgetSourceType;
 import com.easyfinance.budgets.domain.model.SubBudgetStatus;
@@ -40,6 +41,7 @@ import com.easyfinance.catalogs.domain.model.CategoryType;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
+import com.easyfinance.shared.domain.ConflictException;
 import com.easyfinance.shared.domain.ForbiddenOperationException;
 import com.easyfinance.shared.domain.Money;
 import com.easyfinance.shared.domain.NotFoundException;
@@ -102,6 +104,22 @@ class BudgetManagementUseCaseTest {
 
         assertThatThrownBy(() -> useCase.upsertBudget(new UpsertBudgetCommand(1L, 2026, 5, "May", null)))
                 .isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void rejectsOverlappingDescendantScopeBeforeSaving() {
+        givenAccess(AccountParticipantRole.ACCOUNT_ADMIN, AccountStatus.ACTIVE);
+        Budget budget = persistedBudget(Budget.create(1L, 2026, 5, "May"), 50L);
+        when(budgetRepository.findByAccountIdAndId(1L, 50L)).thenReturn(Optional.of(budget));
+        when(catalogValidationPort.findCategoryForValidation(1L, 7L))
+                .thenReturn(Optional.of(new CategoryValidationView(7L, 1L, CategoryType.EXPENSE, CatalogStatus.ACTIVE)));
+        when(subBudgetRepository.existsActiveOverlappingCategory(1L, 50L, null, 7L, CategoryBudgetScope.DESCENDANTS, null))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> useCase.createSubBudget(new CreateSubBudgetCommand(
+                1L, 50L, 7L, null, "Food", Money.cop(new BigDecimal("100000")), CategoryBudgetScope.DESCENDANTS)))
+                .isInstanceOf(ConflictException.class);
+        verify(subBudgetRepository, org.mockito.Mockito.never()).save(any(SubBudget.class));
     }
 
     @Test

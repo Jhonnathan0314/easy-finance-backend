@@ -9,6 +9,10 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.JoinColumns;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.FetchType;
 
 @Entity
 @Table(name = "categories")
@@ -20,6 +24,16 @@ public class CategoryJpaEntity extends AuditableJpaEntity {
 
     @Column(name = "account_id", nullable = false)
     private Long accountId;
+
+    @Column(name = "parent_category_id")
+    private Long parentCategoryId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumns({
+            @JoinColumn(name = "account_id", referencedColumnName = "account_id", insertable = false, updatable = false),
+            @JoinColumn(name = "parent_category_id", referencedColumnName = "id", insertable = false, updatable = false)
+    })
+    private CategoryJpaEntity parentCategory;
 
     @Column(name = "name", nullable = false, length = 120)
     private String name;
@@ -49,6 +63,12 @@ public class CategoryJpaEntity extends AuditableJpaEntity {
     public Long getAccountId() {
         return accountId;
     }
+
+    public Long getParentCategoryId() { return parentCategoryId; }
+
+    public void setParentCategoryId(Long parentCategoryId) { this.parentCategoryId = parentCategoryId; }
+
+    public CategoryJpaEntity getParentCategory() { return parentCategory; }
 
     public void setAccountId(Long accountId) {
         this.accountId = accountId;

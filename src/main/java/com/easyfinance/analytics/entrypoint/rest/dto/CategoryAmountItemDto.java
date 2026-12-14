@@ -6,6 +6,10 @@ public record CategoryAmountItemDto(
         Long categoryId,
         String categoryName,
         BigDecimal amount,
-        Long count
+        Long count,
+        String aggregationLevel
 ) {
+    public CategoryAmountItemDto(Long categoryId, String categoryName, BigDecimal amount, Long count) {
+        this(categoryId, categoryName, amount, count, "LEAF");
+    }
 }

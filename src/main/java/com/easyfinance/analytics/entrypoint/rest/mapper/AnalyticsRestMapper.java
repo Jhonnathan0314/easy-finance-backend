@@ -190,7 +190,7 @@ public final class AnalyticsRestMapper {
     }
 
     private static CategoryAmountItemDto toDto(CategoryAmountItem item) {
-        return new CategoryAmountItemDto(item.categoryId(), item.categoryName(), item.amount(), item.count());
+        return new CategoryAmountItemDto(item.categoryId(), item.categoryName(), item.amount(), item.count(), item.aggregationLevel());
     }
 
     private static CashflowItemDto toDto(CashflowItem item) {

@@ -13,6 +13,8 @@ public class CategoryPersistenceMapper {
         return Category.restore(
                 entity.getId(),
                 entity.getAccountId(),
+                entity.getParentCategoryId(),
+                entity.getParentCategory() == null ? null : entity.getParentCategory().getName(),
                 entity.getName(),
                 entity.getDescription(),
                 CategoryType.valueOf(entity.getType().name()),
@@ -31,6 +33,7 @@ public class CategoryPersistenceMapper {
     public void copyToEntity(Category category, CategoryJpaEntity entity) {
         entity.setId(category.id());
         entity.setAccountId(category.accountId());
+        entity.setParentCategoryId(category.parentCategoryId());
         entity.setName(category.name());
         entity.setNormalizedName(category.normalizedName());
         entity.setDescription(category.description());
