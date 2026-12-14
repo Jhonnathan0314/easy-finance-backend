@@ -3,6 +3,8 @@ package com.easyfinance.mcp.infrastructure;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 @ConfigurationProperties(prefix = "easy-finance.security.mcp-delegation")
 public class McpDelegationProperties {
@@ -13,6 +15,7 @@ public class McpDelegationProperties {
     private String allowedClientSubjectDn;
     private boolean mtlsRequired = true;
     private Duration maxTtl = Duration.ofSeconds(60);
+    private Set<String> allowedAlgorithms = new LinkedHashSet<>(Set.of("RS256", "ES256"));
     private String readPath = "/api/v1/accounts/{accountId}/reports/financial";
 
     public boolean isEnabled() { return enabled; }
@@ -29,6 +32,8 @@ public class McpDelegationProperties {
     public void setMtlsRequired(boolean mtlsRequired) { this.mtlsRequired = mtlsRequired; }
     public Duration getMaxTtl() { return maxTtl; }
     public void setMaxTtl(Duration maxTtl) { this.maxTtl = maxTtl; }
+    public Set<String> getAllowedAlgorithms() { return allowedAlgorithms; }
+    public void setAllowedAlgorithms(Set<String> allowedAlgorithms) { this.allowedAlgorithms = allowedAlgorithms; }
     public String getReadPath() { return readPath; }
     public void setReadPath(String readPath) { this.readPath = readPath; }
 }

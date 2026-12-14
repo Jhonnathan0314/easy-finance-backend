@@ -10,14 +10,38 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import jakarta.annotation.PostConstruct;
+import java.util.Set;
 
 @Configuration
 @EnableConfigurationProperties({McpDelegationProperties.class, InternalIdentityProperties.class})
 public class McpSecurityConfiguration {
+    private final McpDelegationProperties delegation;
+    private final InternalIdentityProperties identity;
+
+    public McpSecurityConfiguration(McpDelegationProperties delegation, InternalIdentityProperties identity) {
+        this.delegation = delegation;
+        this.identity = identity;
+    }
+
+    @PostConstruct
+    void validateProductionSecurityPolicy() {
+        if (delegation.isEnabled() && !delegation.isMtlsRequired()) {
+            throw new IllegalStateException("MCP delegation requires mTLS when enabled.");
+        }
+        if (identity.isEnabled() && !identity.isMtlsRequired()) {
+            throw new IllegalStateException("Keycloak identity bridge requires mTLS when enabled.");
+        }
+        if (delegation.getAllowedAlgorithms() == null || delegation.getAllowedAlgorithms().isEmpty()
+                || !delegation.getAllowedAlgorithms().stream().allMatch(Set.of("RS256", "ES256")::contains)) {
+            throw new IllegalStateException("MCP delegation algorithms must be a non-empty subset of RS256/ES256.");
+        }
+    }
+
     @Bean
     @ConditionalOnProperty(prefix = "easy-finance.security.mcp-delegation", name = "enabled", havingValue = "true")
     JwtDecoder mcpDelegationJwtDecoder(McpDelegationProperties properties) {
-        if (properties.getJwksUri() == null || properties.getIssuer() == null) throw new IllegalStateException("MCP delegation issuer and jwksUri are required when enabled.");
+        if (properties.getJwksUri() == null || properties.getJwksUri().isBlank() || properties.getIssuer() == null || properties.getIssuer().isBlank()) throw new IllegalStateException("MCP delegation issuer and jwksUri are required when enabled.");
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(properties.getJwksUri()).build();
         OAuth2TokenValidator<Jwt> issuer = JwtValidators.createDefaultWithIssuer(properties.getIssuer());
         decoder.setJwtValidator(token -> issuer.validate(token));
