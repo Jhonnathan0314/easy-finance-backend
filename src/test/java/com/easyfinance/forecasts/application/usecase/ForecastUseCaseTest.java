@@ -74,20 +74,48 @@ class ForecastUseCaseTest {
         when(snapshots.cutoff(1L)).thenReturn(Optional.of(LocalDate.of(2026, 1, 1)));
         when(snapshots.at(eq(1L), any(LocalDate.class))).thenReturn(new LiquiditySnapshotService.Snapshot(LocalDate.of(2026, 12, 13), new BigDecimal("1000"), BigDecimal.ZERO, true, false, 1, 1, List.of(), List.of(), List.of()));
         when(events.eventAggregates(anyLong(), any(LocalDate.class), any(LocalDate.class), any(LocalDate.class), isNull())).thenReturn(List.of(
-                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 13), "INCOME", "INCOME", "OPERATING_INCOME", "OPERATING", true, "C", new BigDecimal("200"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("200"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("200"))));
+                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 12), "INCOME", "INCOME", "OPERATING_INCOME", "OPERATING", true, "C", new BigDecimal("200"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("200"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("200")),
+                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 14), "INCOME", "INCOME", "OPERATING_INCOME", "OPERATING", true, "C", new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100")),
+                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 15), "INCOME", "INCOME", "OPERATING_INCOME", "OPERATING", true, "C", new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100")),
+                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 16), "INCOME", "INCOME", "OPERATING_INCOME", "OPERATING", true, "C", new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100"))));
 
         var view = useCase.forecast(1L, "BASE", 3, null, null, LocalDate.of(2026, 12, 13), null, null, new BigDecimal("100"), BigDecimal.ZERO);
 
         assertThat(view.openingLiquidity().value()).isEqualByComparingTo("1000");
-        assertThat(view.periods().get(0).confirmed().income().value()).isEqualByComparingTo("200");
+        assertThat(view.periods().get(0).confirmed().income().value()).isEqualByComparingTo("300");
         assertThat(view.periods().get(0).estimated().income().value()).isEqualByComparingTo("100");
-        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1500");
+        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1600");
+    }
+
+    @Test
+    void doesNotAddOpeningDayOrHistoricalFlowsToOpeningLiquidity() {
+        when(snapshots.cutoff(1L)).thenReturn(Optional.of(LocalDate.of(2026, 1, 1)));
+        when(snapshots.at(eq(1L), any(LocalDate.class))).thenReturn(new LiquiditySnapshotService.Snapshot(LocalDate.of(2026, 12, 13), new BigDecimal("1000"), BigDecimal.ZERO, true, false, 1, 1, List.of(), List.of(), List.of()));
+        when(events.eventAggregates(anyLong(), any(LocalDate.class), any(LocalDate.class), any(LocalDate.class), isNull())).thenReturn(List.of(
+                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 13), "INCOME", "INCOME", "OPERATING_INCOME", "OPERATING", true, "C", new BigDecimal("200"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("200"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("200")),
+                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 14), "INCOME", "INCOME", "OPERATING_INCOME", "OPERATING", true, "C", new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100")),
+                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 15), "INCOME", "INCOME", "OPERATING_INCOME", "OPERATING", true, "C", new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100")),
+                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 16), "INCOME", "INCOME", "OPERATING_INCOME", "OPERATING", true, "C", new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("100"))));
+
+        var view = useCase.forecast(1L, "BASE", 3, null, null, LocalDate.of(2026, 12, 13), null, null, null, null);
+
+        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1300");
+        assertThat(view.accumulatedDelta().value()).isEqualByComparingTo("300");
+    }
+
+    @Test
+    void usesExplicitScenarioDefaultsAndAllowsOverrides() {
+        var optimistic = useCase.forecast(1L, "OPTIMISTIC", 3, null, null, LocalDate.of(2026, 12, 13), null, null, new BigDecimal("100"), new BigDecimal("40"));
+        assertThat(optimistic.assumptions()).contains("INCOME_FACTOR=1.10", "EXPENSE_FACTOR=0.90");
+
+        var overridden = useCase.forecast(1L, "OPTIMISTIC", 3, null, null, LocalDate.of(2026, 12, 13), new BigDecimal("1.02"), new BigDecimal("0.98"), new BigDecimal("100"), new BigDecimal("40"));
+        assertThat(overridden.assumptions()).contains("INCOME_FACTOR=1.02", "EXPENSE_FACTOR=0.98");
     }
 
     @Test
     void withheldInterestIsEconomicCostButNotCashOutflow() {
         when(events.eventAggregates(anyLong(), any(LocalDate.class), any(LocalDate.class), isNull(), isNull())).thenReturn(List.of(
-                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 13), "DEBT_PAYMENT", "WITHHELD", "FINANCIAL_COST", "NONE", false, "V", new BigDecimal("50"), new BigDecimal("50"), new BigDecimal("50"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO)));
+                new FinancialFlowsRepositoryPort.EventAgg(LocalDate.of(2026, 12, 14), "DEBT_PAYMENT", "WITHHELD", "FINANCIAL_COST", "NONE", false, "V", new BigDecimal("50"), new BigDecimal("50"), new BigDecimal("50"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO)));
 
         var view = useCase.forecast(1L, "BASE", 3, null, null, LocalDate.of(2026, 12, 13), null, null, null, null);
         var confirmed = view.periods().get(0).confirmed();
