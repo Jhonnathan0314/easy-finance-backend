@@ -9,6 +9,8 @@ public final class Category {
 
     private final Long id;
     private final Long accountId;
+    private final Long parentCategoryId;
+    private final String parentCategoryName;
     private final String name;
     private final String normalizedName;
     private final String description;
@@ -20,6 +22,8 @@ public final class Category {
     private Category(
             Long id,
             Long accountId,
+            Long parentCategoryId,
+            String parentCategoryName,
             String name,
             String description,
             CategoryType type,
@@ -29,6 +33,8 @@ public final class Category {
     ) {
         this.id = id;
         this.accountId = requireId(accountId, "ACCOUNT_ID_REQUIRED", "Account id is required.");
+        this.parentCategoryId = parentCategoryId;
+        this.parentCategoryName = parentCategoryName;
         this.name = CatalogText.normalizeName(name, "CATEGORY_NAME_REQUIRED", "CATEGORY_NAME_TOO_LONG");
         this.normalizedName = this.name.toLowerCase(Locale.ROOT);
         this.description = CatalogText.normalizeDescription(description, "CATEGORY_DESCRIPTION_TOO_LONG");
@@ -38,13 +44,19 @@ public final class Category {
         this.updatedAt = updatedAt;
     }
 
+    public static Category create(Long accountId, Long parentCategoryId, String parentCategoryName, String name, String description, CategoryType type) {
+        return new Category(null, accountId, parentCategoryId, parentCategoryName, name, description, type, CatalogStatus.ACTIVE, null, null);
+    }
+
     public static Category create(Long accountId, String name, String description, CategoryType type) {
-        return new Category(null, accountId, name, description, type, CatalogStatus.ACTIVE, null, null);
+        return create(accountId, null, null, name, description, type);
     }
 
     public static Category restore(
             Long id,
             Long accountId,
+            Long parentCategoryId,
+            String parentCategoryName,
             String name,
             String description,
             CategoryType type,
@@ -52,17 +64,21 @@ public final class Category {
             Instant createdAt,
             Instant updatedAt
     ) {
-        return new Category(id, accountId, name, description, type, status, createdAt, updatedAt);
+        return new Category(id, accountId, parentCategoryId, parentCategoryName, name, description, type, status, createdAt, updatedAt);
+    }
+
+    public static Category restore(Long id, Long accountId, String name, String description, CategoryType type, CatalogStatus status, Instant createdAt, Instant updatedAt) {
+        return restore(id, accountId, null, null, name, description, type, status, createdAt, updatedAt);
     }
 
     public Category update(String name, String description) {
         ensureActive();
-        return new Category(id, accountId, name, description, type, status, createdAt, updatedAt);
+        return new Category(id, accountId, parentCategoryId, parentCategoryName, name, description, type, status, createdAt, updatedAt);
     }
 
     public Category deactivate() {
         ensureActive();
-        return new Category(id, accountId, name, description, type, CatalogStatus.INACTIVE, createdAt, updatedAt);
+        return new Category(id, accountId, parentCategoryId, parentCategoryName, name, description, type, CatalogStatus.INACTIVE, createdAt, updatedAt);
     }
 
     public void ensureActive() {
@@ -78,6 +94,14 @@ public final class Category {
     public Long accountId() {
         return accountId;
     }
+
+    public Long parentCategoryId() { return parentCategoryId; }
+
+    public String parentCategoryName() { return parentCategoryName; }
+
+    public int depth() { return parentCategoryId == null ? 0 : 1; }
+
+    public String path() { return parentCategoryName == null ? name : parentCategoryName + " › " + name; }
 
     public String name() {
         return name;

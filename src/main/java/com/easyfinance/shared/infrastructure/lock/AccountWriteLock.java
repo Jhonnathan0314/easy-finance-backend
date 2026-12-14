@@ -21,4 +21,9 @@ public class AccountWriteLock {
         jdbc.query("SELECT id FROM accounts WHERE id = ? FOR SHARE", rs -> {
         }, accountId);
     }
+
+    public void lockWrite(Long accountId) {
+        jdbc.query("SELECT id FROM accounts WHERE id = ? FOR UPDATE", rs -> {
+        }, accountId);
+    }
 }
