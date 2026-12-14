@@ -99,6 +99,22 @@ class AlertRecurrenceIT extends PeriodsITSupport {
     }
 
     @Test
+    void confirmingAlreadyConfirmedOccurrenceWithAnotherKeyReplaysWithoutSecondMovementOrAudit() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        long category = category(fx.accountId(), "INCOME");
+        long financialAccount = jdbc.queryForObject("INSERT INTO financial_accounts(account_id,name,normalized_name,kind,owner_participant_id) VALUES(?,?,?,?,?) RETURNING id", Long.class, fx.accountId(), "Cuenta replay", "cuenta-replay-" + fx.accountId(), "BANK_ACCOUNT", fx.admin());
+        alerts.createRule(fx.accountId(), new AlertUseCase.CreateRule("INCOME", "Replay", new BigDecimal("70"), fx.admin(), category, null, financialAccount, "MONTHLY", "DAY_11", LocalDate.of(2026, 12, 11), null, "ef18-replay-rule-001"));
+        alerts.refresh(fx.accountId());
+        long occurrence = jdbc.queryForObject("SELECT id FROM recurrence_occurrences WHERE account_id=? ORDER BY id LIMIT 1", Long.class, fx.accountId());
+        Long first = alerts.confirm(fx.accountId(), occurrence, "ef18-replay-a");
+        Long replay = alerts.confirm(fx.accountId(), occurrence, "ef18-replay-b");
+        assertThat(replay).isEqualTo(first);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM incomes WHERE account_id=?", Integer.class, fx.accountId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE account_id=? AND event_type='RECURRENCE_CONFIRMED'", Integer.class, fx.accountId())).isEqualTo(1);
+    }
+
+    @Test
     void debtAndReceivableConnectorsRespectEvidenceAndDeduplicateOnRefresh() {
         Fx fx = fixture();
         currentUser.as(fx.admin());

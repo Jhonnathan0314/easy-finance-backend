@@ -50,6 +50,18 @@ public class ForecastUseCase {
     public ForecastViews.ForecastView forecast(long accountId, String scenario, Integer horizon, PeriodType periodType, Integer cycleStartDay, LocalDate asOf,
                                                BigDecimal incomeFactor, BigDecimal expenseFactor, BigDecimal expectedIncome, BigDecimal expectedExpense) {
         ctx.reader(accountId);
+        return forecastInternal(accountId, scenario, horizon, periodType, cycleStartDay, asOf, incomeFactor, expenseFactor, expectedIncome, expectedExpense);
+    }
+
+    /** Read-only internal path used by the alert scheduler; it has no user context and never writes financial data. */
+    @Transactional(readOnly = true)
+    public ForecastViews.ForecastView forecastForSystem(long accountId, String scenario, Integer horizon, PeriodType periodType, Integer cycleStartDay, LocalDate asOf,
+                                                        BigDecimal incomeFactor, BigDecimal expenseFactor, BigDecimal expectedIncome, BigDecimal expectedExpense) {
+        return forecastInternal(accountId, scenario, horizon, periodType, cycleStartDay, asOf, incomeFactor, expenseFactor, expectedIncome, expectedExpense);
+    }
+
+    private ForecastViews.ForecastView forecastInternal(long accountId, String scenario, Integer horizon, PeriodType periodType, Integer cycleStartDay, LocalDate asOf,
+                                                        BigDecimal incomeFactor, BigDecimal expenseFactor, BigDecimal expectedIncome, BigDecimal expectedExpense) {
         LocalDate today = ctx.today();
         LocalDate effectiveAsOf = asOf == null ? today : asOf;
         if (effectiveAsOf.isAfter(today)) throw new BusinessRuleViolationException("FORECAST_ASOF_IN_FUTURE", "asOf cannot be after today.");
@@ -106,12 +118,13 @@ public class ForecastUseCase {
             BigDecimal executed = budget.executed();
             BigDecimal pendingBudget = budget.pending();
             RecurrenceEstimate recurrence = futureRecurrences(accountId, effectiveAsOf, start, end);
-            BigDecimal estimatedIncome = scenarioIncome(manualIncome, sc, hasFuture, inFactor);
-            estimatedIncome = estimatedIncome.add(recurrence.income());
+            BigDecimal explicitIncome = scenarioIncome(manualIncome, sc, hasFuture, inFactor);
+            BigDecimal estimatedIncome = deduplicatePlan(explicitIncome, recurrence.income());
             // Contractual debt installments are already scenario-independent. Only explicit
             // assumptions/planned manual budget are scenario-adjusted, and a manual assumption
             // takes precedence over the same account-level plan to avoid double counting.
-            BigDecimal plannedManualOut = (manualExpense.signum() > 0 ? manualExpense : pendingBudget).add(recurrence.expense());
+            BigDecimal plannedBaseOut = manualExpense.signum() > 0 ? manualExpense : pendingBudget;
+            BigDecimal plannedManualOut = deduplicatePlan(plannedBaseOut, recurrence.expense());
             BigDecimal estimatedPlannedOut = scenarioOut(plannedManualOut, sc, hasFuture, outFactor);
             BigDecimal estimatedOut = estCashOut.add(estimatedPlannedOut);
             BigDecimal estimatedCashIn = estimatedIncome.add(nullableZero(receivables.cashIn));
@@ -139,6 +152,8 @@ public class ForecastUseCase {
             periodWarnings.addAll(debt.warnings);
             periodWarnings.addAll(receivables.warnings);
             if (opening == null) periodWarnings.add("OPENING_LIQUIDITY_UNKNOWN_COR05");
+            if (recurrence.income().signum() > 0 && explicitIncome.signum() > 0) periodWarnings.add("RECURRENCE_INCOME_DEDUPLICATED");
+            if (recurrence.expense().signum() > 0 && plannedBaseOut.signum() > 0) periodWarnings.add("RECURRENCE_EXPENSE_DEDUPLICATED");
             globalWarnings.addAll(periodWarnings);
             Amount close = opening == null ? new Amount(null, "UNKNOWN") : new Amount(opening.add(delta), "ESTIMATED");
             out.add(new ForecastPeriod(p.label().toString(), start, end, c, e, u,
@@ -166,6 +181,11 @@ public class ForecastUseCase {
     }
 
     private static BigDecimal nullableZero(BigDecimal value) { return value == null ? ZERO : value; }
+    private static BigDecimal deduplicatePlan(BigDecimal declared, BigDecimal recurrence) {
+        if (declared == null || declared.signum() == 0) return nullableZero(recurrence);
+        if (recurrence == null || recurrence.signum() == 0) return declared;
+        return declared.max(recurrence);
+    }
     private static BigDecimal sum(BigDecimal left, BigDecimal right) {
         if (left == null) return right;
         if (right == null) return left;

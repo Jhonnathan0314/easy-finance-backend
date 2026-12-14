@@ -38,6 +38,10 @@ public class AlertsController {
 
     @GetMapping("/recurrence-rules")
     public List<AlertViews.RecurrenceRuleView> rules(@PathVariable long accountId) { return useCase.rules(accountId); }
+    @GetMapping("/recurrence-occurrences")
+    public List<AlertViews.OccurrenceView> occurrences(@PathVariable long accountId) { return useCase.occurrences(accountId); }
+    @PostMapping("/recurrence-rules/{ruleId}/{state}")
+    public AlertViews.RecurrenceRuleView changeRuleState(@PathVariable long accountId,@PathVariable long ruleId,@PathVariable String state) { return useCase.changeRuleState(accountId,ruleId,state.toUpperCase()); }
     @PostMapping("/recurrence-rules")
     public ResponseEntity<AlertViews.RecurrenceRuleView> createRule(@PathVariable long accountId,@RequestBody RecurrenceRequest r) {
         IdempotencyOutcomeContext.clear();

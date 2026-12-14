@@ -20,6 +20,8 @@ import com.easyfinance.shared.application.audit.AuditEventPort;
 import com.easyfinance.forecasts.application.usecase.ForecastUseCase;
 import com.easyfinance.forecasts.application.response.ForecastViews;
 import com.easyfinance.periods.domain.PeriodType;
+import com.easyfinance.periods.application.service.PeriodResolutionService;
+import com.easyfinance.periods.domain.ResolvedPeriod;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -42,11 +44,12 @@ public class AlertUseCase {
     private final CreateExpensePort expenses;
     private final CreateIncomePort incomes;
     private final ForecastUseCase forecasts;
+    private final PeriodResolutionService periods;
 
     public AlertUseCase(JdbcTemplate jdbc, LiquidityContext ctx, IdempotencyService idempotency, AuditEventPort audit,
-                        CreateExpensePort expenses, CreateIncomePort incomes, ForecastUseCase forecasts) {
+                        CreateExpensePort expenses, CreateIncomePort incomes, ForecastUseCase forecasts, PeriodResolutionService periods) {
         this.jdbc = jdbc; this.ctx = ctx; this.idempotency = idempotency; this.audit = audit;
-        this.expenses = expenses; this.incomes = incomes; this.forecasts = forecasts;
+        this.expenses = expenses; this.incomes = incomes; this.forecasts = forecasts; this.periods = periods;
     }
 
     public record CreateRule(String kind, String description, BigDecimal amount, Long participantId, Long categoryId,
@@ -59,9 +62,12 @@ public class AlertUseCase {
     public AlertViews.RecurrenceRuleView createRule(long accountId, CreateRule c) {
         var actor = ctx.writer(accountId); long userId = ctx.user().userId(); String key = LiquidityContext.requireKey(c.idempotencyKey());
         validateRule(c); ctx.lockAccountShared(accountId);
+        boolean admin = "ACCOUNT_ADMIN".equals(actor.membership().role().name());
+        if (c.participantId() != null && !Objects.equals(c.participantId(), ctx.user().participantId()) && !admin)
+            throw new com.easyfinance.shared.domain.ForbiddenOperationException("RECURRENCE_NOT_ALLOWED", "Only the owner or an account administrator may create this recurrence.");
+        if (c.participantId() != null && !member(accountId, c.participantId())) throw new BusinessRuleViolationException("RECURRENCE_PARTICIPANT_INVALID", "participantId is not an active account member.");
         var claim = idempotency.claim(accountId, IdempotentOperation.CREATE_RECURRENCE, key, RequestHash.of(c), userId);
         if (claim.replay()) return rule(accountId, claim.resourceId());
-        if (c.participantId() != null && !member(accountId, c.participantId())) throw new BusinessRuleViolationException("RECURRENCE_PARTICIPANT_INVALID", "participantId is not an active account member.");
         long id = jdbc.queryForObject("INSERT INTO recurrence_rules(account_id,participant_id,kind,description,amount,currency,category_id,payment_method_id,financial_account_id,frequency,day_spec,start_on,end_on,idempotency_key,request_hash,created_by,updated_by) VALUES(?,?,?,?,?,'COP',?,?,?,?,?,?,?,?,?,?,?) RETURNING id", Long.class,
                 accountId,c.participantId(),c.kind(),c.description().trim(),c.amount(),c.categoryId(),c.paymentMethodId(),c.financialAccountId(),c.frequency(),c.daySpec(),c.startOn(),c.endOn(),key,RequestHash.of(c),userId,userId);
         idempotency.complete(claim, ResourceType.RECURRENCE, id);
@@ -70,11 +76,11 @@ public class AlertUseCase {
     }
 
     @Transactional(readOnly = true)
-    public List<AlertViews.RecurrenceRuleView> rules(long accountId) { ctx.reader(accountId); return jdbc.query("SELECT id,kind,description,amount,currency,participant_id,category_id,payment_method_id,financial_account_id,frequency,day_spec,start_on,end_on,state,version FROM recurrence_rules WHERE account_id=? ORDER BY id DESC", (rs,n)->new AlertViews.RecurrenceRuleView(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getBigDecimal(4),rs.getString(5),rs.getObject(6,Long.class),rs.getObject(7,Long.class),rs.getObject(8,Long.class),rs.getObject(9,Long.class),rs.getString(10),rs.getString(11),rs.getObject(12,LocalDate.class),rs.getObject(13,LocalDate.class),rs.getString(14),rs.getLong(15)), accountId); }
+    public List<AlertViews.RecurrenceRuleView> rules(long accountId) { var actor=ctx.reader(accountId); boolean admin="ACCOUNT_ADMIN".equals(actor.membership().role().name()); return jdbc.query("SELECT id,kind,description,amount,currency,participant_id,category_id,payment_method_id,financial_account_id,frequency,day_spec,start_on,end_on,state,version FROM recurrence_rules WHERE account_id=? AND (participant_id IS NULL OR participant_id=? OR ?=TRUE) ORDER BY id DESC", (rs,n)->new AlertViews.RecurrenceRuleView(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getBigDecimal(4),rs.getString(5),rs.getObject(6,Long.class),rs.getObject(7,Long.class),rs.getObject(8,Long.class),rs.getObject(9,Long.class),rs.getString(10),rs.getString(11),rs.getObject(12,LocalDate.class),rs.getObject(13,LocalDate.class),rs.getString(14),rs.getLong(15)), accountId,ctx.user().participantId(),admin); }
 
     @Transactional
     public List<AlertViews.AlertView> refresh(long accountId) {
-        ctx.writer(accountId); ctx.lockAccountShared(accountId); List<AlertViews.AlertView> result = refreshInternal(accountId); result.addAll(refreshFinancialConnectors(accountId)); result.addAll(refreshForecastAlerts(accountId));
+        ctx.reader(accountId); ctx.lockAccountShared(accountId); List<AlertViews.AlertView> result = refreshInternal(accountId); result.addAll(refreshFinancialConnectors(accountId)); result.addAll(refreshForecastAlerts(accountId));
         ctx.audit("ALERTS_REFRESHED", "ACCOUNT", accountId, accountId, java.util.Map.of("generated", result.size()), null, java.util.Map.of("generated", result.size()));
         return result;
     }
@@ -85,7 +91,7 @@ public class AlertUseCase {
     public void scheduledRefresh() {
         Boolean locked = jdbc.queryForObject("SELECT pg_try_advisory_lock(?)", Boolean.class, 180018L);
         if (!Boolean.TRUE.equals(locked)) return;
-        try { jdbc.query("SELECT id FROM accounts WHERE status='ACTIVE' ORDER BY id", (rs,n) -> rs.getLong(1)).forEach(accountId -> { refreshInternal(accountId); refreshFinancialConnectors(accountId); }); }
+        try { jdbc.query("SELECT id FROM accounts WHERE status='ACTIVE' ORDER BY id", (rs,n) -> rs.getLong(1)).forEach(accountId -> { refreshInternal(accountId); refreshFinancialConnectors(accountId); refreshForecastAlerts(accountId); }); }
         finally { jdbc.queryForObject("SELECT pg_advisory_unlock(?)", Boolean.class, 180018L); }
     }
 
@@ -98,13 +104,34 @@ public class AlertUseCase {
     }
 
     @Transactional
-    public void changeAlert(long accountId,long alertId,String action) { ctx.writer(accountId); ctx.lockAccountShared(accountId); if(!List.of("READ","DISMISSED","RESOLVED").contains(action)) throw new BusinessRuleViolationException("ALERT_STATE_INVALID","Unsupported alert state."); int changed=jdbc.update("UPDATE financial_alert_recipients SET state=?,read_at=CASE WHEN ?='READ' THEN NOW() ELSE read_at END,dismissed_at=CASE WHEN ?='DISMISSED' THEN NOW() ELSE dismissed_at END WHERE account_id=? AND alert_id=? AND participant_id=?",action,action,action,accountId,alertId,ctx.user().participantId()); if(changed!=1) throw new NotFoundException("ALERT_NOT_FOUND","Alert was not found."); ctx.audit("ALERT_"+action,"ALERT",alertId,accountId,java.util.Map.of("state",action),null,java.util.Map.of("state",action)); }
+    public void changeAlert(long accountId,long alertId,String action) { ctx.writer(accountId); ctx.lockAccountShared(accountId); if(!List.of("READ","DISMISSED","RESOLVED","SNOOZED").contains(action)) throw new BusinessRuleViolationException("ALERT_STATE_INVALID","Unsupported alert state."); int changed=jdbc.update("UPDATE financial_alert_recipients SET state=?,read_at=CASE WHEN ?='READ' THEN NOW() ELSE read_at END,dismissed_at=CASE WHEN ?='DISMISSED' THEN NOW() ELSE dismissed_at END,snoozed_until=CASE WHEN ?='SNOOZED' THEN CURRENT_DATE+7 ELSE NULL END WHERE account_id=? AND alert_id=? AND participant_id=?",action,action,action,action,accountId,alertId,ctx.user().participantId()); if(changed!=1) throw new NotFoundException("ALERT_NOT_FOUND","Alert was not found."); ctx.audit("ALERT_"+action,"ALERT",alertId,accountId,java.util.Map.of("state",action),null,java.util.Map.of("state",action)); }
+
+    @Transactional(readOnly = true)
+    public List<AlertViews.OccurrenceView> occurrences(long accountId) {
+        var actor=ctx.reader(accountId); boolean admin="ACCOUNT_ADMIN".equals(actor.membership().role().name());
+        return jdbc.query("SELECT o.id,o.rule_id,o.occurrence_key,o.scheduled_on,o.amount,o.state,o.linked_record_id FROM recurrence_occurrences o JOIN recurrence_rules r ON r.account_id=o.account_id AND r.id=o.rule_id WHERE o.account_id=? AND (r.participant_id IS NULL OR r.participant_id=? OR ?=TRUE) ORDER BY o.scheduled_on DESC,o.id DESC LIMIT 200",(rs,n)->new AlertViews.OccurrenceView(rs.getLong(1),rs.getLong(2),rs.getString(3),rs.getObject(4,LocalDate.class),rs.getBigDecimal(5),rs.getString(6),rs.getObject(7,Long.class)),accountId,ctx.user().participantId(),admin);
+    }
+
+    @Transactional
+    public AlertViews.RecurrenceRuleView changeRuleState(long accountId,long ruleId,String state) {
+        var actor=ctx.writer(accountId); boolean admin="ACCOUNT_ADMIN".equals(actor.membership().role().name()); ctx.lockAccountShared(accountId);
+        Long owner=jdbc.query("SELECT participant_id FROM recurrence_rules WHERE account_id=? AND id=? FOR UPDATE",(rs,n)->rs.getObject(1,Long.class),accountId,ruleId).stream().findFirst().orElseThrow(()->new NotFoundException("RECURRENCE_NOT_FOUND","Recurrence rule was not found."));
+        if(owner!=null&&!Objects.equals(owner,ctx.user().participantId())&&!admin) throw new com.easyfinance.shared.domain.ForbiddenOperationException("RECURRENCE_NOT_ALLOWED","Only the owner or an account administrator may change this recurrence.");
+        if(!List.of("ACTIVE","PAUSED","CLOSED").contains(state)) throw new BusinessRuleViolationException("RECURRENCE_STATE_INVALID","Unsupported recurrence state.");
+        jdbc.update("UPDATE recurrence_rules SET state=?,version=version+1,updated_by=?,updated_at=NOW() WHERE account_id=? AND id=?",state,ctx.user().userId(),accountId,ruleId);
+        ctx.audit("RECURRENCE_"+state,"RECURRENCE",ruleId,accountId,java.util.Map.of("state",state),null,java.util.Map.of("state",state)); return rule(accountId,ruleId);
+    }
 
     @Transactional
     public Long confirm(long accountId,long occurrenceId,String idempotencyKey) {
         var actor=ctx.writer(accountId); long participantId=ctx.user().participantId(); String key=LiquidityContext.requireKey(idempotencyKey); ctx.lockAccountShared(accountId);
         var row=jdbc.query("SELECT o.id,o.rule_id,o.scheduled_on,o.amount,o.state,r.kind,r.description,r.participant_id,r.category_id,r.payment_method_id,r.financial_account_id FROM recurrence_occurrences o JOIN recurrence_rules r ON r.account_id=o.account_id AND r.id=o.rule_id WHERE o.account_id=? AND o.id=? FOR UPDATE",(rs,n)->new Object[]{rs.getLong(1),rs.getLong(2),rs.getObject(3,LocalDate.class),rs.getBigDecimal(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getObject(8,Long.class),rs.getObject(9,Long.class),rs.getObject(10,Long.class),rs.getObject(11,Long.class)},accountId,occurrenceId).stream().findFirst().orElseThrow(()->new NotFoundException("OCCURRENCE_NOT_FOUND","Occurrence was not found."));
         String kind=(String)row[5]; Long participant=(Long)row[7]; boolean admin="ACCOUNT_ADMIN".equals(actor.membership().role().name()); if(participant!=null&&!Objects.equals(participant,participantId)&&!admin) throw new com.easyfinance.shared.domain.ForbiddenOperationException("RECURRENCE_NOT_ALLOWED","The recurrence belongs to another participant.");
+        if ("CONFIRMED_EXTERNALLY".equals(row[4])) {
+            Long linked = (Long) jdbc.queryForObject("SELECT linked_record_id FROM recurrence_occurrences WHERE account_id=? AND id=?", Long.class, accountId, occurrenceId);
+            if (linked == null) throw new BusinessRuleViolationException("OCCURRENCE_LINK_INVALID", "The confirmed occurrence has no linked movement.");
+            return linked;
+        }
         if("SKIPPED".equals(row[4])||"CANCELLED".equals(row[4])) throw new BusinessRuleViolationException("OCCURRENCE_NOT_ACTIVE","The occurrence is not available for confirmation.");
         try { RequestIdempotencyContext.set(key); Long id; if("INCOME".equals(kind)) id=incomes.createIncome(new CreateIncomeCommand(accountId,participant==null?participantId:participant,(Long)row[8],(String)row[6],com.easyfinance.shared.domain.Money.cop((BigDecimal)row[3]),(LocalDate)row[2],(Long)row[10])).id(); else id=expenses.createExpense(new CreateExpenseCommand(accountId,participant==null?participantId:participant,(Long)row[8],(Long)row[9],(String)row[6],com.easyfinance.shared.domain.Money.cop((BigDecimal)row[3]),(LocalDate)row[2],ExpensePaymentState.PENDING)).id(); jdbc.update("UPDATE recurrence_occurrences SET state='CONFIRMED_EXTERNALLY',linked_record_type=?,linked_record_id=?,updated_at=NOW() WHERE account_id=? AND id=?",kind,id,accountId,occurrenceId); ctx.audit("RECURRENCE_CONFIRMED","OCCURRENCE",occurrenceId,accountId,java.util.Map.of("movementId",id,"kind",kind),java.util.Map.of("state",row[4]),java.util.Map.of("state","CONFIRMED_EXTERNALLY")); return id; } finally { RequestIdempotencyContext.clear(); }
     }
@@ -118,17 +145,18 @@ public class AlertUseCase {
         LocalDate today = LocalDate.now(ZONE); List<AlertViews.AlertView> out = new ArrayList<>();
         jdbc.queryForList("SELECT id,participant_id,kind,description,amount,frequency,start_on,end_on FROM recurrence_rules WHERE account_id=? AND \"state\"='ACTIVE'", accountId).forEach(row -> {
             long rule = ((Number) row.get("id")).longValue(); Long owner = (Long) row.get("participant_id"); String kind = (String) row.get("kind"); String desc = (String) row.get("description"); String freq = (String) row.get("frequency"); BigDecimal amount = (BigDecimal) row.get("amount"); LocalDate from = ((java.sql.Date) row.get("start_on")).toLocalDate(); java.sql.Date endSql = (java.sql.Date) row.get("end_on"); LocalDate end = endSql == null ? null : endSql.toLocalDate();
-            for (LocalDate d = from; !d.isAfter(today.plusDays(90)) && (end == null || !d.isAfter(end)); d = next(d, freq)) {
+            String daySpec = (String) row.get("day_spec");
+            for (LocalDate d : occurrenceDates(accountId, from, today.plusDays(90), end, freq, daySpec)) {
                 String key = d.toString(); long occ = jdbc.queryForObject("INSERT INTO recurrence_occurrences(account_id,rule_id,occurrence_key,scheduled_on,amount,source_hash) VALUES(?,?,?,?,?,?) ON CONFLICT(account_id,rule_id,occurrence_key) DO UPDATE SET amount=EXCLUDED.amount RETURNING id", Long.class, accountId, rule, key, d, amount, RequestHash.of(List.of(rule,key,amount)));
                 long aid = jdbc.queryForObject("INSERT INTO financial_alerts(account_id,kind,source_type,source_id,occurrence_key,severity,basis,title,details,dedup_key,content_hash) VALUES(?,?,?,?,?,'INFO','ESTIMATED',?,?,?,?) ON CONFLICT(account_id,dedup_key) DO UPDATE SET details=EXCLUDED.details RETURNING id", Long.class, accountId, "RECURRING_"+kind, "RECURRENCE", occ, key, "INCOME".equals(kind) ? "Ingreso previsto" : "Gasto previsto", desc, "RECURRENCE:"+rule+":"+key, RequestHash.of(List.of(rule,key,desc)));
-                jdbc.update("INSERT INTO financial_alert_recipients(alert_id,account_id,participant_id) SELECT ?,account_id,participant_id FROM account_participants WHERE account_id=? AND status='ACTIVE' AND (?::bigint IS NULL OR participant_id=?) ON CONFLICT DO NOTHING", aid, accountId, owner, owner); out.add(alertById(accountId, aid));
+                addRecipients(aid, accountId, owner); out.add(alertById(accountId, aid));
             }
         }); return out;
     }
     private List<AlertViews.AlertView> refreshForecastAlerts(long accountId) {
         List<AlertViews.AlertView> out = new ArrayList<>();
         try {
-            ForecastViews.ForecastView forecast = forecasts.forecast(accountId, "BASE", 3, PeriodType.FINANCIAL_CYCLE, null, null, null, null, null, null);
+            ForecastViews.ForecastView forecast = forecasts.forecastForSystem(accountId, "BASE", 3, PeriodType.FINANCIAL_CYCLE, null, null, null, null, null, null);
             for (ForecastViews.ForecastPeriod period : forecast.periods()) {
                 BigDecimal deficit = period.estimated().liquidityDeficit().value();
                 if (deficit == null || deficit.signum() <= 0) continue;
@@ -147,6 +175,7 @@ public class AlertUseCase {
         int days = jdbc.queryForList("SELECT COALESCE(MIN(due_days_before),3) AS days FROM alert_preferences WHERE account_id=? AND enabled", accountId).stream().findFirst().map(r -> ((Number) r.get("days")).intValue()).orElse(3);
         jdbc.query("SELECT id,participant_id,name,remaining_amount,end_date FROM debts WHERE account_id=? AND state='ACTIVE' AND remaining_amount>0 AND end_date IS NOT NULL AND end_date BETWEEN CURRENT_DATE AND CURRENT_DATE + (? * INTERVAL '1 day')", (rs,n) -> { out.add(upsertConnectorAlert(accountId,"DEBT_DUE","DEBT",rs.getLong("id"),rs.getObject("end_date",LocalDate.class),"WARNING","CONFIRMED","Vencimiento de deuda",rs.getString("name")+" · saldo pendiente "+rs.getBigDecimal("remaining_amount")+" COP","DEBT:"+rs.getLong("id")+":"+rs.getObject("end_date",LocalDate.class),List.of(rs.getLong("id"),rs.getBigDecimal("remaining_amount")),rs.getObject("participant_id",Long.class))); return null; }, accountId, days);
         jdbc.query("SELECT id,financial_account_id,due_date,COALESCE(payment_total,statement_total) AS amount,minimum_payment FROM card_statements WHERE account_id=? AND status='ACTIVE' AND due_date IS NOT NULL AND due_date BETWEEN CURRENT_DATE AND CURRENT_DATE + (? * INTERVAL '1 day')", (rs,n) -> { BigDecimal amount=rs.getBigDecimal("amount"); String basis=amount==null?"UNKNOWN":"CONFIRMED"; out.add(upsertConnectorAlert(accountId,"CARD_DUE","CARD_STATEMENT",rs.getLong("id"),rs.getObject("due_date",LocalDate.class),"WARNING",basis,"Vencimiento de tarjeta","Pago declarado de tarjeta"+(amount==null?" con importe desconocido":" por "+amount+" COP"),"CARD:"+rs.getLong("id")+":"+rs.getObject("due_date",LocalDate.class),List.of(rs.getLong("id"),amount),null)); return null; }, accountId, days);
+        jdbc.query("SELECT id,financial_account_id,cut_date FROM card_statements WHERE account_id=? AND status='ACTIVE' AND cut_date BETWEEN CURRENT_DATE AND CURRENT_DATE + (? * INTERVAL '1 day')", (rs,n) -> { LocalDate cut=rs.getObject("cut_date",LocalDate.class); out.add(upsertConnectorAlert(accountId,"CARD_CUT","CARD_STATEMENT",rs.getLong("id"),cut,"INFO","CONFIRMED","Corte de tarjeta","Se acerca el corte de la tarjeta","CARD_CUT:"+rs.getLong("id")+":"+cut,List.of(rs.getLong("id"),cut),null)); return null; }, accountId, days);
         jdbc.query("SELECT id,owner_participant_id,name,principal_outstanding FROM receivables WHERE account_id=? AND state='ACTIVE' AND principal_outstanding>0", (rs,n) -> { out.add(upsertConnectorAlert(accountId,"RECEIVABLE_OUTSTANDING","RECEIVABLE",rs.getLong("id"),null,"INFO","UNKNOWN","Cuenta por cobrar pendiente",rs.getString("name")+" · capital pendiente "+rs.getBigDecimal("principal_outstanding")+" COP; fecha de cobro no conocida","RECEIVABLE:"+rs.getLong("id")+":OUTSTANDING",List.of(rs.getLong("id"),rs.getBigDecimal("principal_outstanding")),rs.getLong("owner_participant_id"))); return null; }, accountId);
         BigDecimal threshold = jdbc.queryForList("SELECT COALESCE(MAX(budget_threshold_percent),100) AS threshold FROM alert_preferences WHERE account_id=? AND enabled", accountId).stream().findFirst().map(r -> (BigDecimal) r.get("threshold")).orElse(new BigDecimal("100"));
         jdbc.query("SELECT sb.id,sb.name,sb.planned_amount,sb.spent_amount,b.year,b.month FROM sub_budgets sb JOIN budgets b ON b.account_id=sb.account_id AND b.id=sb.budget_id WHERE sb.account_id=? AND sb.status='ACTIVE' AND b.status='ACTIVE' AND b.year=EXTRACT(YEAR FROM CURRENT_DATE)::int AND b.month=EXTRACT(MONTH FROM CURRENT_DATE)::int AND sb.planned_amount>0 AND sb.spent_amount>=sb.planned_amount*(?/100)", (rs,n) -> { String key="BUDGET:"+rs.getLong("id")+":"+rs.getInt("year")+":"+rs.getInt("month"); out.add(upsertConnectorAlert(accountId,"BUDGET_THRESHOLD","BUDGET",rs.getLong("id"),null,"WARNING","CONFIRMED","Umbral presupuestario alcanzado",rs.getString("name")+" · ejecutado "+rs.getBigDecimal("spent_amount")+" de "+rs.getBigDecimal("planned_amount")+" COP",key,List.of(rs.getLong("id"),rs.getBigDecimal("spent_amount"),threshold),null)); return null; }, accountId, threshold);
@@ -161,7 +190,17 @@ public class AlertUseCase {
         jdbc.update("INSERT INTO financial_alert_recipients(alert_id,account_id,participant_id) SELECT ?,account_id,participant_id FROM account_participants WHERE account_id=? AND status='ACTIVE' AND (?::bigint IS NULL OR participant_id=?) ON CONFLICT DO NOTHING",id,accountId,owner,owner);
         return alertById(accountId,id);
     }
+    private List<LocalDate> occurrenceDates(long accountId, LocalDate from, LocalDate horizon, LocalDate end, String frequency, String daySpec) {
+        List<LocalDate> dates=new ArrayList<>(); LocalDate limit=end==null?horizon:end.isBefore(horizon)?end:horizon;
+        if ("CYCLE".equals(frequency)) {
+            var resolver=periods.operative(accountId); for (ResolvedPeriod p:resolver.covering(from,limit)) { LocalDate d=daySpecValue(p,daySpec); if(!d.isBefore(from)&&!d.isAfter(limit)) dates.add(d); } return dates;
+        }
+        LocalDate d=from; while(!d.isAfter(limit)){ LocalDate adjusted=daySpecValue(d,daySpec); if(!adjusted.isBefore(from)&&!adjusted.isAfter(limit)) dates.add(adjusted); d=next(d,frequency); } return dates.stream().distinct().toList();
+    }
+    private LocalDate daySpecValue(ResolvedPeriod p,String spec){ if("CYCLE_END".equalsIgnoreCase(spec)||"END".equalsIgnoreCase(spec)) return p.end(); if("CYCLE_START".equalsIgnoreCase(spec)||"START".equalsIgnoreCase(spec)) return p.start(); return daySpecValue(p.start(),spec); }
+    private LocalDate daySpecValue(LocalDate basis,String spec){ try { if(spec!=null&&spec.toUpperCase().startsWith("DAY_")){ int day=Integer.parseInt(spec.substring(4)); return basis.withDayOfMonth(Math.min(day,basis.lengthOfMonth())); } } catch(NumberFormatException ignored){} return basis; }
     private LocalDate next(LocalDate d,String f){return switch(f){case"WEEKLY"->d.plusWeeks(1);case"BIWEEKLY"->d.plusWeeks(2);case"QUARTERLY"->d.plusMonths(3);case"YEARLY"->d.plusYears(1);default->d.plusMonths(1);};}
+    private void addRecipients(long alertId,long accountId,Long owner){ jdbc.update("INSERT INTO financial_alert_recipients(alert_id,account_id,participant_id) SELECT ?,ap.account_id,ap.participant_id FROM account_participants ap LEFT JOIN alert_preferences pref ON pref.account_id=ap.account_id AND pref.participant_id=ap.participant_id WHERE ap.account_id=? AND ap.status='ACTIVE' AND COALESCE(pref.enabled,TRUE) AND (?::bigint IS NULL OR ap.participant_id=? OR ap.role='ACCOUNT_ADMIN') ON CONFLICT DO NOTHING",alertId,accountId,owner,owner); }
     private AlertViews.AlertView alertById(long accountId,long id){return jdbc.query("SELECT a.id,a.kind,a.source_type,a.source_id,a.severity,a.basis,a.title,a.details,a.due_at,r.state,r.participant_id,a.dedup_key FROM financial_alerts a JOIN financial_alert_recipients r ON r.alert_id=a.id WHERE a.account_id=? AND a.id=? ORDER BY r.participant_id LIMIT 1",(rs,n)->new AlertViews.AlertView(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getObject(4,Long.class),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getTimestamp(9)==null?null:rs.getTimestamp(9).toInstant(),rs.getString(10),rs.getLong(11),rs.getString(12)),accountId,id).stream().findFirst().orElseThrow();}
     private AlertViews.RecurrenceRuleView rule(long accountId,long id){return jdbc.query("SELECT id,kind,description,amount,currency,participant_id,category_id,payment_method_id,financial_account_id,frequency,day_spec,start_on,end_on,state,version FROM recurrence_rules WHERE account_id=? AND id=?",(rs,n)->new AlertViews.RecurrenceRuleView(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getBigDecimal(4),rs.getString(5),rs.getObject(6,Long.class),rs.getObject(7,Long.class),rs.getObject(8,Long.class),rs.getObject(9,Long.class),rs.getString(10),rs.getString(11),rs.getObject(12,LocalDate.class),rs.getObject(13,LocalDate.class),rs.getString(14),rs.getLong(15)),accountId,id).stream().findFirst().orElseThrow(()->new NotFoundException("RECURRENCE_NOT_FOUND","Recurrence rule was not found."));}
     private boolean member(long a,long p){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM account_participants WHERE account_id=? AND participant_id=? AND status='ACTIVE')",Boolean.class,a,p));}
