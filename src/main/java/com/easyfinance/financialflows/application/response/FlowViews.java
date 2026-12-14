@@ -2,6 +2,7 @@ package com.easyfinance.financialflows.application.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.easyfinance.liquidity.application.response.LiquidityViews.Warning;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -77,6 +78,7 @@ public final class FlowViews {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
+    @Schema(name = "FinancialFlowPeriodInfo")
     public record PeriodInfo(String label, LocalDate start, LocalDate end) {
     }
 
