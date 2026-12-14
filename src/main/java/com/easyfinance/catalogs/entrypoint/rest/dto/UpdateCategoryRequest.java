@@ -20,6 +20,10 @@ public class UpdateCategoryRequest {
         this.parentCategoryId = parentCategoryId;
     }
 
+    public void setName(String name) { this.name = name; }
+    public void setDescription(String description) { this.description = description; }
+    public void setType(CategoryTypeDto type) { this.type = type; }
+
     public Long parentCategoryId() { return parentCategoryId; }
     public boolean parentCategoryIdSpecified() { return parentCategoryIdSpecified; }
     public String name() { return name; }
