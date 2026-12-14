@@ -72,6 +72,33 @@ class AlertRecurrenceIT extends PeriodsITSupport {
     }
 
     @Test
+    void refreshReturnsOnlyAlertsVisibleToTheCurrentParticipant() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        alerts.createRule(fx.accountId(), new AlertUseCase.CreateRule("INCOME", "Privada", new BigDecimal("40"), fx.admin(), null, null, null, "MONTHLY", "DAY_15", LocalDate.of(2026, 12, 15), null, "ef18-private-refresh"));
+        assertThat(alerts.refresh(fx.accountId())).isNotEmpty();
+        currentUser.as(fx.member());
+        assertThat(alerts.refresh(fx.accountId())).isEmpty();
+        assertThat(alerts.alerts(fx.accountId(), null, 0, 25).items()).isEmpty();
+    }
+
+    @Test
+    void recurrenceWithMatchingCategoryParticipantAndPeriodIsCoveredOnceByEffectiveBudget() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        long expenseCategory = category(fx.accountId(), "EXPENSE");
+        long budget = jdbc.queryForObject("INSERT INTO budgets(account_id,year,month,name,status,period_type,period_start,period_end) VALUES(?,?,?,?,?,?,?,?) RETURNING id", Long.class,
+                fx.accountId(), 2026, 12, "Presupuesto recurrente", "ACTIVE", "CALENDAR_MONTH", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
+        jdbc.update("INSERT INTO sub_budgets(account_id,budget_id,category_id,name,planned_amount,spent_amount,status,source_type,participant_id,category_scope) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                fx.accountId(), budget, expenseCategory, "Línea recurrente", new BigDecimal("100"), BigDecimal.ZERO, "ACTIVE", "MANUAL", fx.admin(), "EXACT");
+        alerts.createRule(fx.accountId(), new AlertUseCase.CreateRule("EXPENSE", "Gasto presupuestado", new BigDecimal("100"), fx.admin(), expenseCategory, null, null, "MONTHLY", "DAY_15", LocalDate.of(2026, 12, 15), null, "ef18-budget-match"));
+        alerts.refresh(fx.accountId());
+        var period = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.CALENDAR_MONTH, null, LocalDate.of(2026, 12, 10), null, null, null, null).periods().getFirst();
+        assertThat(period.estimated().consumption().value()).isEqualByComparingTo("100");
+        assertThat(period.warnings()).contains("RECURRENCE_BUDGET_SOURCE_DEDUPLICATED");
+    }
+
+    @Test
     void confirmedRecurrenceIsAtomicAndLeavesForecastWithoutThePendingOccurrence() {
         Fx fx = fixture();
         currentUser.as(fx.admin());
