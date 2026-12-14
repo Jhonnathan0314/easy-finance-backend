@@ -128,12 +128,15 @@ class ForecastUseCaseTest {
     void keepsBudgetPlanAndProjectCommitmentSeparateAndNeverWrites() {
         when(jdbc.queryForObject(contains("project_commitments"), eq(BigDecimal.class), any(Object[].class))).thenReturn(new BigDecimal("80"));
         when(jdbc.queryForObject(contains("sub_budgets"), eq(BigDecimal.class), any(Object[].class))).thenReturn(new BigDecimal("100"));
+        when(jdbc.queryForObject(contains("GREATEST(sb.planned_amount"), eq(BigDecimal.class), any(Object[].class))).thenReturn(new BigDecimal("20"));
 
         var view = useCase.forecast(1L, "BASE", 3, null, null, LocalDate.of(2026, 12, 13), null, null, null, null);
         var estimated = view.periods().get(0).estimated();
         assertThat(estimated.committed().value()).isEqualByComparingTo("80");
         assertThat(estimated.budgetPlanned().value()).isEqualByComparingTo("100");
-        assertThat(estimated.cashOut().value()).isEqualByComparingTo("0");
+        assertThat(estimated.pendingBudget().value()).isEqualByComparingTo("20");
+        assertThat(estimated.cashOut().value()).isEqualByComparingTo("20");
+        assertThat(estimated.consumption().value()).isEqualByComparingTo("20");
         verify(context, never()).writer(anyLong());
     }
 

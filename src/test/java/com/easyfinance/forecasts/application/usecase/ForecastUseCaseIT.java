@@ -72,11 +72,13 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         assertThat(estimated.budgetPlanned().value()).isEqualByComparingTo("100");
         assertThat(estimated.executed().value()).isEqualByComparingTo("20");
         assertThat(estimated.committed().value()).isEqualByComparingTo("30");
-        assertThat(estimated.pendingBudget().value()).isEqualByComparingTo("50");
+        assertThat(estimated.pendingBudget().value()).isEqualByComparingTo("80");
         assertThat(estimated.income().value()).isEqualByComparingTo("100");
         assertThat(estimated.cashIn().value()).isEqualByComparingTo("100");
-        assertThat(view.accumulatedDelta().value()).isEqualByComparingTo("300");
-        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1300");
+        assertThat(estimated.cashOut().value()).isEqualByComparingTo("80");
+        assertThat(estimated.consumption().value()).isEqualByComparingTo("80");
+        assertThat(view.accumulatedDelta().value()).isEqualByComparingTo("220");
+        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1220");
     }
 
     @Test
@@ -113,7 +115,7 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         jdbc.update("INSERT INTO debt_payments (account_id,debt_id,participant_id,payment_type,amount,capital_amount,interest_amount,currency,payment_date,status,cashflow_treatment) VALUES (?,?,?,'INSTALLMENT',11,10,1,'COP',?,'ACTIVE','ALREADY_WITHHELD')",
                 fx.accountId(), withheldDebt, fx.admin(), LocalDate.of(2026, 12, 9));
         jdbc.queryForObject("INSERT INTO debts (account_id,participant_id,source_type,name,total_amount,remaining_amount,scheduled_total_amount,installment_count,installment_amount,start_date,state) VALUES (?,?,'MANUAL',?,?,?,?,?,?,?,'ACTIVE') RETURNING id",
-                Long.class, fx.accountId(), fx.admin(), "Partially paid", new BigDecimal("100"), new BigDecimal("50"), new BigDecimal("100"), 3, new BigDecimal("100"), LocalDate.of(2026, 12, 1));
+                Long.class, fx.accountId(), fx.admin(), "Partially paid", new BigDecimal("100"), new BigDecimal("50"), new BigDecimal("100"), 2, new BigDecimal("100"), LocalDate.of(2026, 12, 1));
 
         var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.CALENDAR_MONTH, null,
                 LocalDate.of(2026, 12, 10), null, null, null, null);
@@ -122,8 +124,29 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         BigDecimal unknownCashOut = view.periods().stream().map(p -> p.unknown().cashOut().value()).filter(v -> v != null).reduce(BigDecimal.ZERO, BigDecimal::add);
 
         assertThat(interest).isEqualByComparingTo("20"); // January and February only; no synthetic 120-month maturity.
-        assertThat(cashOut).isEqualByComparingTo("50"); // withheld interest has no cash outflow; standard debt is capped at its balance.
-        assertThat(unknownCashOut).isEqualByComparingTo("50");
+        assertThat(cashOut).isEqualByComparingTo("100"); // withheld interest has no cash outflow; standard fee remains contractual.
+        assertThat(unknownCashOut).isEqualByComparingTo("100");
+        assertThat(view.completeness()).isEqualTo("PARTIAL");
+    }
+
+    @Test
+    void unknownReceivableCompositionDoesNotCreateAccumulatedCashOrOperatingIncome() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        opening(fx, new BigDecimal("1000"));
+        long counterparty = jdbc.queryForObject("INSERT INTO counterparties (account_id,name,normalized_name) VALUES (?,?,?) RETURNING id",
+                Long.class, fx.accountId(), "Unknown forecast counterparty", "unknown-forecast-counterparty-" + System.nanoTime());
+        jdbc.queryForObject("INSERT INTO receivables (account_id,counterparty_id,owner_participant_id,name,state,opening_principal,principal_outstanding) VALUES (?,?,?,?,'ACTIVE',?,?) RETURNING id",
+                Long.class, fx.accountId(), counterparty, fx.admin(), "Unknown schedule", new BigDecimal("100"), new BigDecimal("100"));
+
+        var view = forecasts.forecast(fx.accountId(), "CONSERVATIVE", 3, PeriodType.CALENDAR_MONTH, null,
+                LocalDate.of(2026, 12, 10), null, new BigDecimal("2"), null, null);
+        BigDecimal estimatedCashIn = view.periods().stream().map(p -> p.estimated().cashIn().value()).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal unknownCashIn = view.periods().stream().map(p -> p.unknown().cashIn().value()).filter(v -> v != null).reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        assertThat(estimatedCashIn).isEqualByComparingTo("0");
+        assertThat(unknownCashIn).isEqualByComparingTo("100");
+        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1000");
         assertThat(view.completeness()).isEqualTo("PARTIAL");
     }
 
