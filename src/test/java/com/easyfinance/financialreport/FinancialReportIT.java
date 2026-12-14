@@ -72,19 +72,32 @@ class FinancialReportIT extends PeriodsITSupport {
         currentUser.as(fx.admin());
         long category = category(fx.accountId(), "EXPENSE");
         long paymentMethod = paymentMethod(fx.accountId());
-        expense(fx.accountId(), category, paymentMethod, fx.admin(), 40, "2026-12-05");
-        long budget = jdbc.queryForObject("INSERT INTO budgets(account_id,year,month,name,status,period_type,period_start,period_end) VALUES(?,?,?,?,?,?,?,?) RETURNING id", Long.class,
-                fx.accountId(), 2026, 12, "EF19 budget", "ACTIVE", "CALENDAR_MONTH", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
+        expense(fx.accountId(), category, paymentMethod, fx.admin(), 40, "2026-11-05");
+        expense(fx.accountId(), category, paymentMethod, fx.admin(), 7, "2026-12-05");
+        long november = jdbc.queryForObject("INSERT INTO budgets(account_id,year,month,name,status,period_type,period_start,period_end) VALUES(?,?,?,?,?,?,?,?) RETURNING id", Long.class,
+                fx.accountId(), 2026, 11, "EF19 November budget", "ACTIVE", "CALENDAR_MONTH", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30));
+        long december = jdbc.queryForObject("INSERT INTO budgets(account_id,year,month,name,status,period_type,period_start,period_end) VALUES(?,?,?,?,?,?,?,?) RETURNING id", Long.class,
+                fx.accountId(), 2026, 12, "EF19 December budget", "ACTIVE", "CALENDAR_MONTH", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
         jdbc.update("INSERT INTO sub_budgets(account_id,budget_id,category_id,name,planned_amount,spent_amount,status,source_type,participant_id,category_scope) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                fx.accountId(), budget, category, "EF19 line", new java.math.BigDecimal("100"), java.math.BigDecimal.ZERO, "ACTIVE", "MANUAL", fx.admin(), "EXACT");
+                fx.accountId(), november, category, "EF19 November line", new java.math.BigDecimal("100"), java.math.BigDecimal.ZERO, "ACTIVE", "MANUAL", fx.admin(), "EXACT");
+        jdbc.update("INSERT INTO sub_budgets(account_id,budget_id,category_id,name,planned_amount,spent_amount,status,source_type,participant_id,category_scope) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                fx.accountId(), december, category, "EF19 December line", new java.math.BigDecimal("80"), java.math.BigDecimal.ZERO, "ACTIVE", "MANUAL", fx.admin(), "EXACT");
 
-        var report = reports.query(new FinancialReportQuery(fx.accountId(), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10), null,
+        var report = reports.query(new FinancialReportQuery(fx.accountId(), LocalDate.of(2026, 11, 1), LocalDate.of(2026, 12, 10), null,
                 null, null, fx.admin(), category, "LEAF", List.of("BUDGETS"), false, null, null, null, null));
         var section = report.sections().get("BUDGETS");
-        assertThat(section.totals().get("plannedAmount")).isEqualTo(new java.math.BigDecimal("100.00"));
-        assertThat(section.totals().get("executedAmount")).isEqualTo(new java.math.BigDecimal("40.00"));
-        assertThat(section.totals().get("pendingAmount")).isEqualTo(new java.math.BigDecimal("60.00"));
-        assertThat(section.rows()).singleElement().satisfies(row -> assertThat(row.get("executed_amount")).isEqualTo(new java.math.BigDecimal("40.00")));
+        assertThat(section.totals().get("plannedAmount")).isEqualTo(new java.math.BigDecimal("180.00"));
+        assertThat(section.totals().get("executedAmount")).isEqualTo(new java.math.BigDecimal("47.00"));
+        assertThat(section.totals().get("pendingAmount")).isEqualTo(new java.math.BigDecimal("133.00"));
+        assertThat(section.rows()).hasSize(2).anySatisfy(row -> {
+            assertThat(((java.sql.Date) row.get("period_start")).toLocalDate()).isEqualTo(LocalDate.of(2026, 11, 1));
+            assertThat(row.get("executed_amount")).isEqualTo(new java.math.BigDecimal("40.00"));
+            assertThat(row.get("pending_amount")).isEqualTo(new java.math.BigDecimal("60.00"));
+        }).anySatisfy(row -> {
+            assertThat(((java.sql.Date) row.get("period_start")).toLocalDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+            assertThat(row.get("executed_amount")).isEqualTo(new java.math.BigDecimal("7.00"));
+            assertThat(row.get("pending_amount")).isEqualTo(new java.math.BigDecimal("73.00"));
+        });
     }
 
     private String valueFor(org.apache.poi.ss.usermodel.Sheet sheet, String key) {

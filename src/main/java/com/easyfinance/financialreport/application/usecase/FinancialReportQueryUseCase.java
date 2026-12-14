@@ -81,12 +81,8 @@ public class FinancialReportQueryUseCase implements FinancialReportQueryPort {
         var economic = flows.flows(r.accountId(), r.from(), r.to(), "PERIOD", type, r.cycleStartDay(), r.participantId());
         var position = flows.position(r.accountId(), asOf);
         Map<String, Section> sections = new LinkedHashMap<>();
-        List<String> notApplicable = new ArrayList<>();
-        if (r.participantId() != null) notApplicable.add("POSITION");
-        if (r.categoryId() != null) {
-            notApplicable.add("ECONOMIC");
-            notApplicable.add("CASH");
-        }
+        Set<String> notApplicable = new LinkedHashSet<>();
+        addNotApplicableFilters(r, notApplicable);
         for (String raw : r.effectiveSections()) {
             String name = raw.toUpperCase(Locale.ROOT);
             if (name.equals("ECONOMIC") || name.equals("CASH") || name.equals("POSITION")) continue;
@@ -104,7 +100,7 @@ public class FinancialReportQueryUseCase implements FinancialReportQueryPort {
         String completeness = globalCompleteness(economic.completeness(), sections, f, warnings);
         return new FinancialReportView(
                 new FinancialReportView.Metadata(r.accountId(), r.from(), r.to(), asOf, Instant.now(), "REPEATABLE_READ", "EF-19/v1"),
-                new FinancialReportView.Filters(new FinancialReportView.PeriodFilter(type.name(), r.cycleStartDay(), resolved.get(0).start(), resolved.get(resolved.size()-1).end()), r.participantId(), r.categoryId(), r.categoryScope(), r.effectiveSections(), notApplicable),
+                new FinancialReportView.Filters(new FinancialReportView.PeriodFilter(type.name(), r.cycleStartDay(), resolved.get(0).start(), resolved.get(resolved.size()-1).end()), r.participantId(), r.categoryId(), r.categoryScope(), r.effectiveSections(), List.copyOf(notApplicable)),
                 economic, position, sections, f, warnings, completeness,
                 List.of(new Source("EF-09", "FinancialFlowsUseCase: economic, cash and position bridge", "CONFIRMED"), new Source("EF-17", "ForecastUseCase, only when explicitly requested", f == null ? "NOT_REQUESTED" : "ESTIMATED")));
     }
@@ -180,21 +176,52 @@ public class FinancialReportQueryUseCase implements FinancialReportQueryPort {
         if (raw.size() > MAX_ROWS) throw new BusinessRuleViolationException("REPORT_SECTION_TOO_LARGE", "BUDGETS supera el límite de " + MAX_ROWS + " filas.");
         Set<String> labels = resolved.stream().map(p -> p.label().toString()).collect(java.util.stream.Collectors.toSet());
         List<Map<String,Object>> filtered = raw.stream().filter(row -> labels.isEmpty() || labels.contains(row.get("year") + "-" + String.format("%02d", row.get("month")))).map(row -> (Map<String,Object>) new LinkedHashMap<>(row)).toList();
-        List<BudgetExpenseExecutionQueryPort.CategoryScopeKey> global = filtered.stream().filter(row -> row.get("participant_id") == null).map(row -> new BudgetExpenseExecutionQueryPort.CategoryScopeKey(((Number) row.get("category_id")).longValue(), scope(row.get("category_scope")))).toList();
-        List<BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey> participant = filtered.stream().filter(row -> row.get("participant_id") != null).map(row -> new BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey(((Number) row.get("category_id")).longValue(), ((Number) row.get("participant_id")).longValue(), scope(row.get("category_scope")))).toList();
-        Map<Long, java.math.BigDecimal> globalExecuted = global.isEmpty() ? Map.of() : budgetExecution.sumManualExecutionByCategoryScope(r.accountId(), r.from(), r.to(), global);
-        Map<BudgetExpenseExecutionQueryPort.CategoryParticipantKey, java.math.BigDecimal> participantExecuted = participant.isEmpty() ? Map.of() : budgetExecution.sumManualExecutionByCategoryParticipantScope(r.accountId(), r.from(), r.to(), participant);
+        Map<ExecutionKey, java.math.BigDecimal> executions = new HashMap<>();
         List<Map<String,Object>> output = filtered.stream().<Map<String,Object>>map(row -> {
             Map<String,Object> out = new LinkedHashMap<>(row); Long category = ((Number) row.get("category_id")).longValue();
-            java.math.BigDecimal executed = row.get("participant_id") == null ? globalExecuted.getOrDefault(category, java.math.BigDecimal.ZERO) : participantExecuted.getOrDefault(new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(category, ((Number) row.get("participant_id")).longValue()), java.math.BigDecimal.ZERO);
+            var period = budgetPeriod(row, resolved, r.from(), r.to());
+            Long participant = row.get("participant_id") == null ? null : ((Number) row.get("participant_id")).longValue();
+            ExecutionKey key = new ExecutionKey(period.start(), period.end(), category, participant, scope(row.get("category_scope")));
+            java.math.BigDecimal executed = executions.computeIfAbsent(key, k -> executionFor(r.accountId(), k));
             java.math.BigDecimal planned = new java.math.BigDecimal(row.get("planned_amount").toString()); out.put("executed_amount", executed); out.put("pending_amount", planned.subtract(executed).max(java.math.BigDecimal.ZERO)); return out;
         }).toList();
         java.math.BigDecimal planned = output.stream().map(x -> new java.math.BigDecimal(x.get("planned_amount").toString())).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
         java.math.BigDecimal executed = output.stream().map(x -> new java.math.BigDecimal(x.get("executed_amount").toString())).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
-        return new Section("APPLIED", null, Map.of("rowCount", output.size(), "plannedAmount", planned, "executedAmount", executed, "pendingAmount", planned.subtract(executed).max(java.math.BigDecimal.ZERO), "periodType", r.periodType() == null ? PeriodType.CALENDAR_MONTH.name() : r.periodType().name()), output, List.of());
+        java.math.BigDecimal pending = output.stream().map(x -> new java.math.BigDecimal(x.get("pending_amount").toString())).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+        return new Section("APPLIED", null, Map.of("rowCount", output.size(), "plannedAmount", planned, "executedAmount", executed, "pendingAmount", pending, "periodType", r.periodType() == null ? PeriodType.CALENDAR_MONTH.name() : r.periodType().name()), output, List.of());
     }
 
+    private java.math.BigDecimal executionFor(long accountId, ExecutionKey key) {
+        if (key.participantId() == null) {
+            return budgetExecution.sumManualExecutionByCategoryScope(accountId, key.from(), key.to(), List.of(new BudgetExpenseExecutionQueryPort.CategoryScopeKey(key.categoryId(), key.scope()))).getOrDefault(key.categoryId(), java.math.BigDecimal.ZERO);
+        }
+        return budgetExecution.sumManualExecutionByCategoryParticipantScope(accountId, key.from(), key.to(), List.of(new BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey(key.categoryId(), key.participantId(), key.scope()))).getOrDefault(new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(key.categoryId(), key.participantId()), java.math.BigDecimal.ZERO);
+    }
+
+    private com.easyfinance.periods.domain.ResolvedPeriod budgetPeriod(Map<String,Object> row, List<com.easyfinance.periods.domain.ResolvedPeriod> resolved, LocalDate fallbackFrom, LocalDate fallbackTo) {
+        LocalDate start = dateValue(row.get("period_start"));
+        LocalDate end = dateValue(row.get("period_end"));
+        if (start != null && end != null) return new com.easyfinance.periods.domain.ResolvedPeriod(java.time.YearMonth.from(end), start, end, PeriodType.CALENDAR_MONTH, false);
+        String label = row.get("year") + "-" + String.format("%02d", row.get("month"));
+        return resolved.stream().filter(p -> p.label().toString().equals(label)).findFirst().orElse(new com.easyfinance.periods.domain.ResolvedPeriod(java.time.YearMonth.from(fallbackTo), fallbackFrom, fallbackTo, PeriodType.CALENDAR_MONTH, false));
+    }
+
+    private LocalDate dateValue(Object value) { return value instanceof LocalDate d ? d : value == null ? null : LocalDate.parse(value.toString()); }
+
+    private record ExecutionKey(LocalDate from, LocalDate to, Long categoryId, Long participantId, CategoryBudgetScope scope) {}
+
     private CategoryBudgetScope scope(Object value) { return value == null ? CategoryBudgetScope.EXACT : CategoryBudgetScope.valueOf(value.toString().toUpperCase(Locale.ROOT)); }
+
+    private void addNotApplicableFilters(FinancialReportQuery r, Set<String> notApplicable) {
+        Set<String> requested = r.effectiveSections().stream().map(s -> s.toUpperCase(Locale.ROOT)).collect(java.util.stream.Collectors.toSet());
+        if (r.participantId() != null) requested.stream()
+                .filter(s -> !Set.of("ECONOMIC", "CASH", "CATEGORIES", "DEBTS", "RECEIVABLES", "PROJECTS", "CARDS", "BUDGETS").contains(s))
+                .forEach(notApplicable::add);
+        if (r.categoryId() != null) requested.stream()
+                .filter(s -> !Set.of("CATEGORIES", "DEBTS", "BUDGETS").contains(s))
+                .forEach(notApplicable::add);
+        if ((r.participantId() != null || r.categoryId() != null) && Boolean.TRUE.equals(r.includeForecast())) notApplicable.add("FORECAST");
+    }
 
     private String globalCompleteness(String economic, Map<String,Section> sections, ForecastViews.ForecastView forecast, List<Warning> warnings) {
         if (!"COMPLETE".equals(economic) || sections.values().stream().anyMatch(s -> !"APPLIED".equals(s.status())) || sections.values().stream().anyMatch(s -> !s.warnings().isEmpty()) || (forecast != null && !"COMPLETE".equals(forecast.completeness()))) return "PARTIAL";
