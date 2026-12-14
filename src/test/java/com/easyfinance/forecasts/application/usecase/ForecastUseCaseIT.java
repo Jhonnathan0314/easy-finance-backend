@@ -118,6 +118,31 @@ class ForecastUseCaseIT extends PeriodsITSupport {
     }
 
     @Test
+    void budgetForecastUsesFinancialCycleRangeInsteadOfCalendarMonth() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        opening(fx, new BigDecimal("1000"));
+        long category = category(fx.accountId(), "EXPENSE");
+        long paymentMethod = paymentMethod(fx.accountId());
+        expense(fx.accountId(), category, paymentMethod, fx.admin(), 40, "2026-11-20");
+        long budget = jdbc.queryForObject("INSERT INTO budgets (account_id,year,month,status,period_type,period_start,period_end) VALUES (?,?,?,'ACTIVE','FINANCIAL_CYCLE',?,?) RETURNING id",
+                Long.class, fx.accountId(), 2026, 12, LocalDate.of(2026, 11, 15), LocalDate.of(2026, 12, 14));
+        jdbc.update("INSERT INTO sub_budgets (account_id,budget_id,category_id,category_scope,name,planned_amount,status,source_type) VALUES (?,?,?,?,?,?, 'ACTIVE','MANUAL')",
+                fx.accountId(), budget, category, "EXACT", "Cycle plan", new BigDecimal("100"));
+
+        var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.RETROSPECTIVE_CYCLE, 15,
+                LocalDate.of(2026, 12, 10), null, null, null, null);
+        var estimated = view.periods().get(0).estimated();
+
+        assertThat(view.periods().get(0).start()).isEqualTo(LocalDate.of(2026, 11, 15));
+        assertThat(view.periods().get(0).end()).isEqualTo(LocalDate.of(2026, 12, 14));
+        assertThat(estimated.executed().value()).isEqualByComparingTo("40");
+        assertThat(estimated.pendingBudget().value()).isEqualByComparingTo("60");
+        assertThat(estimated.cashOut().value()).isEqualByComparingTo("60");
+        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("940");
+    }
+
+    @Test
     void receivableCapitalIsCappedByOutstandingAndDoesNotBecomeOperatingIncome() {
         Fx fx = fixture();
         currentUser.as(fx.admin());

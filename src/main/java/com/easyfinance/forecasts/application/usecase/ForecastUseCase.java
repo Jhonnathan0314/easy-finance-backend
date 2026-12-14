@@ -101,7 +101,7 @@ public class ForecastUseCase {
             BigDecimal estInterest = debt.interest;
             ReceivableEstimate receivables = futureReceivables(accountId, effectiveAsOf, start, end, receivableRemaining);
             BigDecimal committed = futureCommitments(accountId, start, end);
-            BudgetExecution budget = futureBudgetExecution(accountId, p.label());
+            BudgetExecution budget = futureBudgetExecution(accountId, p.start(), p.end());
             BigDecimal budgetPlan = budget.planned();
             BigDecimal executed = budget.executed();
             BigDecimal pendingBudget = budget.pending();
@@ -182,13 +182,13 @@ public class ForecastUseCase {
     private BigDecimal openingLiquidity(long id, LocalDate asOf) { var snapshot = snapshots.at(id, asOf); return snapshot.liquidityAvailable() ? snapshot.liquidity() : null; }
     private BigDecimal reservedFunds(long id) { return jdbc.queryForObject("SELECT COALESCE(SUM(balance),0) FROM v_fund_balances WHERE account_id=?", BigDecimal.class, id); }
     private BigDecimal futureCommitments(long id, LocalDate from, LocalDate to) { return jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount-realized_amount),0) FROM project_commitments WHERE account_id=? AND status IN ('PLANNED','COMMITTED') AND expected_date BETWEEN ? AND ?", BigDecimal.class, id, from, to); }
-    private BudgetExecution futureBudgetExecution(long accountId, YearMonth label) {
+    private BudgetExecution futureBudgetExecution(long accountId, LocalDate periodStart, LocalDate periodEnd) {
         List<BudgetLine> lines = jdbc.query("""
                 SELECT sb.id, sb.category_id, sb.category_scope, sb.participant_id,
                        sb.source_type, sb.debt_id, sb.planned_amount
                 FROM sub_budgets sb
                 JOIN budgets b ON b.account_id=sb.account_id AND b.id=sb.budget_id
-                WHERE sb.account_id=? AND b.year=? AND b.month=? AND sb.status='ACTIVE'
+                WHERE sb.account_id=? AND b.period_start=? AND b.period_end=? AND sb.status='ACTIVE'
                 """, (rs, rowNum) -> new BudgetLine(
                 rs.getLong("id"),
                 rs.getObject("category_id", Long.class),
@@ -196,7 +196,7 @@ public class ForecastUseCase {
                 rs.getObject("participant_id", Long.class),
                 rs.getString("source_type"),
                 rs.getObject("debt_id", Long.class),
-                rs.getBigDecimal("planned_amount")), accountId, label.getYear(), label.getMonthValue());
+                rs.getBigDecimal("planned_amount")), accountId, periodStart, periodEnd);
         BigDecimal planned = lines.stream().map(BudgetLine::planned).reduce(ZERO, BigDecimal::add);
         List<BudgetLine> manual = lines.stream().filter(line -> "MANUAL".equals(line.sourceType()) && line.categoryId() != null).toList();
         if (manual.isEmpty()) return new BudgetExecution(planned, ZERO, ZERO);
@@ -210,9 +210,9 @@ public class ForecastUseCase {
                 .map(line -> new BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey(line.categoryId(), line.participantId(), line.scope()))
                 .distinct().toList();
         Map<Long, BigDecimal> global = globalKeys.isEmpty() ? Map.of()
-                : budgetExecution.sumManualExecutionByCategoryScope(accountId, label.atDay(1), label.atEndOfMonth(), globalKeys);
+                : budgetExecution.sumManualExecutionByCategoryScope(accountId, periodStart, periodEnd, globalKeys);
         Map<BudgetExpenseExecutionQueryPort.CategoryParticipantKey, BigDecimal> assigned = participantKeys.isEmpty() ? Map.of()
-                : budgetExecution.sumManualExecutionByCategoryParticipantScope(accountId, label.atDay(1), label.atEndOfMonth(), participantKeys);
+                : budgetExecution.sumManualExecutionByCategoryParticipantScope(accountId, periodStart, periodEnd, participantKeys);
 
         Map<Long, BigDecimal> allocated = new HashMap<>();
         manual.stream().collect(java.util.stream.Collectors.groupingBy(line -> new BudgetExecutionKey(line.categoryId(), line.participantId())))
