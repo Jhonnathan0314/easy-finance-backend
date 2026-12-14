@@ -1,6 +1,5 @@
 package com.easyfinance.shared.infrastructure.security;
 
-import com.easyfinance.mcp.infrastructure.McpDelegationFilter;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,8 +24,7 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             RestSecurityExceptionHandler restSecurityExceptionHandler,
-            JwtAuthenticationFilter jwtAuthenticationFilter,
-            McpDelegationFilter mcpDelegationFilter
+            JwtAuthenticationFilter jwtAuthenticationFilter
     ) throws Exception {
         http
                 .cors(Customizer.withDefaults())
@@ -41,9 +39,6 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/refresh").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/internal/identity/keycloak/validate-credentials").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/internal/identity/keycloak/lookup").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/internal/identity/keycloak/lookup-by-id").permitAll()
                         .anyRequest().authenticated()
                 )
                 .exceptionHandling(exceptions -> exceptions
@@ -51,7 +46,6 @@ public class SecurityConfig {
                         .accessDeniedHandler(restSecurityExceptionHandler)
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(mcpDelegationFilter, JwtAuthenticationFilter.class)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable);

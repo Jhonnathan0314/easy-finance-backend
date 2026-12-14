@@ -81,18 +81,6 @@ easy-finance:
     refresh-token:
       expiration: ${REFRESH_TOKEN_EXPIRATION:P30D}
       cookie-secure: ${REFRESH_TOKEN_COOKIE_SECURE:true}
-    mcp-delegation:
-      enabled: ${MCP_DELEGATION_ENABLED:false}
-      issuer: ${MCP_DELEGATION_ISSUER:}
-      audience: ${MCP_DELEGATION_AUDIENCE:easy-finance-backend}
-      jwks-uri: ${MCP_DELEGATION_JWKS_URI:}
-      allowed-client-subject-dn: ${MCP_DELEGATION_CLIENT_SUBJECT_DN:}
-      mtls-required: ${MCP_DELEGATION_MTLS_REQUIRED:true}
-      max-ttl: ${MCP_DELEGATION_MAX_TTL:PT60S}
-    internal-identity:
-      enabled: ${INTERNAL_IDENTITY_ENABLED:false}
-      mtls-required: ${INTERNAL_IDENTITY_MTLS_REQUIRED:true}
-      allowed-client-subject-dn: ${INTERNAL_IDENTITY_CLIENT_SUBJECT_DN:}
   imports:
     expenses:
       max-file-size-bytes: ${EXPENSE_IMPORT_MAX_FILE_SIZE_BYTES:5242880}
