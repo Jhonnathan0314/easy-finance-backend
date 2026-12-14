@@ -105,11 +105,13 @@ public class ForecastUseCase {
             BigDecimal budgetPlan = budget.planned();
             BigDecimal executed = budget.executed();
             BigDecimal pendingBudget = budget.pending();
+            RecurrenceEstimate recurrence = futureRecurrences(accountId, effectiveAsOf, start, end);
             BigDecimal estimatedIncome = scenarioIncome(manualIncome, sc, hasFuture, inFactor);
+            estimatedIncome = estimatedIncome.add(recurrence.income());
             // Contractual debt installments are already scenario-independent. Only explicit
             // assumptions/planned manual budget are scenario-adjusted, and a manual assumption
             // takes precedence over the same account-level plan to avoid double counting.
-            BigDecimal plannedManualOut = manualExpense.signum() > 0 ? manualExpense : pendingBudget;
+            BigDecimal plannedManualOut = (manualExpense.signum() > 0 ? manualExpense : pendingBudget).add(recurrence.expense());
             BigDecimal estimatedPlannedOut = scenarioOut(plannedManualOut, sc, hasFuture, outFactor);
             BigDecimal estimatedOut = estCashOut.add(estimatedPlannedOut);
             BigDecimal estimatedCashIn = estimatedIncome.add(nullableZero(receivables.cashIn));
@@ -182,6 +184,12 @@ public class ForecastUseCase {
     private BigDecimal openingLiquidity(long id, LocalDate asOf) { var snapshot = snapshots.at(id, asOf); return snapshot.liquidityAvailable() ? snapshot.liquidity() : null; }
     private BigDecimal reservedFunds(long id) { return jdbc.queryForObject("SELECT COALESCE(SUM(balance),0) FROM v_fund_balances WHERE account_id=?", BigDecimal.class, id); }
     private BigDecimal futureCommitments(long id, LocalDate from, LocalDate to) { return jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount-realized_amount),0) FROM project_commitments WHERE account_id=? AND status IN ('PLANNED','COMMITTED') AND expected_date BETWEEN ? AND ?", BigDecimal.class, id, from, to); }
+    private RecurrenceEstimate futureRecurrences(long accountId, LocalDate asOf, LocalDate from, LocalDate to) {
+        return jdbc.query("SELECT o.amount,r.kind FROM recurrence_occurrences o JOIN recurrence_rules r ON r.account_id=o.account_id AND r.id=o.rule_id WHERE o.account_id=? AND o.scheduled_on>? AND o.scheduled_on BETWEEN ? AND ? AND o.state IN ('PLANNED','DUE') AND r.state='ACTIVE'", (rs, n) -> new Object[]{rs.getBigDecimal("amount"), rs.getString("kind")}, accountId, asOf, from, to)
+                .stream().reduce(new RecurrenceEstimate(ZERO, ZERO), (total, row) -> "INCOME".equals(row[1])
+                        ? new RecurrenceEstimate(total.income().add((BigDecimal) row[0]), total.expense())
+                        : new RecurrenceEstimate(total.income(), total.expense().add((BigDecimal) row[0])), (left, right) -> new RecurrenceEstimate(left.income().add(right.income()), left.expense().add(right.expense())));
+    }
     private BudgetExecution futureBudgetExecution(long accountId, LocalDate periodStart, LocalDate periodEnd) {
         List<BudgetLine> lines = jdbc.query("""
                 SELECT sb.id, sb.category_id, sb.category_scope, sb.participant_id,
@@ -357,4 +365,5 @@ public class ForecastUseCase {
     private record DebtPaymentEvidence(LocalDate paymentDate, String paymentType, BigDecimal amount, String cashflowTreatment) {}
     private record DebtEstimate(BigDecimal cashOut, BigDecimal capital, BigDecimal interest, BigDecimal unknownCapital, BigDecimal unknownInterest, BigDecimal unknownCashOut, boolean hasUnknown, List<String> warnings) {}
     private record ReceivableEstimate(BigDecimal cashIn, BigDecimal capital, BigDecimal interest, BigDecimal unknownCapital, BigDecimal unknownCashIn, List<String> warnings, boolean hasUnknown) {}
+    private record RecurrenceEstimate(BigDecimal income, BigDecimal expense) {}
 }
