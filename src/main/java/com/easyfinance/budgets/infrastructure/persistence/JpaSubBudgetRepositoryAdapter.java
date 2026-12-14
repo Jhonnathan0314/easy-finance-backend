@@ -2,6 +2,7 @@ package com.easyfinance.budgets.infrastructure.persistence;
 
 import com.easyfinance.budgets.application.port.out.SubBudgetRepositoryPort;
 import com.easyfinance.budgets.domain.model.SubBudget;
+import com.easyfinance.budgets.domain.model.CategoryBudgetScope;
 import com.easyfinance.budgets.infrastructure.mapper.SubBudgetPersistenceMapper;
 import com.easyfinance.budgets.infrastructure.persistence.jpa.SpringDataSubBudgetRepository;
 import com.easyfinance.budgets.infrastructure.persistence.jpa.SubBudgetJpaEntity;
@@ -73,5 +74,10 @@ public class JpaSubBudgetRepositoryAdapter implements SubBudgetRepositoryPort {
         return repository.findByAccountIdAndBudgetIdAndSourceTypeAndStatusAndCategoryIdAndParticipantIdAndName(
                 accountId, budgetId, SubBudgetSourceTypeJpa.MANUAL, SubBudgetStatusJpa.ACTIVE, categoryId, participantId, name
         ).map(mapper::toDomain);
+    }
+
+    @Override
+    public boolean existsActiveOverlappingCategory(Long accountId, Long budgetId, Long participantId, Long categoryId, CategoryBudgetScope scope, Long excludedSubBudgetId) {
+        return repository.existsActiveOverlappingCategory(accountId, budgetId, participantId, categoryId, (scope == null ? CategoryBudgetScope.EXACT : scope).name(), excludedSubBudgetId);
     }
 }

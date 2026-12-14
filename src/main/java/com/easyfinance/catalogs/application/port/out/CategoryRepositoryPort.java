@@ -22,6 +22,18 @@ public interface CategoryRepositoryPort {
 
     boolean existsActiveByAccountIdAndTypeAndNormalizedNameAndIdNot(Long accountId, CategoryType type, String normalizedName, Long id);
 
+    boolean existsActiveSibling(Long accountId, Long parentCategoryId, CategoryType type, String normalizedName);
+
+    boolean existsActiveSiblingExcept(Long accountId, Long parentCategoryId, CategoryType type, String normalizedName, Long id);
+
+    boolean existsActiveChild(Long accountId, Long parentCategoryId);
+
+    boolean existsChild(Long accountId, Long parentCategoryId);
+
+    boolean hasFinancialUse(Long accountId, Long categoryId);
+
+    boolean hasActiveDescendantBudget(Long accountId, Long categoryId);
+
     PageResponse<Category> findAll(ListCategoriesQuery query);
 
     List<Category> findActiveExpenseByAccountId(Long accountId);

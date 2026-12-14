@@ -15,8 +15,12 @@ public record ExpenseBreakdownQuery(
         Long participantId,
         ExpenseStatus status,
         ExpensePaymentState paymentState,
-        ExpenseType expenseType
+        ExpenseType expenseType,
+        CategoryAggregationLevel aggregationLevel
 ) {
+    public ExpenseBreakdownQuery(Long accountId, LocalDate from, LocalDate to, Long categoryId, Long paymentMethodId, Long participantId, ExpenseStatus status, ExpensePaymentState paymentState, ExpenseType expenseType) {
+        this(accountId, from, to, categoryId, paymentMethodId, participantId, status, paymentState, expenseType, CategoryAggregationLevel.LEAF);
+    }
     public ExpenseBreakdownQuery {
         AnalyticsRangeValidator.validate(from, to);
     }

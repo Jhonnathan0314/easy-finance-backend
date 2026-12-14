@@ -95,6 +95,35 @@ public class JpaCategoryRepositoryAdapter implements CategoryRepositoryPort {
         );
     }
 
+    public boolean existsActiveChild(Long accountId, Long parentCategoryId) {
+        return repository.existsByAccountIdAndParentCategoryIdAndStatus(accountId, parentCategoryId, CatalogStatusJpa.ACTIVE);
+    }
+
+    @Override
+    public boolean existsChild(Long accountId, Long parentCategoryId) {
+        return repository.existsByAccountIdAndParentCategoryId(accountId, parentCategoryId);
+    }
+
+    @Override
+    public boolean hasFinancialUse(Long accountId, Long categoryId) {
+        return repository.hasFinancialUse(accountId, categoryId);
+    }
+
+    @Override
+    public boolean hasActiveDescendantBudget(Long accountId, Long categoryId) {
+        return repository.hasActiveDescendantBudget(accountId, categoryId);
+    }
+
+    @Override
+    public boolean existsActiveSibling(Long accountId, Long parentCategoryId, CategoryType type, String normalizedName) {
+        return repository.existsActiveSibling(accountId, parentCategoryId, CategoryTypeJpa.valueOf(type.name()), normalizedName, CatalogStatusJpa.ACTIVE);
+    }
+
+    @Override
+    public boolean existsActiveSiblingExcept(Long accountId, Long parentCategoryId, CategoryType type, String normalizedName, Long id) {
+        return repository.existsActiveSiblingExcept(accountId, parentCategoryId, CategoryTypeJpa.valueOf(type.name()), normalizedName, CatalogStatusJpa.ACTIVE, id);
+    }
+
     @Override
     public PageResponse<Category> findAll(ListCategoriesQuery query) {
         var page = repository.findAll(specification(query), PageRequest.of(query.pageQuery().page(), query.pageQuery().size(), CatalogSort.from(query.sort())));
@@ -144,6 +173,11 @@ public class JpaCategoryRepositoryAdapter implements CategoryRepositoryPort {
                 var nameMatch = builder.like(root.get("normalizedName"), searchPattern, '\\');
                 var descriptionMatch = builder.like(builder.lower(root.get("description")), searchPattern, '\\');
                 predicate = builder.and(predicate, builder.or(nameMatch, descriptionMatch));
+            }
+            if (query.rootOnly()) {
+                predicate = builder.and(predicate, builder.isNull(root.get("parentCategoryId")));
+            } else if (query.parentId() != null) {
+                predicate = builder.and(predicate, builder.equal(root.get("parentCategoryId"), query.parentId()));
             }
             return predicate;
         };

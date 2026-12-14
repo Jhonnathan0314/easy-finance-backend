@@ -1,6 +1,7 @@
 package com.easyfinance.liquidity;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
@@ -28,7 +29,36 @@ class AnalyticsNonRegressionIT extends LiquidityITSupport {
         }
         JsonNode golden = JSON.readTree(Files.readString(GOLDEN));
         assertThat(actual.fieldNames().hasNext()).isTrue();
-        assertThat(actual).isEqualTo(golden);
+        assertThat(aggregationLevels(actual)).containsOnly("LEAF");
+        JsonNode legacyComparable = actual.deepCopy();
+        removeAggregationLevels(legacyComparable);
+        assertThat(legacyComparable).isEqualTo(golden);
         actual.fields().forEachRemaining(e -> assertThat(e.getValue().get("status").asInt()).as(e.getKey()).isEqualTo(200));
+    }
+
+    private static java.util.List<String> aggregationLevels(JsonNode node) {
+        java.util.List<String> levels = new java.util.ArrayList<>();
+        collectAggregationLevels(node, levels);
+        return levels;
+    }
+
+    private static void collectAggregationLevels(JsonNode node, java.util.List<String> levels) {
+        if (node.isObject()) {
+            if (node.has("aggregationLevel")) {
+                levels.add(node.get("aggregationLevel").asText());
+            }
+            node.elements().forEachRemaining(child -> collectAggregationLevels(child, levels));
+        } else if (node.isArray()) {
+            node.elements().forEachRemaining(child -> collectAggregationLevels(child, levels));
+        }
+    }
+
+    private static void removeAggregationLevels(JsonNode node) {
+        if (node.isObject()) {
+            ((ObjectNode) node).remove("aggregationLevel");
+            node.elements().forEachRemaining(AnalyticsNonRegressionIT::removeAggregationLevels);
+        } else if (node.isArray()) {
+            node.elements().forEachRemaining(AnalyticsNonRegressionIT::removeAggregationLevels);
+        }
     }
 }

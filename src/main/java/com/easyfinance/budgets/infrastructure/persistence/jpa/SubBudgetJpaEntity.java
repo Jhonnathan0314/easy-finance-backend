@@ -12,6 +12,7 @@ import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import com.easyfinance.budgets.domain.model.CategoryBudgetScope;
 
 @Entity
 @Table(name = "sub_budgets")
@@ -29,6 +30,10 @@ public class SubBudgetJpaEntity extends AuditableJpaEntity {
 
     @Column(name = "category_id")
     private Long categoryId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "category_scope", nullable = false, length = 20)
+    private CategoryBudgetScope categoryScope;
 
     @Column(name = "participant_id")
     private Long participantId;
@@ -70,6 +75,8 @@ public class SubBudgetJpaEntity extends AuditableJpaEntity {
     public void setBudgetId(Long budgetId) { this.budgetId = budgetId; }
     public Long getCategoryId() { return categoryId; }
     public void setCategoryId(Long categoryId) { this.categoryId = categoryId; }
+    public CategoryBudgetScope getCategoryScope() { return categoryScope; }
+    public void setCategoryScope(CategoryBudgetScope categoryScope) { this.categoryScope = categoryScope; }
     public Long getParticipantId() { return participantId; }
     public void setParticipantId(Long participantId) { this.participantId = participantId; }
     public Long getDebtId() { return debtId; }

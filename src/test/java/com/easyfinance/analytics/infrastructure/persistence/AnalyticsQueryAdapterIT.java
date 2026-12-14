@@ -6,6 +6,7 @@ import com.easyfinance.analytics.application.query.CashflowSummaryQuery;
 import com.easyfinance.analytics.application.query.ExpenseBreakdownQuery;
 import com.easyfinance.analytics.application.query.ExpenseSummaryQuery;
 import com.easyfinance.analytics.application.query.IncomeBreakdownQuery;
+import com.easyfinance.analytics.application.query.CategoryAggregationLevel;
 import com.easyfinance.bootstrap.EasyFinanceApplication;
 import com.easyfinance.expenses.domain.model.ExpensePaymentState;
 import com.easyfinance.expenses.domain.model.ExpenseStatus;
@@ -96,6 +97,26 @@ class AnalyticsQueryAdapterIT {
         assertThat(expenses).singleElement().satisfies(item -> {
             assertThat(item.categoryName()).startsWith("Expense");
             assertThat(item.amount()).isEqualByComparingTo("200.00");
+        });
+    }
+
+    @Test
+    void treeBreakdownReturnsRealPathWithoutDoubleCounting() {
+        Fixture fixture = createFixture("tree");
+        Long childId = jdbcTemplate.queryForObject(
+                "insert into categories (account_id,parent_category_id,name,normalized_name,type,status) values (?,?,?,?,?,?) returning id",
+                Long.class, fixture.accountId(), fixture.expenseCategoryId(), "Child", "tree-child-" + System.nanoTime(), "EXPENSE", "ACTIVE");
+        insertExpense(fixture.accountId(), childId, fixture.paymentMethodId(), fixture.participantId(), 200, "2026-05-12");
+
+        var items = analyticsQueryPort.getExpensesByCategory(new ExpenseBreakdownQuery(
+                fixture.accountId(), LocalDate.of(2026, 5, 1), LocalDate.of(2026, 5, 31),
+                null, null, null, null, null, null, CategoryAggregationLevel.TREE));
+
+        assertThat(items).singleElement().satisfies(item -> {
+            assertThat(item.categoryName()).contains(" › Child");
+            assertThat(item.amount()).isEqualByComparingTo("200.00");
+            assertThat(item.count()).isEqualTo(1L);
+            assertThat(item.aggregationLevel()).isEqualTo("TREE");
         });
     }
 

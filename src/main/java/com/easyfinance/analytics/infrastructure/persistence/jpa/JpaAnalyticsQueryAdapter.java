@@ -286,13 +286,14 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 .addValue("status", enumName(query.status()));
 
         String sql = """
-                SELECT c.id AS category_id, c.name AS category_name, COALESCE(SUM(e.amount), 0) AS amount, COUNT(e.id) AS movement_count
+                SELECT %s AS category_id, %s AS category_name, COALESCE(SUM(e.amount), 0) AS amount, COUNT(e.id) AS movement_count, '%s' AS aggregation_level
                 FROM expenses e
                 JOIN categories c ON c.account_id = e.account_id AND c.id = e.category_id
+                %s
                 WHERE %s
-                GROUP BY c.id, c.name
-                ORDER BY amount DESC, c.name ASC
-                """.formatted(expenseFilter("e", query.status(), true, query.categoryId(), query.paymentMethodId(), query.participantId(), query.paymentState(), query.expenseType()));
+                GROUP BY %s, %s
+                ORDER BY amount DESC, category_name ASC
+                """.formatted(categoryIdExpression("c", query.aggregationLevel()), categoryNameExpression("c", query.aggregationLevel()), query.aggregationLevel().name(), categoryParentJoin(query.aggregationLevel()), expenseFilter("e", query.status(), true, query.categoryId(), query.paymentMethodId(), query.participantId(), query.paymentState(), query.expenseType()), categoryIdExpression("c", query.aggregationLevel()), categoryNameExpression("c", query.aggregationLevel()));
 
         return namedJdbcTemplate.query(sql, params, (rs, rowNum) -> categoryItem(rs));
     }
@@ -305,13 +306,14 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 .addValue("status", enumName(query.status()));
 
         String sql = """
-                SELECT c.id AS category_id, c.name AS category_name, COALESCE(SUM(i.amount), 0) AS amount, COUNT(i.id) AS movement_count
+                SELECT %s AS category_id, %s AS category_name, COALESCE(SUM(i.amount), 0) AS amount, COUNT(i.id) AS movement_count, '%s' AS aggregation_level
                 FROM incomes i
                 JOIN categories c ON c.account_id = i.account_id AND c.id = i.category_id
+                %s
                 WHERE %s
-                GROUP BY c.id, c.name
-                ORDER BY amount DESC, c.name ASC
-                """.formatted(incomeFilter("i", query.status(), true, query.categoryId(), query.participantId()));
+                GROUP BY %s, %s
+                ORDER BY amount DESC, category_name ASC
+                """.formatted(categoryIdExpression("c", query.aggregationLevel()), categoryNameExpression("c", query.aggregationLevel()), query.aggregationLevel().name(), categoryParentJoin(query.aggregationLevel()), incomeFilter("i", query.status(), true, query.categoryId(), query.participantId()), categoryIdExpression("c", query.aggregationLevel()), categoryNameExpression("c", query.aggregationLevel()));
 
         return namedJdbcTemplate.query(sql, params, (rs, rowNum) -> categoryItem(rs));
     }
@@ -818,8 +820,30 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 rs.getLong("category_id"),
                 rs.getString("category_name"),
                 money(rs, "amount"),
-                count(rs, "movement_count")
+                count(rs, "movement_count"),
+                rs.getString("aggregation_level")
         );
+    }
+
+    private static String categoryParentJoin(com.easyfinance.analytics.application.query.CategoryAggregationLevel level) {
+        return level == com.easyfinance.analytics.application.query.CategoryAggregationLevel.ROOT
+                || level == com.easyfinance.analytics.application.query.CategoryAggregationLevel.TREE
+                ? "LEFT JOIN categories p ON p.account_id = c.account_id AND p.id = c.parent_category_id"
+                : "";
+    }
+
+    private static String categoryIdExpression(String alias, com.easyfinance.analytics.application.query.CategoryAggregationLevel level) {
+        return level == com.easyfinance.analytics.application.query.CategoryAggregationLevel.ROOT ? "COALESCE(p.id, c.id)" : alias + ".id";
+    }
+
+    private static String categoryNameExpression(String alias, com.easyfinance.analytics.application.query.CategoryAggregationLevel level) {
+        if (level == com.easyfinance.analytics.application.query.CategoryAggregationLevel.ROOT) {
+            return "COALESCE(p.name, c.name)";
+        }
+        if (level == com.easyfinance.analytics.application.query.CategoryAggregationLevel.TREE) {
+            return "CASE WHEN p.id IS NULL THEN c.name ELSE p.name || ' › ' || c.name END";
+        }
+        return alias + ".name";
     }
 
     private static PaymentMethodAmountItem paymentMethodItem(ResultSet rs) throws SQLException {

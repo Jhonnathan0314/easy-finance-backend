@@ -59,6 +59,8 @@ public class DebtPaymentManagementUseCase implements
     private final DebtPaymentRepositoryPort paymentRepository;
     private final BudgetDebtImpactPort budgetDebtImpactPort;
     private final CreateDebtPaymentExpensePort createDebtPaymentExpensePort;
+    @Autowired(required = false)
+    private com.easyfinance.shared.infrastructure.lock.AccountWriteLock accountWriteLock;
     private final DebtPaymentExpenseQueryPort debtPaymentExpenseQueryPort;
     private final ReconcileNewDebtPaymentPort reconcileNewDebtPaymentPort;
     private final ExpenseReconciliationPort expenseReconciliationPort;
@@ -126,6 +128,7 @@ public class DebtPaymentManagementUseCase implements
     public RegisterDebtPaymentResponse registerDebtPayment(RegisterDebtPaymentCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        lockAccountWrite(command.accountId());
         var claim = claim(command, currentUser);
         if (claim != null && claim.replay()) {
             DebtPayment replayed = paymentRepository.findByAccountIdAndDebtIdAndId(command.accountId(), command.debtId(), claim.resourceId())
@@ -195,6 +198,10 @@ public class DebtPaymentManagementUseCase implements
                 null, paymentSnapshot(savedPayment)));
         if (claim != null) idempotency.complete(claim, ResourceType.DEBT_PAYMENT, savedPayment.id());
         return new RegisterDebtPaymentResponse(toPaymentResponse(savedPayment), toDebtResponse(savedDebt), createdExpenseId);
+    }
+
+    private void lockAccountWrite(Long accountId) {
+        if (accountWriteLock != null) accountWriteLock.lockWrite(accountId);
     }
 
     @Override
