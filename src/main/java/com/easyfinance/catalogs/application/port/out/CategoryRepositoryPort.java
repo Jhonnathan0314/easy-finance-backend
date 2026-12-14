@@ -28,7 +28,11 @@ public interface CategoryRepositoryPort {
 
     boolean existsActiveChild(Long accountId, Long parentCategoryId);
 
+    boolean existsChild(Long accountId, Long parentCategoryId);
+
     boolean hasFinancialUse(Long accountId, Long categoryId);
+
+    boolean hasActiveDescendantBudget(Long accountId, Long categoryId);
 
     PageResponse<Category> findAll(ListCategoriesQuery query);
 

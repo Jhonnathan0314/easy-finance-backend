@@ -45,6 +45,7 @@ import com.easyfinance.shared.application.RequestIdempotencyContext;
 import com.easyfinance.shared.application.audit.AuditEvent;
 import com.easyfinance.shared.application.audit.AuditEventPort;
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 public class CatalogManagementUseCase implements
@@ -68,6 +69,8 @@ public class CatalogManagementUseCase implements
     private IdempotencyService idempotency;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AuditEventPort audit;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.easyfinance.shared.infrastructure.lock.AccountWriteLock accountWriteLock;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setIdempotency(IdempotencyService idempotency) { this.idempotency = idempotency; }
@@ -92,6 +95,7 @@ public class CatalogManagementUseCase implements
     public CategoryResponse createCategory(CreateCategoryCommand command) {
         CurrentUser user = currentUser();
         accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), user.participantId());
+        lockAccountWrite(command.accountId());
         IdempotencyService.Claim claim = claim(IdempotentOperation.CREATE_CATEGORY, command, command.accountId(), user);
         if (claim != null && claim.replay()) return toCategoryResponse(findCategory(command.accountId(), claim.resourceId()));
         Category parent = validateParent(command.accountId(), command.parentCategoryId(), command.type());
@@ -129,6 +133,7 @@ public class CatalogManagementUseCase implements
     public CategoryResponse updateCategory(UpdateCategoryCommand command) {
         CurrentUser user = currentUser();
         accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), user.participantId());
+        lockAccountWrite(command.accountId());
         Category category = findCategory(command.accountId(), command.categoryId());
         IdempotencyService.Claim claim = claim(IdempotentOperation.UPDATE_CATEGORY, command, command.accountId(), user);
         if (claim != null && claim.replay()) return toCategoryResponse(findCategory(command.accountId(), claim.resourceId()));
@@ -136,15 +141,18 @@ public class CatalogManagementUseCase implements
         if (command.type() != null && command.type() != category.type()) {
             throw new BusinessRuleViolationException("CATEGORY_TYPE_CHANGE_NOT_ALLOWED", "Category type cannot be changed.");
         }
-        if (command.parentCategoryId() != null && !command.parentCategoryId().equals(category.parentCategoryId())) {
-            if (categoryRepository.existsActiveChild(command.accountId(), category.id())) {
+        if (command.parentCategorySpecified() && !Objects.equals(command.parentCategoryId(), category.parentCategoryId())) {
+            if (categoryRepository.existsChild(command.accountId(), category.id())) {
                 throw new BusinessRuleViolationException("CATEGORY_PARENT_CHANGE_NOT_ALLOWED_AFTER_USE", "A category with children cannot change parent.");
             }
             if (categoryRepository.hasFinancialUse(command.accountId(), category.id())) {
                 throw new BusinessRuleViolationException("CATEGORY_PARENT_CHANGE_NOT_ALLOWED_AFTER_USE", "A category with financial use cannot change parent.");
             }
             Category parent = validateParent(command.accountId(), command.parentCategoryId(), category.type());
-            category = Category.restore(category.id(), category.accountId(), command.parentCategoryId(), parent.name(), category.name(), category.description(), category.type(), category.status(), category.createdAt(), category.updatedAt());
+            if (parent != null && categoryRepository.hasActiveDescendantBudget(command.accountId(), parent.id())) {
+                throw new BusinessRuleViolationException("CATEGORY_PARENT_CHANGE_BUDGET_SCOPE_OVERLAP", "The new parent has an active descendants budget.");
+            }
+            category = Category.restore(category.id(), category.accountId(), command.parentCategoryId(), parent == null ? null : parent.name(), category.name(), category.description(), category.type(), category.status(), category.createdAt(), category.updatedAt());
         }
         Category updated = category.update(command.name(), command.description());
         ensureCategoryNameAvailableForUpdate(updated);
@@ -159,6 +167,7 @@ public class CatalogManagementUseCase implements
     public void deactivateCategory(Long accountId, Long categoryId) {
         CurrentUser user = currentUser();
         accountAuthorizationService.requireActiveAdminForActiveAccount(accountId, user.participantId());
+        lockAccountWrite(accountId);
         Category category = findCategory(accountId, categoryId);
         IdempotencyService.Claim claim = claim(IdempotentOperation.DEACTIVATE_CATEGORY, Map.of("categoryId", categoryId), accountId, user);
         if (claim != null && claim.replay()) return;
@@ -256,6 +265,10 @@ public class CatalogManagementUseCase implements
     private CurrentUser currentUser() {
         return currentUserProvider.currentUser().filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
+    }
+
+    private void lockAccountWrite(Long accountId) {
+        if (accountWriteLock != null) accountWriteLock.lockWrite(accountId);
     }
 
     private IdempotencyService.Claim claim(IdempotentOperation operation, Object request, Long accountId, CurrentUser user) {

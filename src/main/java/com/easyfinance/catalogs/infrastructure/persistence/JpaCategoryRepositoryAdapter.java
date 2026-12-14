@@ -100,8 +100,18 @@ public class JpaCategoryRepositoryAdapter implements CategoryRepositoryPort {
     }
 
     @Override
+    public boolean existsChild(Long accountId, Long parentCategoryId) {
+        return repository.existsByAccountIdAndParentCategoryId(accountId, parentCategoryId);
+    }
+
+    @Override
     public boolean hasFinancialUse(Long accountId, Long categoryId) {
         return repository.hasFinancialUse(accountId, categoryId);
+    }
+
+    @Override
+    public boolean hasActiveDescendantBudget(Long accountId, Long categoryId) {
+        return repository.hasActiveDescendantBudget(accountId, categoryId);
     }
 
     @Override

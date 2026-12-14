@@ -30,6 +30,8 @@ public interface SpringDataCategoryRepository extends JpaRepository<CategoryJpaE
 
     boolean existsByAccountIdAndParentCategoryIdAndStatus(Long accountId, Long parentCategoryId, CatalogStatusJpa status);
 
+    boolean existsByAccountIdAndParentCategoryId(Long accountId, Long parentCategoryId);
+
     boolean existsByAccountIdAndParentCategoryIdAndStatusAndIdNot(Long accountId, Long parentCategoryId, CatalogStatusJpa status, Long id);
 
     boolean existsByAccountIdAndParentCategoryIdAndStatusAndType(Long accountId, Long parentCategoryId, CatalogStatusJpa status, CategoryTypeJpa type);
@@ -42,4 +44,7 @@ public interface SpringDataCategoryRepository extends JpaRepository<CategoryJpaE
 
     @Query(value = "select case when exists (select 1 from expenses e where e.account_id = :accountId and e.category_id = :categoryId) or exists (select 1 from incomes i where i.account_id = :accountId and i.category_id = :categoryId) or exists (select 1 from sub_budgets s where s.account_id = :accountId and s.category_id = :categoryId) then true else false end", nativeQuery = true)
     boolean hasFinancialUse(@Param("accountId") Long accountId, @Param("categoryId") Long categoryId);
+
+    @Query(value = "select exists (select 1 from sub_budgets s where s.account_id = :accountId and s.category_id = :categoryId and s.status = 'ACTIVE' and s.category_scope = 'DESCENDANTS')", nativeQuery = true)
+    boolean hasActiveDescendantBudget(@Param("accountId") Long accountId, @Param("categoryId") Long categoryId);
 }

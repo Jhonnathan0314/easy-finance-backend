@@ -84,6 +84,8 @@ public class ExpenseManagementUseCase implements
     private com.easyfinance.shared.application.AssetReferenceGuardPort assetGuard;
     private com.easyfinance.shared.application.ProjectReferenceGuardPort projectGuard;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.easyfinance.shared.infrastructure.lock.AccountWriteLock accountWriteLock;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AuditEventPort audit;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private IdempotencyService idempotency;
@@ -140,6 +142,7 @@ public class ExpenseManagementUseCase implements
     public ExpenseResponse createExpense(CreateExpenseCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        lockAccountWrite(command.accountId());
         Long assignedParticipantId = assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         validateCategory(command.accountId(), command.categoryId());
         validatePaymentMethod(command.accountId(), command.paymentMethodId());
@@ -167,6 +170,7 @@ public class ExpenseManagementUseCase implements
     @Override
     @Transactional
     public ExpenseResponse createImportedExpense(CreateImportedExpenseCommand command) {
+        lockAccountWrite(command.accountId());
         validateCategory(command.accountId(), command.categoryId());
         validatePaymentMethod(command.accountId(), command.paymentMethodId());
         Expense expense = Expense.createImported(
@@ -185,6 +189,7 @@ public class ExpenseManagementUseCase implements
     @Override
     @Transactional
     public ExpenseResponse createDebtPaymentExpense(CreateDebtPaymentExpenseCommand command) {
+        lockAccountWrite(command.accountId());
         validateCategory(command.accountId(), command.categoryId());
         validatePaymentMethod(command.accountId(), command.paymentMethodId());
         Expense expense = Expense.createDebtPayment(
@@ -206,6 +211,7 @@ public class ExpenseManagementUseCase implements
     public ExpenseResponse createInstallmentExpense(CreateInstallmentExpenseCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        lockAccountWrite(command.accountId());
         Long assignedParticipantId = assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         validateCategory(command.accountId(), command.categoryId());
         validatePaymentMethod(command.accountId(), command.paymentMethodId());
@@ -274,6 +280,7 @@ public class ExpenseManagementUseCase implements
     public ExpenseResponse updateExpense(UpdateExpenseCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        lockAccountWrite(command.accountId());
         Expense expense = findExpenseForUpdate(command.accountId(), command.expenseId());
         ensureCanMutate(expense, access, currentUser.participantId(), "EXPENSE_UPDATE_NOT_ALLOWED");
         var claim = claim(IdempotentOperation.UPDATE_EXPENSE, command, command.accountId(), currentUser);
@@ -324,6 +331,7 @@ public class ExpenseManagementUseCase implements
     public ExpenseResponse duplicateExpense(DuplicateExpenseCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        lockAccountWrite(command.accountId());
         Expense source = findExpenseForUpdate(command.accountId(), command.expenseId());
         ensureCanMutate(source, access, currentUser.participantId(), "EXPENSE_DUPLICATE_NOT_ALLOWED");
         var claim = claim(IdempotentOperation.DUPLICATE_EXPENSE, command, command.accountId(), currentUser);
@@ -393,6 +401,10 @@ public class ExpenseManagementUseCase implements
         return currentUserProvider.currentUser()
                 .filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
+    }
+
+    private void lockAccountWrite(Long accountId) {
+        if (accountWriteLock != null) accountWriteLock.lockWrite(accountId);
     }
 
     private void recordAudit(String type, Expense aggregate, Expense before, Expense after, CurrentUser user) {

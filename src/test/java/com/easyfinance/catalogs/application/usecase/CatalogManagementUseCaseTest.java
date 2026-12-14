@@ -180,6 +180,29 @@ class CatalogManagementUseCaseTest {
     }
 
     @Test
+    void explicitNullParentConvertsUnusedSubcategoryToRoot() {
+        givenAdminAccess(AccountStatus.ACTIVE);
+        Category subcategory = Category.restore(1L, 1L, 7L, "Root", "Food", null, CategoryType.EXPENSE, CatalogStatus.ACTIVE, Instant.now(), Instant.now());
+        when(categoryRepository.findByAccountIdAndId(1L, 1L)).thenReturn(Optional.of(subcategory));
+        when(categoryRepository.save(any(Category.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = useCase.updateCategory(new UpdateCategoryCommand(1L, 1L, null, true, "Food", null, CategoryType.EXPENSE));
+
+        assertThat(response.parentCategoryId()).isNull();
+    }
+
+    @Test
+    void inactiveChildrenStillBlockHierarchyChange() {
+        givenAdminAccess(AccountStatus.ACTIVE);
+        Category root = category(CatalogStatus.ACTIVE);
+        when(categoryRepository.findByAccountIdAndId(1L, 1L)).thenReturn(Optional.of(root));
+        when(categoryRepository.existsChild(1L, 1L)).thenReturn(true);
+
+        assertThatThrownBy(() -> useCase.updateCategory(new UpdateCategoryCommand(1L, 1L, 8L, true, "Food", null, CategoryType.EXPENSE)))
+                .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("CATEGORY_PARENT_CHANGE_NOT_ALLOWED_AFTER_USE"));
+    }
+
+    @Test
     void updateCategoryInArchivedAccountFails() {
         givenAdminAccess(AccountStatus.ARCHIVED);
 

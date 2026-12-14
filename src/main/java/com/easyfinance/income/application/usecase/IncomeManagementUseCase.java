@@ -68,6 +68,8 @@ public class IncomeManagementUseCase implements
     private CashReferenceGuardPort referenceGuard;
     private com.easyfinance.shared.application.AssetReferenceGuardPort assetGuard;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.easyfinance.shared.infrastructure.lock.AccountWriteLock accountWriteLock;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AuditEventPort audit;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private IdempotencyService idempotency;
@@ -124,6 +126,7 @@ public class IncomeManagementUseCase implements
     public IncomeResponse createIncome(CreateIncomeCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        lockAccountWrite(command.accountId());
         Long assignedParticipantId = assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         validateCategory(command.accountId(), command.categoryId());
         if (command.financialAccountId() != null) {
@@ -182,6 +185,7 @@ public class IncomeManagementUseCase implements
     public IncomeResponse updateIncome(UpdateIncomeCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        lockAccountWrite(command.accountId());
         Income income = findIncome(command.accountId(), command.incomeId());
         ensureCanMutate(income, access, currentUser.participantId(), "INCOME_UPDATE_NOT_ALLOWED");
         var claim = claim(IdempotentOperation.UPDATE_INCOME, command, command.accountId(), currentUser);
@@ -216,6 +220,7 @@ public class IncomeManagementUseCase implements
     public IncomeResponse duplicateIncome(DuplicateIncomeCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        lockAccountWrite(command.accountId());
         Income source = findIncome(command.accountId(), command.incomeId());
         ensureCanMutate(source, access, currentUser.participantId(), "INCOME_DUPLICATE_NOT_ALLOWED");
         var claim = claim(IdempotentOperation.DUPLICATE_INCOME, command, command.accountId(), currentUser);
@@ -270,6 +275,10 @@ public class IncomeManagementUseCase implements
         return currentUserProvider.currentUser()
                 .filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
+    }
+
+    private void lockAccountWrite(Long accountId) {
+        if (accountWriteLock != null) accountWriteLock.lockWrite(accountId);
     }
 
     private void recordAudit(String type, Income aggregate, Income before, Income after, CurrentUser user) {

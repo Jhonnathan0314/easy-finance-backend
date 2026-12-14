@@ -31,6 +31,7 @@ public final class CatalogRestMapper {
                 accountId,
                 categoryId,
                 request.parentCategoryId(),
+                request.parentCategoryIdSpecified(),
                 request.name(),
                 request.description(),
                 request.type() == null ? null : CategoryType.valueOf(request.type().name())
