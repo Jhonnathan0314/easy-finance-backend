@@ -23,14 +23,13 @@ public final class CatalogRestMapper {
     }
 
     public static CreateCategoryCommand toCommand(Long accountId, CreateCategoryRequest request) {
-        return new CreateCategoryCommand(accountId, request.parentCategoryId(), request.name(), request.description(), CategoryType.valueOf(request.type().name()));
+        return new CreateCategoryCommand(accountId, request.name(), request.description(), CategoryType.valueOf(request.type().name()));
     }
 
     public static UpdateCategoryCommand toCommand(Long accountId, Long categoryId, UpdateCategoryRequest request) {
         return new UpdateCategoryCommand(
                 accountId,
                 categoryId,
-                request.parentCategoryId(),
                 request.name(),
                 request.description(),
                 request.type() == null ? null : CategoryType.valueOf(request.type().name())
@@ -41,10 +40,6 @@ public final class CatalogRestMapper {
         return new CategoryResponseDto(
                 response.id(),
                 response.accountId(),
-                response.parentCategoryId(),
-                response.parentCategoryName(),
-                response.depth(),
-                response.path(),
                 response.name(),
                 response.description(),
                 response.type(),

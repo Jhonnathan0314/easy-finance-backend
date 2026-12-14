@@ -18,7 +18,6 @@ import com.easyfinance.analytics.application.query.DebtAnalyticsState;
 import com.easyfinance.analytics.application.query.CashflowQuery;
 import com.easyfinance.analytics.application.query.CashflowSummaryQuery;
 import com.easyfinance.analytics.application.query.ExpenseBreakdownQuery;
-import com.easyfinance.analytics.application.query.CategoryAggregationLevel;
 import com.easyfinance.analytics.application.query.ExpenseSummaryQuery;
 import com.easyfinance.analytics.application.query.IncomeBreakdownQuery;
 import com.easyfinance.analytics.application.query.MonthlyAnalyticsQuery;
@@ -181,8 +180,7 @@ public class AnalyticsController {
             @RequestParam(required = false) Long participantId,
             @RequestParam(required = false) ExpenseStatus status,
             @RequestParam(required = false) ExpensePaymentState paymentState,
-            @RequestParam(required = false) ExpenseType expenseType,
-            @RequestParam(defaultValue = "LEAF") CategoryAggregationLevel aggregationLevel
+            @RequestParam(required = false) ExpenseType expenseType
     ) {
         return AnalyticsRestMapper.toDto(getExpensesByCategoryPort.getExpensesByCategory(new ExpenseBreakdownQuery(
                 accountId,
@@ -193,8 +191,7 @@ public class AnalyticsController {
                 participantId,
                 status,
                 paymentState,
-                expenseType,
-                aggregationLevel
+                expenseType
         )));
     }
 
@@ -254,8 +251,7 @@ public class AnalyticsController {
             @RequestParam LocalDate to,
             @RequestParam(required = false) Long categoryId,
             @RequestParam(required = false) Long participantId,
-            @RequestParam(required = false) IncomeStatus status,
-            @RequestParam(defaultValue = "LEAF") CategoryAggregationLevel aggregationLevel
+            @RequestParam(required = false) IncomeStatus status
     ) {
         return AnalyticsRestMapper.toDto(getIncomesByCategoryPort.getIncomesByCategory(new IncomeBreakdownQuery(
                 accountId,
@@ -263,8 +259,7 @@ public class AnalyticsController {
                 to,
                 categoryId,
                 participantId,
-                status,
-                aggregationLevel
+                status
         )));
     }
 

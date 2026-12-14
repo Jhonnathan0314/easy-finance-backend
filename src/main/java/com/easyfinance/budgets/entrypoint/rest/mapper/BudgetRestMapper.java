@@ -94,11 +94,11 @@ public final class BudgetRestMapper {
     }
 
     public static CreateSubBudgetCommand toCommand(Long accountId, Long budgetId, CreateSubBudgetRequest request) {
-        return new CreateSubBudgetCommand(accountId, budgetId, request.categoryId(), request.participantId(), request.name(), Money.cop(request.plannedAmount()), request.categoryScope());
+        return new CreateSubBudgetCommand(accountId, budgetId, request.categoryId(), request.participantId(), request.name(), Money.cop(request.plannedAmount()));
     }
 
     public static UpdateSubBudgetCommand toCommand(Long accountId, Long budgetId, Long subBudgetId, UpdateSubBudgetRequest request) {
-        return new UpdateSubBudgetCommand(accountId, budgetId, subBudgetId, request.categoryId(), request.participantId(), request.name(), Money.cop(request.plannedAmount()), request.categoryScope());
+        return new UpdateSubBudgetCommand(accountId, budgetId, subBudgetId, request.categoryId(), request.participantId(), request.name(), Money.cop(request.plannedAmount()));
     }
 
     public static PreviewSubBudgetForwardCommand toPreviewCommand(Long accountId, Long budgetId, SubBudgetForwardRequest request) {
@@ -155,7 +155,6 @@ public final class BudgetRestMapper {
                 response.accountId(),
                 response.budgetId(),
                 response.categoryId(),
-                response.categoryScope(),
                 response.participantId(),
                 response.debtId(),
                 response.name(),

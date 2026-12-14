@@ -88,36 +88,14 @@ public class ApachePoiCategoryImportParser implements CategoryImportParserPort {
                 ? row.getCell(columns.get(OPTIONAL_DESCRIPTION_HEADER))
                 : null);
         CategoryType type = parseType(row.getCell(columns.get("Tipo")), errors);
-        Long parentId = parseParentId(row, columns, errors);
-        validateParentPathReference(row, columns, parentId, errors);
         if (errors.isEmpty()) {
-            String key = type.name() + "|" + (parentId == null ? "0" : parentId) + "|" + name.trim().toLowerCase(Locale.ROOT);
+            String key = type.name() + "|" + name.trim().toLowerCase(Locale.ROOT);
             if (!seenKeys.add(key)) {
                 errors.add("Categoria duplicada dentro del archivo");
             }
         }
         String status = columns.containsKey("Estado") ? optionalText(row.getCell(columns.get("Estado"))) : null;
-        return new CategoryImportParsedRow(row.getRowNum() + 1, name, parentId, description, type, status, errors);
-    }
-
-    private void validateParentPathReference(Row row, Map<String, Integer> columns, Long parentId, List<String> errors) {
-        if (!columns.containsKey("RutaCategoriaPadre")) return;
-        String path = optionalText(row.getCell(columns.get("RutaCategoriaPadre")));
-        if (path != null && parentId == null) errors.add("RutaCategoriaPadre requiere IdCategoriaPadre");
-    }
-
-    private Long parseParentId(Row row, Map<String, Integer> columns, List<String> errors) {
-        if (!columns.containsKey("IdCategoriaPadre")) return null;
-        String raw = optionalText(row.getCell(columns.get("IdCategoriaPadre")));
-        if (raw == null) return null;
-        try {
-            long id = Long.parseLong(raw);
-            if (id <= 0) throw new NumberFormatException();
-            return id;
-        } catch (NumberFormatException ex) {
-            errors.add("IdCategoriaPadre invalido");
-            return null;
-        }
+        return new CategoryImportParsedRow(row.getRowNum() + 1, name, description, type, status, errors);
     }
 
     private String requiredText(Cell cell, String field, List<String> errors) {

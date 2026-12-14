@@ -24,7 +24,6 @@ public class SubBudgetPersistenceMapper {
                 SubBudgetStatus.valueOf(entity.getStatus().name()),
                 SubBudgetSourceType.valueOf(entity.getSourceType().name()),
                 entity.getRecurringGroupId(),
-                entity.getCategoryScope(),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
@@ -41,7 +40,6 @@ public class SubBudgetPersistenceMapper {
         entity.setAccountId(subBudget.accountId());
         entity.setBudgetId(subBudget.budgetId());
         entity.setCategoryId(subBudget.categoryId());
-        entity.setCategoryScope(subBudget.categoryScope());
         entity.setParticipantId(subBudget.participantId());
         entity.setDebtId(subBudget.debtId());
         entity.setName(subBudget.name());

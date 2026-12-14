@@ -91,7 +91,7 @@ class CategoryImportUseCaseTest {
         when(parserPort.parse(any())).thenReturn(List.of(
                 new CategoryImportParsedRow(2, "Mercado", null, CategoryType.EXPENSE, List.of())
         ));
-        when(categoryRepository.existsActiveSibling(1L, null, CategoryType.EXPENSE, "mercado"))
+        when(categoryRepository.existsActiveByAccountIdAndTypeAndNormalizedName(1L, CategoryType.EXPENSE, "mercado"))
                 .thenReturn(true);
 
         var response = useCase.importCategories(command("categories.xlsx"));

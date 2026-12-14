@@ -23,10 +23,6 @@ import com.easyfinance.catalogs.domain.model.PaymentMethod;
 import com.easyfinance.catalogs.domain.model.PaymentMethodType;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
-import com.easyfinance.shared.application.RequestIdempotencyContext;
-import com.easyfinance.shared.application.audit.AuditEventPort;
-import com.easyfinance.receivables.application.service.IdempotencyService;
-import com.easyfinance.receivables.domain.ResourceType;
 import com.easyfinance.shared.application.PageQuery;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
 import com.easyfinance.shared.domain.ForbiddenOperationException;
@@ -44,7 +40,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.verify;
 
 class CatalogManagementUseCaseTest {
 
@@ -78,25 +73,6 @@ class CatalogManagementUseCaseTest {
     }
 
     @Test
-    void idempotentCategoryCreateAuditsOnceAndCompletesResource() {
-        givenAdminAccess(AccountStatus.ACTIVE);
-        IdempotencyService idempotency = mock(IdempotencyService.class);
-        AuditEventPort audit = mock(AuditEventPort.class);
-        useCase.setIdempotency(idempotency);
-        useCase.setAudit(audit);
-        when(idempotency.claim(any(), any(), any(), any(), any())).thenReturn(new IdempotencyService.Claim(9L, false, null, null));
-        when(categoryRepository.save(any(Category.class))).thenReturn(category(CatalogStatus.ACTIVE));
-        RequestIdempotencyContext.set("category-create-001");
-        try {
-            useCase.createCategory(new CreateCategoryCommand(1L, "Food", "Meals", CategoryType.EXPENSE));
-            verify(idempotency).complete(any(), org.mockito.ArgumentMatchers.eq(ResourceType.CATEGORY), org.mockito.ArgumentMatchers.eq(1L));
-            verify(audit).record(any());
-        } finally {
-            RequestIdempotencyContext.clear();
-        }
-    }
-
-    @Test
     void createCategoryAsMemberFails() {
         givenMemberAccess(AccountStatus.ACTIVE);
 
@@ -123,30 +99,9 @@ class CatalogManagementUseCaseTest {
     @Test
     void createCategoryDuplicatedNameFails() {
         givenAdminAccess(AccountStatus.ACTIVE);
-        when(categoryRepository.existsActiveSibling(1L, null, CategoryType.EXPENSE, "food")).thenReturn(true);
+        when(categoryRepository.existsActiveByAccountIdAndTypeAndNormalizedName(1L, CategoryType.EXPENSE, "food")).thenReturn(true);
 
         assertThatThrownBy(() -> useCase.createCategory(new CreateCategoryCommand(1L, "Food", null, CategoryType.EXPENSE)))
-                .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("CATEGORY_ALREADY_EXISTS"));
-    }
-
-    @Test
-    void createSubcategoryRequiresActiveRootOfSameType() {
-        givenAdminAccess(AccountStatus.ACTIVE);
-        when(categoryRepository.findByAccountIdAndId(1L, 7L)).thenReturn(Optional.of(category(CatalogStatus.ACTIVE)));
-        when(categoryRepository.save(any(Category.class))).thenReturn(category(CatalogStatus.ACTIVE));
-
-        var response = useCase.createCategory(new CreateCategoryCommand(1L, 7L, "Food", null, CategoryType.EXPENSE));
-
-        assertThat(response).isNotNull();
-    }
-
-    @Test
-    void siblingDuplicateIsRejectedButDifferentParentsRemainPossible() {
-        givenAdminAccess(AccountStatus.ACTIVE);
-        when(categoryRepository.findByAccountIdAndId(1L, 7L)).thenReturn(Optional.of(category(CatalogStatus.ACTIVE)));
-        when(categoryRepository.existsActiveSibling(1L, 7L, CategoryType.EXPENSE, "services")).thenReturn(true);
-
-        assertThatThrownBy(() -> useCase.createCategory(new CreateCategoryCommand(1L, 7L, "Services", null, CategoryType.EXPENSE)))
                 .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("CATEGORY_ALREADY_EXISTS"));
     }
 

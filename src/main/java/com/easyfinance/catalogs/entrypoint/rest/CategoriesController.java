@@ -16,10 +16,8 @@ import com.easyfinance.catalogs.entrypoint.rest.dto.PageResponseDto;
 import com.easyfinance.catalogs.entrypoint.rest.dto.UpdateCategoryRequest;
 import com.easyfinance.catalogs.entrypoint.rest.mapper.CatalogRestMapper;
 import com.easyfinance.shared.application.PageQuery;
-import com.easyfinance.shared.application.IdempotencyOutcomeContext;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -56,10 +54,9 @@ public class CategoriesController {
     }
 
     @PostMapping
-    public ResponseEntity<CategoryResponseDto> create(@PathVariable Long accountId, @Valid @RequestBody CreateCategoryRequest request) {
-        IdempotencyOutcomeContext.clear();
-        CategoryResponseDto response = CatalogRestMapper.toDto(createCategoryPort.createCategory(CatalogRestMapper.toCommand(accountId, request)));
-        return ResponseEntity.status(IdempotencyOutcomeContext.replay() ? HttpStatus.OK : HttpStatus.CREATED).body(response);
+    @ResponseStatus(HttpStatus.CREATED)
+    public CategoryResponseDto create(@PathVariable Long accountId, @Valid @RequestBody CreateCategoryRequest request) {
+        return CatalogRestMapper.toDto(createCategoryPort.createCategory(CatalogRestMapper.toCommand(accountId, request)));
     }
 
     @GetMapping
@@ -68,8 +65,6 @@ public class CategoriesController {
             @RequestParam(required = false) CategoryTypeDto type,
             @RequestParam(required = false) CatalogStatusDto status,
             @RequestParam(required = false) String search,
-            @RequestParam(required = false) Long parentId,
-            @RequestParam(defaultValue = "false") boolean rootOnly,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
             @RequestParam(required = false) String sort
@@ -79,8 +74,6 @@ public class CategoriesController {
                 type == null ? null : CategoryType.valueOf(type.name()),
                 status == null ? null : CatalogStatus.valueOf(status.name()),
                 search,
-                parentId,
-                rootOnly,
                 PageQuery.of(page, size),
                 sort
         );

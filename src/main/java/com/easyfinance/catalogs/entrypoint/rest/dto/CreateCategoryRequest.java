@@ -5,7 +5,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 public record CreateCategoryRequest(
-        Long parentCategoryId,
         @NotBlank
         @Size(max = 120)
         String name,

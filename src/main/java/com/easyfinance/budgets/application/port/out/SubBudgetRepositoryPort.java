@@ -5,7 +5,6 @@ import com.easyfinance.budgets.domain.model.SubBudget;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import com.easyfinance.budgets.domain.model.CategoryBudgetScope;
 
 public interface SubBudgetRepositoryPort {
     SubBudget save(SubBudget subBudget);
@@ -21,6 +20,4 @@ public interface SubBudgetRepositoryPort {
     Optional<SubBudget> findActiveByAccountIdAndBudgetIdAndRecurringGroupId(Long accountId, Long budgetId, UUID recurringGroupId);
 
     Optional<SubBudget> findManualActiveByAccountIdAndBudgetIdAndCategoryIdAndParticipantIdAndName(Long accountId, Long budgetId, Long categoryId, Long participantId, String name);
-
-    boolean existsActiveOverlappingCategory(Long accountId, Long budgetId, Long participantId, Long categoryId, CategoryBudgetScope scope, Long excludedSubBudgetId);
 }

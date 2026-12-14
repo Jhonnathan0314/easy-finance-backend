@@ -82,7 +82,7 @@ public class CategoryImportUseCase implements GenerateCategoryImportTemplatePort
             List<CategoryImportRowResponse> createdRows = new ArrayList<>();
             for (ValidatedCategoryRow row : validatedImport.validRows()) {
                 var created = createCategoryPort.createCategory(
-                        new CreateCategoryCommand(command.accountId(), row.parentCategoryId(), row.name(), row.description(), row.type())
+                        new CreateCategoryCommand(command.accountId(), row.name(), row.description(), row.type())
                 );
                 if ("INACTIVE".equalsIgnoreCase(row.status())) categoryRepository.findByAccountIdAndId(command.accountId(), created.id()).ifPresent(c -> categoryRepository.save(c.deactivate()));
                 createdRows.add(new CategoryImportRowResponse(
@@ -123,9 +123,8 @@ public class CategoryImportUseCase implements GenerateCategoryImportTemplatePort
         for (CategoryImportParsedRow parsedRow : parsedRows) {
             List<String> errors = new ArrayList<>(parsedRow.errors());
             if (errors.isEmpty() && parsedRow.type() != null && parsedRow.name() != null && !parsedRow.name().isBlank()) {
-                if (categoryRepository.existsActiveSibling(
+                if (categoryRepository.existsActiveByAccountIdAndTypeAndNormalizedName(
                         command.accountId(),
-                        parsedRow.parentCategoryId(),
                         parsedRow.type(),
                         parsedRow.name().trim().toLowerCase(Locale.ROOT)
                 )) {
@@ -138,7 +137,6 @@ public class CategoryImportUseCase implements GenerateCategoryImportTemplatePort
                 validRows.add(new ValidatedCategoryRow(
                         parsedRow.rowNumber(),
                         parsedRow.name().trim(),
-                        parsedRow.parentCategoryId(),
                         parsedRow.description(),
                         parsedRow.type(),
                         parsedRow.status()
@@ -179,7 +177,6 @@ public class CategoryImportUseCase implements GenerateCategoryImportTemplatePort
     private record ValidatedCategoryRow(
             Integer rowNumber,
             String name,
-            Long parentCategoryId,
             String description,
             CategoryType type
             , String status
