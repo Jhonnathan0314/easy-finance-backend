@@ -26,6 +26,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /** EF-17 read-only, stateless projection. It never inserts or updates a financial record. */
 @Service
@@ -50,6 +53,18 @@ public class ForecastUseCase {
     public ForecastViews.ForecastView forecast(long accountId, String scenario, Integer horizon, PeriodType periodType, Integer cycleStartDay, LocalDate asOf,
                                                BigDecimal incomeFactor, BigDecimal expenseFactor, BigDecimal expectedIncome, BigDecimal expectedExpense) {
         ctx.reader(accountId);
+        return forecastInternal(accountId, scenario, horizon, periodType, cycleStartDay, asOf, incomeFactor, expenseFactor, expectedIncome, expectedExpense);
+    }
+
+    /** Read-only internal path used by the alert scheduler; it has no user context and never writes financial data. */
+    @Transactional(readOnly = true)
+    public ForecastViews.ForecastView forecastForSystem(long accountId, String scenario, Integer horizon, PeriodType periodType, Integer cycleStartDay, LocalDate asOf,
+                                                        BigDecimal incomeFactor, BigDecimal expenseFactor, BigDecimal expectedIncome, BigDecimal expectedExpense) {
+        return forecastInternal(accountId, scenario, horizon, periodType, cycleStartDay, asOf, incomeFactor, expenseFactor, expectedIncome, expectedExpense);
+    }
+
+    private ForecastViews.ForecastView forecastInternal(long accountId, String scenario, Integer horizon, PeriodType periodType, Integer cycleStartDay, LocalDate asOf,
+                                                        BigDecimal incomeFactor, BigDecimal expenseFactor, BigDecimal expectedIncome, BigDecimal expectedExpense) {
         LocalDate today = ctx.today();
         LocalDate effectiveAsOf = asOf == null ? today : asOf;
         if (effectiveAsOf.isAfter(today)) throw new BusinessRuleViolationException("FORECAST_ASOF_IN_FUTURE", "asOf cannot be after today.");
@@ -105,11 +120,15 @@ public class ForecastUseCase {
             BigDecimal budgetPlan = budget.planned();
             BigDecimal executed = budget.executed();
             BigDecimal pendingBudget = budget.pending();
-            BigDecimal estimatedIncome = scenarioIncome(manualIncome, sc, hasFuture, inFactor);
+            RecurrenceEstimate recurrence = futureRecurrences(accountId, effectiveAsOf, start, end);
+            BigDecimal explicitIncome = scenarioIncome(manualIncome, sc, hasFuture, inFactor);
+            BigDecimal estimatedIncome = explicitIncome.add(recurrence.income());
             // Contractual debt installments are already scenario-independent. Only explicit
             // assumptions/planned manual budget are scenario-adjusted, and a manual assumption
             // takes precedence over the same account-level plan to avoid double counting.
-            BigDecimal plannedManualOut = manualExpense.signum() > 0 ? manualExpense : pendingBudget;
+            BigDecimal plannedBaseOut = manualExpense.signum() > 0 ? manualExpense : pendingBudget;
+            BigDecimal budgetCovered = consumeCorrespondingBudget(recurrence.plans(), budget);
+            BigDecimal plannedManualOut = plannedBaseOut.add(recurrence.expense().subtract(budgetCovered).max(ZERO));
             BigDecimal estimatedPlannedOut = scenarioOut(plannedManualOut, sc, hasFuture, outFactor);
             BigDecimal estimatedOut = estCashOut.add(estimatedPlannedOut);
             BigDecimal estimatedCashIn = estimatedIncome.add(nullableZero(receivables.cashIn));
@@ -137,6 +156,7 @@ public class ForecastUseCase {
             periodWarnings.addAll(debt.warnings);
             periodWarnings.addAll(receivables.warnings);
             if (opening == null) periodWarnings.add("OPENING_LIQUIDITY_UNKNOWN_COR05");
+            if (budgetCovered.signum() > 0) periodWarnings.add("RECURRENCE_BUDGET_SOURCE_DEDUPLICATED");
             globalWarnings.addAll(periodWarnings);
             Amount close = opening == null ? new Amount(null, "UNKNOWN") : new Amount(opening.add(delta), "ESTIMATED");
             out.add(new ForecastPeriod(p.label().toString(), start, end, c, e, u,
@@ -164,6 +184,26 @@ public class ForecastUseCase {
     }
 
     private static BigDecimal nullableZero(BigDecimal value) { return value == null ? ZERO : value; }
+    private static boolean isSameBudgetSource(RecurrencePlan plan, BudgetLine line) {
+        return "MANUAL".equals(line.sourceType()) && line.coveredCategoryIds().contains(plan.categoryId()) && Objects.equals(plan.participantId(), line.participantId());
+    }
+    private static BigDecimal consumeCorrespondingBudget(List<RecurrencePlan> plans, BudgetExecution budget) {
+        Map<Long, BigDecimal> remaining = new HashMap<>(budget.pendingByLine());
+        BigDecimal covered = ZERO;
+        for (RecurrencePlan plan : plans) {
+            if (!"EXPENSE".equals(plan.kind())) continue;
+            BigDecimal toCover = plan.amount();
+            for (BudgetLine line : budget.lines()) {
+                if (!isSameBudgetSource(plan, line)) continue;
+                BigDecimal available = remaining.getOrDefault(line.id(), ZERO);
+                BigDecimal used = available.min(toCover);
+                covered = covered.add(used); toCover = toCover.subtract(used);
+                remaining.put(line.id(), available.subtract(used));
+                if (toCover.signum() == 0) break;
+            }
+        }
+        return covered;
+    }
     private static BigDecimal sum(BigDecimal left, BigDecimal right) {
         if (left == null) return right;
         if (right == null) return left;
@@ -182,6 +222,13 @@ public class ForecastUseCase {
     private BigDecimal openingLiquidity(long id, LocalDate asOf) { var snapshot = snapshots.at(id, asOf); return snapshot.liquidityAvailable() ? snapshot.liquidity() : null; }
     private BigDecimal reservedFunds(long id) { return jdbc.queryForObject("SELECT COALESCE(SUM(balance),0) FROM v_fund_balances WHERE account_id=?", BigDecimal.class, id); }
     private BigDecimal futureCommitments(long id, LocalDate from, LocalDate to) { return jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount-realized_amount),0) FROM project_commitments WHERE account_id=? AND status IN ('PLANNED','COMMITTED') AND expected_date BETWEEN ? AND ?", BigDecimal.class, id, from, to); }
+    private RecurrenceEstimate futureRecurrences(long accountId, LocalDate asOf, LocalDate from, LocalDate to) {
+        List<RecurrencePlan> plans = jdbc.queryForList("SELECT o.amount,r.kind,r.category_id,r.participant_id,o.scheduled_on FROM recurrence_occurrences o JOIN recurrence_rules r ON r.account_id=o.account_id AND r.id=o.rule_id WHERE o.account_id=? AND o.scheduled_on>? AND o.scheduled_on BETWEEN ? AND ? AND o.state IN ('PLANNED','DUE') AND r.state='ACTIVE'", accountId, asOf, from, to)
+                .stream().map(row -> new RecurrencePlan((BigDecimal) row.get("amount"), (String) row.get("kind"), (Long) row.get("category_id"), (Long) row.get("participant_id"), row.get("scheduled_on") instanceof java.sql.Date d ? d.toLocalDate() : (LocalDate) row.get("scheduled_on"))).toList();
+        BigDecimal income=plans.stream().filter(p -> "INCOME".equals(p.kind())).map(RecurrencePlan::amount).reduce(ZERO,BigDecimal::add);
+        BigDecimal expense=plans.stream().filter(p -> "EXPENSE".equals(p.kind())).map(RecurrencePlan::amount).reduce(ZERO,BigDecimal::add);
+        return new RecurrenceEstimate(income, expense, plans);
+    }
     private BudgetExecution futureBudgetExecution(long accountId, LocalDate periodStart, LocalDate periodEnd) {
         List<BudgetLine> lines = jdbc.query("""
                 SELECT sb.id, sb.category_id, sb.category_scope, sb.participant_id,
@@ -196,10 +243,11 @@ public class ForecastUseCase {
                 rs.getObject("participant_id", Long.class),
                 rs.getString("source_type"),
                 rs.getObject("debt_id", Long.class),
-                rs.getBigDecimal("planned_amount")), accountId, periodStart, periodEnd);
+                rs.getBigDecimal("planned_amount"),
+                categoryCoverage(accountId, rs.getObject("category_id", Long.class), CategoryBudgetScope.valueOf(rs.getString("category_scope")))), accountId, periodStart, periodEnd);
         BigDecimal planned = lines.stream().map(BudgetLine::planned).reduce(ZERO, BigDecimal::add);
         List<BudgetLine> manual = lines.stream().filter(line -> "MANUAL".equals(line.sourceType()) && line.categoryId() != null).toList();
-        if (manual.isEmpty()) return new BudgetExecution(planned, ZERO, ZERO);
+        if (manual.isEmpty()) return new BudgetExecution(planned, ZERO, ZERO, lines, Map.of());
 
         List<BudgetExpenseExecutionQueryPort.CategoryScopeKey> globalKeys = manual.stream()
                 .filter(line -> line.participantId() == null)
@@ -226,7 +274,9 @@ public class ForecastUseCase {
         BigDecimal pending = manual.stream()
                 .map(line -> line.planned().subtract(allocated.getOrDefault(line.id(), ZERO)).max(ZERO))
                 .reduce(ZERO, BigDecimal::add);
-        return new BudgetExecution(planned, executed, pending);
+        Map<Long, BigDecimal> pendingByLine = new HashMap<>();
+        for (BudgetLine line : manual) pendingByLine.put(line.id(), line.planned().subtract(allocated.getOrDefault(line.id(), ZERO)).max(ZERO));
+        return new BudgetExecution(planned, executed, pending, lines, pendingByLine);
     }
 
     private Map<Long, BigDecimal> allocateExecution(List<BudgetLine> lines, BigDecimal effective) {
@@ -351,10 +401,22 @@ public class ForecastUseCase {
         return new ReceivableEstimate(totals[0], unknown[0] ? null : totals[1], unknown[0] ? null : totals[2], totals[3], totals[4], unknown[0] ? List.of("RECEIVABLE_SCHEDULE_PARTIAL") : List.of(), unknown[0]);
     }
 
-    record BudgetLine(long id, Long categoryId, CategoryBudgetScope scope, Long participantId, String sourceType, Long debtId, BigDecimal planned) {}
+    private Set<Long> categoryCoverage(long accountId, Long categoryId, CategoryBudgetScope scope) {
+        if (categoryId == null) return Set.of();
+        if (scope == CategoryBudgetScope.EXACT) return Set.of(categoryId);
+        return jdbc.queryForList("SELECT id FROM categories WHERE account_id=? AND (id=? OR parent_category_id=?)", Long.class, accountId, categoryId, categoryId)
+                .stream().collect(Collectors.toSet());
+    }
+    record BudgetLine(long id, Long categoryId, CategoryBudgetScope scope, Long participantId, String sourceType, Long debtId, BigDecimal planned, Set<Long> coveredCategoryIds) {
+        BudgetLine(long id, Long categoryId, CategoryBudgetScope scope, Long participantId, String sourceType, Long debtId, BigDecimal planned) {
+            this(id, categoryId, scope, participantId, sourceType, debtId, planned, categoryId == null ? Set.of() : Set.of(categoryId));
+        }
+    }
     private record BudgetExecutionKey(Long categoryId, Long participantId) {}
-    private record BudgetExecution(BigDecimal planned, BigDecimal executed, BigDecimal pending) {}
+    private record BudgetExecution(BigDecimal planned, BigDecimal executed, BigDecimal pending, List<BudgetLine> lines, Map<Long, BigDecimal> pendingByLine) {}
     private record DebtPaymentEvidence(LocalDate paymentDate, String paymentType, BigDecimal amount, String cashflowTreatment) {}
     private record DebtEstimate(BigDecimal cashOut, BigDecimal capital, BigDecimal interest, BigDecimal unknownCapital, BigDecimal unknownInterest, BigDecimal unknownCashOut, boolean hasUnknown, List<String> warnings) {}
     private record ReceivableEstimate(BigDecimal cashIn, BigDecimal capital, BigDecimal interest, BigDecimal unknownCapital, BigDecimal unknownCashIn, List<String> warnings, boolean hasUnknown) {}
+    private record RecurrencePlan(BigDecimal amount, String kind, Long categoryId, Long participantId, LocalDate scheduledOn) {}
+    private record RecurrenceEstimate(BigDecimal income, BigDecimal expense, List<RecurrencePlan> plans) {}
 }

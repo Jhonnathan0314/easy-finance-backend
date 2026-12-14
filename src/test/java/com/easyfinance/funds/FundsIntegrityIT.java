@@ -203,7 +203,7 @@ class FundsIntegrityIT extends FundsITSupport {
         assertThat(replay.status()).isEqualTo(200);
         assertThat(replay.body().get("replayed").asBoolean()).isTrue();
         assertThat(replay.body().get("id").asLong()).isEqualTo(first.body().get("id").asLong());
-        assertThat(httpPost(admin, funds(a), body.replace("900", "901")).code()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
+        assertThat(httpPost(admin, funds(a), body.replace("\"targetAmount\":900", "\"targetAmount\":901")).code()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
         assertThat(rows("funds", a)).isEqualTo(1);
         assertThat(auditTotal(a)).isEqualTo(audits);
         long f = first.body().get("id").asLong();
