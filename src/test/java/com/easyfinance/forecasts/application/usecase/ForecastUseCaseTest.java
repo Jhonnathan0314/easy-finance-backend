@@ -1,6 +1,7 @@
 package com.easyfinance.forecasts.application.usecase;
 
 import com.easyfinance.financialflows.application.port.out.FinancialFlowsRepositoryPort;
+import com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort;
 import com.easyfinance.liquidity.application.service.LiquidityContext;
 import com.easyfinance.liquidity.application.service.LiquiditySnapshotService;
 import com.easyfinance.periods.application.service.PeriodResolutionService;
@@ -8,6 +9,8 @@ import com.easyfinance.periods.domain.PeriodResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.mockito.ArgumentMatchers;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -25,19 +28,23 @@ class ForecastUseCaseTest {
     private FinancialFlowsRepositoryPort events;
     private LiquiditySnapshotService snapshots;
     private PeriodResolutionService periods;
+    private BudgetExpenseExecutionQueryPort budgetExecution;
     private ForecastUseCase useCase;
 
     @BeforeEach
     void setUp() {
         context = mock(LiquidityContext.class); jdbc = mock(JdbcTemplate.class); events = mock(FinancialFlowsRepositoryPort.class);
         snapshots = mock(LiquiditySnapshotService.class); periods = mock(PeriodResolutionService.class);
+        budgetExecution = mock(BudgetExpenseExecutionQueryPort.class);
         when(context.today()).thenReturn(LocalDate.of(2026, 12, 13));
         when(snapshots.cutoff(1L)).thenReturn(Optional.empty());
         when(snapshots.at(eq(1L), any(LocalDate.class))).thenReturn(new LiquiditySnapshotService.Snapshot(LocalDate.of(2026, 12, 13), BigDecimal.ZERO, BigDecimal.ZERO, false, false, 0, 0, List.of(), List.of(), List.of()));
         when(periods.resolver(eq(1L), any(), isNull())).thenReturn(PeriodResolver.calendar());
         when(events.eventAggregates(anyLong(), any(LocalDate.class), any(LocalDate.class), isNull(), isNull())).thenReturn(List.of());
         when(jdbc.queryForObject(anyString(), eq(BigDecimal.class), any(Object[].class))).thenReturn(BigDecimal.ZERO);
-        useCase = new ForecastUseCase(context, jdbc, events, snapshots, periods);
+        when(budgetExecution.sumManualExecutionByCategoryScope(anyLong(), any(LocalDate.class), any(LocalDate.class), anyList())).thenReturn(java.util.Map.of());
+        when(budgetExecution.sumManualExecutionByCategoryParticipantScope(anyLong(), any(LocalDate.class), any(LocalDate.class), anyList())).thenReturn(java.util.Map.of());
+        useCase = new ForecastUseCase(context, jdbc, events, snapshots, periods, budgetExecution);
     }
 
     @Test
@@ -127,8 +134,10 @@ class ForecastUseCaseTest {
     @Test
     void keepsBudgetPlanAndProjectCommitmentSeparateAndNeverWrites() {
         when(jdbc.queryForObject(contains("project_commitments"), eq(BigDecimal.class), any(Object[].class))).thenReturn(new BigDecimal("80"));
-        when(jdbc.queryForObject(contains("sub_budgets"), eq(BigDecimal.class), any(Object[].class))).thenReturn(new BigDecimal("100"));
-        when(jdbc.queryForObject(contains("GREATEST(sb.planned_amount"), eq(BigDecimal.class), any(Object[].class))).thenReturn(new BigDecimal("20"));
+        when(jdbc.query(anyString(), ArgumentMatchers.<RowMapper<ForecastUseCase.BudgetLine>>any(), any(Object[].class)))
+                .thenReturn(List.of(new ForecastUseCase.BudgetLine(1L, 10L, com.easyfinance.budgets.domain.model.CategoryBudgetScope.EXACT, null, "MANUAL", null, new BigDecimal("100"))));
+        when(budgetExecution.sumManualExecutionByCategoryScope(eq(1L), any(LocalDate.class), any(LocalDate.class), anyList()))
+                .thenReturn(java.util.Map.of(10L, new BigDecimal("80")));
 
         var view = useCase.forecast(1L, "BASE", 3, null, null, LocalDate.of(2026, 12, 13), null, null, null, null);
         var estimated = view.periods().get(0).estimated();

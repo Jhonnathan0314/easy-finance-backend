@@ -2,6 +2,8 @@ package com.easyfinance.forecasts.application.usecase;
 
 import com.easyfinance.financialflows.application.port.out.FinancialFlowsRepositoryPort;
 import com.easyfinance.financialflows.application.service.FlowsMath;
+import com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort;
+import com.easyfinance.budgets.domain.model.CategoryBudgetScope;
 import com.easyfinance.liquidity.application.service.LiquidityContext;
 import com.easyfinance.liquidity.application.service.LiquiditySnapshotService;
 import com.easyfinance.periods.application.service.PeriodResolutionService;
@@ -35,10 +37,13 @@ public class ForecastUseCase {
     private final FinancialFlowsRepositoryPort events;
     private final LiquiditySnapshotService snapshots;
     private final PeriodResolutionService periods;
+    private final BudgetExpenseExecutionQueryPort budgetExecution;
 
     public ForecastUseCase(LiquidityContext ctx, JdbcTemplate jdbc, FinancialFlowsRepositoryPort events,
-                           LiquiditySnapshotService snapshots, PeriodResolutionService periods) {
+                           LiquiditySnapshotService snapshots, PeriodResolutionService periods,
+                           BudgetExpenseExecutionQueryPort budgetExecution) {
         this.ctx = ctx; this.jdbc = jdbc; this.events = events; this.snapshots = snapshots; this.periods = periods;
+        this.budgetExecution = budgetExecution;
     }
 
     @Transactional(readOnly = true)
@@ -96,9 +101,10 @@ public class ForecastUseCase {
             BigDecimal estInterest = debt.interest;
             ReceivableEstimate receivables = futureReceivables(accountId, effectiveAsOf, start, end, receivableRemaining);
             BigDecimal committed = futureCommitments(accountId, start, end);
-            BigDecimal budgetPlan = futureBudgetPlan(accountId, p.label());
-            BigDecimal executed = futureBudgetExecution(accountId, p.label());
-            BigDecimal pendingBudget = futureBudgetPending(accountId, p.label());
+            BudgetExecution budget = futureBudgetExecution(accountId, p.label());
+            BigDecimal budgetPlan = budget.planned();
+            BigDecimal executed = budget.executed();
+            BigDecimal pendingBudget = budget.pending();
             BigDecimal estimatedIncome = scenarioIncome(manualIncome, sc, hasFuture, inFactor);
             // Contractual debt installments are already scenario-independent. Only explicit
             // assumptions/planned manual budget are scenario-adjusted, and a manual assumption
@@ -176,13 +182,68 @@ public class ForecastUseCase {
     private BigDecimal openingLiquidity(long id, LocalDate asOf) { var snapshot = snapshots.at(id, asOf); return snapshot.liquidityAvailable() ? snapshot.liquidity() : null; }
     private BigDecimal reservedFunds(long id) { return jdbc.queryForObject("SELECT COALESCE(SUM(balance),0) FROM v_fund_balances WHERE account_id=?", BigDecimal.class, id); }
     private BigDecimal futureCommitments(long id, LocalDate from, LocalDate to) { return jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount-realized_amount),0) FROM project_commitments WHERE account_id=? AND status IN ('PLANNED','COMMITTED') AND expected_date BETWEEN ? AND ?", BigDecimal.class, id, from, to); }
-    private BigDecimal futureBudgetPlan(long id, YearMonth label) { return jdbc.queryForObject("SELECT COALESCE(SUM(sb.planned_amount),0) FROM sub_budgets sb JOIN budgets b ON b.account_id=sb.account_id AND b.id=sb.budget_id WHERE sb.account_id=? AND b.year=? AND b.month=? AND sb.status='ACTIVE'", BigDecimal.class, id, label.getYear(), label.getMonthValue()); }
-    private BigDecimal futureBudgetExecution(long id, YearMonth label) { return jdbc.queryForObject("SELECT COALESCE(SUM(sb.spent_amount),0) FROM sub_budgets sb JOIN budgets b ON b.account_id=sb.account_id AND b.id=sb.budget_id WHERE sb.account_id=? AND b.year=? AND b.month=? AND sb.status='ACTIVE'", BigDecimal.class, id, label.getYear(), label.getMonthValue()); }
-    private BigDecimal futureBudgetPending(long id, YearMonth label) {
-        // DEBT_DERIVED lines are linked to a debt and are already represented by its
-        // contractual installment projection. Only unlinked manual plans become a
-        // discretionary future outflow; no global commitment subtraction is used.
-        return jdbc.queryForObject("SELECT COALESCE(SUM(GREATEST(sb.planned_amount - sb.spent_amount, 0)),0) FROM sub_budgets sb JOIN budgets b ON b.account_id=sb.account_id AND b.id=sb.budget_id WHERE sb.account_id=? AND b.year=? AND b.month=? AND sb.status='ACTIVE' AND sb.source_type='MANUAL' AND sb.debt_id IS NULL", BigDecimal.class, id, label.getYear(), label.getMonthValue());
+    private BudgetExecution futureBudgetExecution(long accountId, YearMonth label) {
+        List<BudgetLine> lines = jdbc.query("""
+                SELECT sb.id, sb.category_id, sb.category_scope, sb.participant_id,
+                       sb.source_type, sb.debt_id, sb.planned_amount
+                FROM sub_budgets sb
+                JOIN budgets b ON b.account_id=sb.account_id AND b.id=sb.budget_id
+                WHERE sb.account_id=? AND b.year=? AND b.month=? AND sb.status='ACTIVE'
+                """, (rs, rowNum) -> new BudgetLine(
+                rs.getLong("id"),
+                rs.getObject("category_id", Long.class),
+                CategoryBudgetScope.valueOf(rs.getString("category_scope")),
+                rs.getObject("participant_id", Long.class),
+                rs.getString("source_type"),
+                rs.getObject("debt_id", Long.class),
+                rs.getBigDecimal("planned_amount")), accountId, label.getYear(), label.getMonthValue());
+        BigDecimal planned = lines.stream().map(BudgetLine::planned).reduce(ZERO, BigDecimal::add);
+        List<BudgetLine> manual = lines.stream().filter(line -> "MANUAL".equals(line.sourceType()) && line.categoryId() != null).toList();
+        if (manual.isEmpty()) return new BudgetExecution(planned, ZERO, ZERO);
+
+        List<BudgetExpenseExecutionQueryPort.CategoryScopeKey> globalKeys = manual.stream()
+                .filter(line -> line.participantId() == null)
+                .map(line -> new BudgetExpenseExecutionQueryPort.CategoryScopeKey(line.categoryId(), line.scope()))
+                .distinct().toList();
+        List<BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey> participantKeys = manual.stream()
+                .filter(line -> line.participantId() != null)
+                .map(line -> new BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey(line.categoryId(), line.participantId(), line.scope()))
+                .distinct().toList();
+        Map<Long, BigDecimal> global = globalKeys.isEmpty() ? Map.of()
+                : budgetExecution.sumManualExecutionByCategoryScope(accountId, label.atDay(1), label.atEndOfMonth(), globalKeys);
+        Map<BudgetExpenseExecutionQueryPort.CategoryParticipantKey, BigDecimal> assigned = participantKeys.isEmpty() ? Map.of()
+                : budgetExecution.sumManualExecutionByCategoryParticipantScope(accountId, label.atDay(1), label.atEndOfMonth(), participantKeys);
+
+        Map<Long, BigDecimal> allocated = new HashMap<>();
+        manual.stream().collect(java.util.stream.Collectors.groupingBy(line -> new BudgetExecutionKey(line.categoryId(), line.participantId())))
+                .forEach((key, group) -> {
+                    BigDecimal effective = key.participantId() == null
+                            ? global.getOrDefault(key.categoryId(), ZERO)
+                            : assigned.getOrDefault(new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(key.categoryId(), key.participantId()), ZERO);
+                    allocateExecution(group, effective).forEach(allocated::put);
+                });
+        BigDecimal executed = allocated.values().stream().reduce(ZERO, BigDecimal::add);
+        BigDecimal pending = manual.stream()
+                .map(line -> line.planned().subtract(allocated.getOrDefault(line.id(), ZERO)).max(ZERO))
+                .reduce(ZERO, BigDecimal::add);
+        return new BudgetExecution(planned, executed, pending);
+    }
+
+    private Map<Long, BigDecimal> allocateExecution(List<BudgetLine> lines, BigDecimal effective) {
+        if (lines.isEmpty() || effective.signum() == 0) return Map.of();
+        List<BudgetLine> ordered = new ArrayList<>(lines);
+        ordered.sort(java.util.Comparator.comparing(BudgetLine::id));
+        BigDecimal totalPlanned = ordered.stream().map(BudgetLine::planned).reduce(ZERO, BigDecimal::add);
+        if (ordered.size() == 1) return Map.of(ordered.getFirst().id(), effective);
+        Map<Long, BigDecimal> result = new HashMap<>();
+        BigDecimal assigned = ZERO.setScale(2);
+        for (int i = 0; i < ordered.size(); i++) {
+            BigDecimal amount = i == ordered.size() - 1 ? effective.subtract(assigned)
+                    : effective.multiply(ordered.get(i).planned()).divide(totalPlanned, 2, RoundingMode.HALF_UP);
+            result.put(ordered.get(i).id(), amount);
+            assigned = assigned.add(amount);
+        }
+        return result;
     }
     private BigDecimal scenarioIncome(BigDecimal v, String sc, boolean future, BigDecimal factor) { return future ? v.multiply(factor) : ZERO; }
     private BigDecimal scenarioOut(BigDecimal v, String sc, boolean future, BigDecimal factor) { return future ? v.multiply(factor) : ZERO; }
@@ -192,8 +253,10 @@ public class ForecastUseCase {
         jdbc.query("SELECT d.id,installment_amount,installment_count,start_date,repayment_mode,periodic_interest_rate,remaining_amount FROM debts d WHERE d.account_id=? AND d.state='ACTIVE' AND d.remaining_amount>0 AND (d.installment_amount IS NOT NULL OR d.repayment_mode='INTEREST_ONLY')", rs -> {
             long debtId = rs.getLong(1); BigDecimal amount = rs.getBigDecimal(2); int count = rs.getInt(3); LocalDate start = rs.getObject(4, LocalDate.class); String mode = rs.getString(5); BigDecimal rate = rs.getBigDecimal(6); BigDecimal remaining = remainingByDebt.get(debtId);
             if (remaining == null) { remaining = rs.getBigDecimal(7); remainingByDebt.put(debtId, remaining); }
-            int paymentCount = jdbc.queryForObject("SELECT COUNT(*) FROM debt_payments WHERE account_id=? AND debt_id=? AND status='ACTIVE'", Integer.class, id, debtId);
-            int withheldCount = jdbc.queryForObject("SELECT COUNT(*) FROM debt_payments WHERE account_id=? AND debt_id=? AND status='ACTIVE' AND cashflow_treatment='ALREADY_WITHHELD'", Integer.class, id, debtId);
+            List<DebtPaymentEvidence> payments = jdbc.query("SELECT payment_date, payment_type, amount, cashflow_treatment FROM debt_payments WHERE account_id=? AND debt_id=? AND status='ACTIVE'",
+                    (paymentRs, rowNum) -> new DebtPaymentEvidence(paymentRs.getObject("payment_date", LocalDate.class), paymentRs.getString("payment_type"), paymentRs.getBigDecimal("amount"), paymentRs.getString("cashflow_treatment")), id, debtId);
+            int paymentCount = payments.size();
+            int withheldCount = (int) payments.stream().filter(payment -> "ALREADY_WITHHELD".equals(payment.cashflowTreatment())).count();
             boolean withheld = paymentCount > 0 && withheldCount == paymentCount;
             boolean treatmentUnknown = paymentCount == 0 || (withheldCount > 0 && withheldCount < paymentCount);
             if (treatmentUnknown) { unknown[0] = true; warnings.add("DEBT_CASHFLOW_TREATMENT_UNKNOWN"); }
@@ -213,11 +276,39 @@ public class ForecastUseCase {
                 return;
             }
             if (count <= 0 || amount == null) return;
-            int scheduledRemaining = remainingByDebt.containsKey(-debtId) ? remainingByDebt.get(-debtId).intValue() : Math.max(0, count - paymentCount);
+            if (remainingByDebt.getOrDefault(-debtId, ZERO).compareTo(ZERO) < 0) return;
+            Map<LocalDate, BigDecimal> scheduledPaymentTotals = new HashMap<>();
+            Map<LocalDate, Boolean> scheduledPaymentTypes = new HashMap<>();
+            boolean scheduleUncertain = false;
+            for (DebtPaymentEvidence payment : payments) {
+                int months = (int) java.time.temporal.ChronoUnit.MONTHS.between(YearMonth.from(start), YearMonth.from(payment.paymentDate()));
+                boolean scheduledDate = months >= 0 && months < count && start.plusMonths(months).equals(payment.paymentDate());
+                if (!scheduledDate) {
+                    scheduleUncertain = true;
+                    continue;
+                }
+                scheduledPaymentTotals.merge(payment.paymentDate(), payment.amount(), BigDecimal::add);
+                scheduledPaymentTypes.merge(payment.paymentDate(), "INSTALLMENT".equals(payment.paymentType()), Boolean::logicalAnd);
+            }
+            for (Map.Entry<LocalDate, BigDecimal> payment : scheduledPaymentTotals.entrySet()) {
+                if (!Boolean.TRUE.equals(scheduledPaymentTypes.get(payment.getKey())) || payment.getValue().compareTo(amount) != 0) {
+                    scheduleUncertain = true;
+                }
+            }
+            if (scheduleUncertain) {
+                unknown[0] = true;
+                warnings.add("DEBT_PENDING_SCHEDULE_UNKNOWN");
+                out[4] = out[4].add(remaining);
+                if (!withheld) out[3] = out[3].add(remaining);
+                remainingByDebt.put(-debtId, BigDecimal.valueOf(-1));
+                return;
+            }
+            int completedScheduledPayments = scheduledPaymentTotals.size();
+            int scheduledRemaining = remainingByDebt.containsKey(-debtId) ? remainingByDebt.get(-debtId).intValue() : Math.max(0, count - completedScheduledPayments);
             remainingByDebt.put(-debtId, BigDecimal.valueOf(scheduledRemaining));
             boolean unknownCapitalReported = false;
             for (int i=0;i<count;i++) { LocalDate d=start.plusMonths(i); if (d.isAfter(asOf) && !d.isBefore(from) && !d.isAfter(to)
-                    && jdbc.queryForObject("SELECT COUNT(*) FROM debt_payments WHERE account_id=? AND debt_id=? AND payment_date=? AND status='ACTIVE'", Integer.class, id, debtId, d) == 0) {
+                    && !scheduledPaymentTotals.containsKey(d)) {
                 if (scheduledRemaining <= 0) break;
                 BigDecimal projectedInstallment = amount;
                 if (!withheld) { out[0]=out[0].add(projectedInstallment); if (treatmentUnknown) out[3] = out[3].add(projectedInstallment); }
@@ -260,6 +351,10 @@ public class ForecastUseCase {
         return new ReceivableEstimate(totals[0], unknown[0] ? null : totals[1], unknown[0] ? null : totals[2], totals[3], totals[4], unknown[0] ? List.of("RECEIVABLE_SCHEDULE_PARTIAL") : List.of(), unknown[0]);
     }
 
+    record BudgetLine(long id, Long categoryId, CategoryBudgetScope scope, Long participantId, String sourceType, Long debtId, BigDecimal planned) {}
+    private record BudgetExecutionKey(Long categoryId, Long participantId) {}
+    private record BudgetExecution(BigDecimal planned, BigDecimal executed, BigDecimal pending) {}
+    private record DebtPaymentEvidence(LocalDate paymentDate, String paymentType, BigDecimal amount, String cashflowTreatment) {}
     private record DebtEstimate(BigDecimal cashOut, BigDecimal capital, BigDecimal interest, BigDecimal unknownCapital, BigDecimal unknownInterest, BigDecimal unknownCashOut, boolean hasUnknown, List<String> warnings) {}
     private record ReceivableEstimate(BigDecimal cashIn, BigDecimal capital, BigDecimal interest, BigDecimal unknownCapital, BigDecimal unknownCashIn, List<String> warnings, boolean hasUnknown) {}
 }

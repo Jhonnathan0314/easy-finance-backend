@@ -57,8 +57,12 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         opening(fx, new BigDecimal("1000"));
         long budget = jdbc.queryForObject("INSERT INTO budgets (account_id,year,month,status) VALUES (?,?,?,'ACTIVE') RETURNING id",
                 Long.class, fx.accountId(), 2026, 12);
-        jdbc.update("INSERT INTO sub_budgets (account_id,budget_id,name,planned_amount,spent_amount,status,source_type) VALUES (?,?,?, ?,?,'ACTIVE','MANUAL')",
-                fx.accountId(), budget, "Forecast pending", new BigDecimal("100"), new BigDecimal("20"));
+        long category = jdbc.queryForObject("INSERT INTO categories (account_id,name,normalized_name,type,status) VALUES (?,?,?,'EXPENSE','ACTIVE') RETURNING id",
+                Long.class, fx.accountId(), "Forecast pending " + System.nanoTime(), "forecast-pending-" + System.nanoTime());
+        long paymentMethod = paymentMethod(fx.accountId());
+        expense(fx.accountId(), category, paymentMethod, fx.admin(), 20, "2026-12-09");
+        jdbc.update("INSERT INTO sub_budgets (account_id,budget_id,category_id,name,planned_amount,spent_amount,status,source_type) VALUES (?,?,?,?, ?,?,'ACTIVE','MANUAL')",
+                fx.accountId(), budget, category, "Forecast pending", new BigDecimal("100"), BigDecimal.ZERO);
         long project = jdbc.queryForObject("INSERT INTO projects (account_id,name,state,scope,idempotency_key,request_hash) VALUES (?,?,'ACTIVE','FAMILY',?,?) RETURNING id",
                 Long.class, fx.accountId(), "Forecast project", "forecast-project-" + System.nanoTime(), "a".repeat(64));
         jdbc.update("INSERT INTO project_commitments (account_id,project_id,description,expected_amount,expected_date,status,idempotency_key,request_hash) VALUES (?,?,?, ?,?,'COMMITTED',?,?)",
@@ -79,6 +83,38 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         assertThat(estimated.consumption().value()).isEqualByComparingTo("80");
         assertThat(view.accumulatedDelta().value()).isEqualByComparingTo("220");
         assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1220");
+    }
+
+    @Test
+    void budgetForecastUsesEffectiveExactDescendantAndParticipantExecution() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        opening(fx, new BigDecimal("1000"));
+        long root = jdbc.queryForObject("INSERT INTO categories (account_id,name,normalized_name,type,status) VALUES (?,?,?,'EXPENSE','ACTIVE') RETURNING id",
+                Long.class, fx.accountId(), "Forecast root " + System.nanoTime(), "forecast-root-" + System.nanoTime());
+        long child = jdbc.queryForObject("INSERT INTO categories (account_id,parent_category_id,name,normalized_name,type,status) VALUES (?,?,?,?,'EXPENSE','ACTIVE') RETURNING id",
+                Long.class, fx.accountId(), root, "Forecast child " + System.nanoTime(), "forecast-child-" + System.nanoTime());
+        long assigned = category(fx.accountId(), "EXPENSE");
+        int paymentMethod = (int) paymentMethod(fx.accountId());
+        expense(fx.accountId(), child, paymentMethod, fx.admin(), 30, "2026-12-09");
+        expense(fx.accountId(), assigned, paymentMethod, fx.admin(), 20, "2026-12-09");
+        long budget = jdbc.queryForObject("INSERT INTO budgets (account_id,year,month,status) VALUES (?,?,?,'ACTIVE') RETURNING id",
+                Long.class, fx.accountId(), 2026, 12);
+        jdbc.update("INSERT INTO sub_budgets (account_id,budget_id,category_id,category_scope,name,planned_amount,status,source_type) VALUES (?,?,?,?,?,?, 'ACTIVE','MANUAL')",
+                fx.accountId(), budget, root, "DESCENDANTS", "Root plan", new BigDecimal("100"));
+        jdbc.update("INSERT INTO sub_budgets (account_id,budget_id,category_id,category_scope,participant_id,name,planned_amount,status,source_type) VALUES (?,?,?,?,?,?,?,'ACTIVE','MANUAL')",
+                fx.accountId(), budget, assigned, "EXACT", fx.admin(), "Participant plan", new BigDecimal("50"));
+
+        var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.CALENDAR_MONTH, null,
+                LocalDate.of(2026, 12, 10), null, null, null, null);
+        var estimated = view.periods().get(0).estimated();
+
+        assertThat(estimated.budgetPlanned().value()).isEqualByComparingTo("150");
+        assertThat(estimated.executed().value()).isEqualByComparingTo("50");
+        assertThat(estimated.pendingBudget().value()).isEqualByComparingTo("100");
+        assertThat(estimated.cashOut().value()).isEqualByComparingTo("100");
+        assertThat(estimated.consumption().value()).isEqualByComparingTo("100");
+        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("900");
     }
 
     @Test
@@ -127,6 +163,30 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         assertThat(cashOut).isEqualByComparingTo("100"); // withheld interest has no cash outflow; standard fee remains contractual.
         assertThat(unknownCashOut).isEqualByComparingTo("100");
         assertThat(view.completeness()).isEqualTo("PARTIAL");
+    }
+
+    @Test
+    void partialAndExtraordinaryDebtPaymentsDoNotCompleteContractualSchedule() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        opening(fx, new BigDecimal("1000"));
+        long debt = jdbc.queryForObject("INSERT INTO debts (account_id,participant_id,source_type,name,total_amount,remaining_amount,scheduled_total_amount,installment_count,installment_amount,start_date,state) VALUES (?,?,'MANUAL',?,?,?,?,?,?,?,'ACTIVE') RETURNING id",
+                Long.class, fx.accountId(), fx.admin(), "Uncertain schedule", new BigDecimal("300"), new BigDecimal("300"), new BigDecimal("300"), 3, new BigDecimal("100"), LocalDate.of(2026, 12, 1));
+        jdbc.update("INSERT INTO debt_payments (account_id,debt_id,participant_id,payment_type,amount,capital_amount,interest_amount,currency,payment_date,status,cashflow_treatment) VALUES (?,?,?,'INSTALLMENT',40,40,0,'COP',?,'ACTIVE','CASH_OUTFLOW')",
+                fx.accountId(), debt, fx.admin(), LocalDate.of(2026, 12, 1));
+        jdbc.update("INSERT INTO debt_payments (account_id,debt_id,participant_id,payment_type,amount,capital_amount,interest_amount,currency,payment_date,status,cashflow_treatment) VALUES (?,?,?,'CAPITAL_PAYMENT',50,50,0,'COP',?,'ACTIVE','CASH_OUTFLOW')",
+                fx.accountId(), debt, fx.admin(), LocalDate.of(2026, 12, 5));
+
+        var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.CALENDAR_MONTH, null,
+                LocalDate.of(2026, 12, 10), null, null, null, null);
+        BigDecimal cashOut = view.periods().stream().map(p -> p.estimated().cashOut().value()).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal unknownCashOut = view.periods().stream().map(p -> p.unknown().cashOut().value()).filter(v -> v != null).reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        assertThat(cashOut).isEqualByComparingTo("0");
+        assertThat(unknownCashOut).isEqualByComparingTo("300");
+        assertThat(view.warnings()).contains("DEBT_PENDING_SCHEDULE_UNKNOWN");
+        assertThat(view.completeness()).isEqualTo("PARTIAL");
+        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1000");
     }
 
     @Test
