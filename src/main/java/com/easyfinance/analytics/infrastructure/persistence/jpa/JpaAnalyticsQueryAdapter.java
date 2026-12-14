@@ -827,6 +827,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
 
     private static String categoryParentJoin(com.easyfinance.analytics.application.query.CategoryAggregationLevel level) {
         return level == com.easyfinance.analytics.application.query.CategoryAggregationLevel.ROOT
+                || level == com.easyfinance.analytics.application.query.CategoryAggregationLevel.TREE
                 ? "LEFT JOIN categories p ON p.account_id = c.account_id AND p.id = c.parent_category_id"
                 : "";
     }
@@ -836,7 +837,13 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
     }
 
     private static String categoryNameExpression(String alias, com.easyfinance.analytics.application.query.CategoryAggregationLevel level) {
-        return level == com.easyfinance.analytics.application.query.CategoryAggregationLevel.ROOT ? "COALESCE(p.name, c.name)" : alias + ".name";
+        if (level == com.easyfinance.analytics.application.query.CategoryAggregationLevel.ROOT) {
+            return "COALESCE(p.name, c.name)";
+        }
+        if (level == com.easyfinance.analytics.application.query.CategoryAggregationLevel.TREE) {
+            return "CASE WHEN p.id IS NULL THEN c.name ELSE p.name || ' › ' || c.name END";
+        }
+        return alias + ".name";
     }
 
     private static PaymentMethodAmountItem paymentMethodItem(ResultSet rs) throws SQLException {

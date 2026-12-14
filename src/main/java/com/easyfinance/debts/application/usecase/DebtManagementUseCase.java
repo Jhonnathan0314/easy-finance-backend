@@ -61,6 +61,8 @@ public class DebtManagementUseCase implements
     private final DebtCapitalMovementRecorder capitalMovementRecorder;
     private final InterestOnlyConsistencyGuard consistencyGuard;
     @Autowired(required = false)
+    private com.easyfinance.shared.infrastructure.lock.AccountWriteLock accountWriteLock;
+    @Autowired(required = false)
     private AuditEventPort audit;
 
     /** Legacy constructor: scheduled debts only (no interest-only facts, no capital movements). */
@@ -161,6 +163,7 @@ public class DebtManagementUseCase implements
     public DebtResponse createInstallmentExpenseDebt(CreateInstallmentExpenseDebtCommand command) {
         CurrentUser currentUser = currentUser();
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        lockAccountWrite(command.accountId());
         Long assignedParticipantId = assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         expenseOriginValidationPort.validateInstallmentOrigin(command.accountId(), command.originExpenseId());
         Debt debt = Debt.createFromInstallmentExpense(
@@ -189,6 +192,10 @@ public class DebtManagementUseCase implements
                 savedDebt.startDate()
         ));
         return toResponse(savedDebt);
+    }
+
+    private void lockAccountWrite(Long accountId) {
+        if (accountWriteLock != null) accountWriteLock.lockWrite(accountId);
     }
 
     @Override

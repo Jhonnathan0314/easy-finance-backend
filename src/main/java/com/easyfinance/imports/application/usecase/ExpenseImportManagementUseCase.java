@@ -80,6 +80,8 @@ public class ExpenseImportManagementUseCase implements PreviewExpenseImportPort,
     private final ExpenseImportTemplateGeneratorPort templateGeneratorPort;
     private final ExpenseImportRepositoryPort importRepository;
     private final CreateImportedExpensePort createImportedExpensePort;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.easyfinance.shared.infrastructure.lock.AccountWriteLock accountWriteLock;
     private final CreateDebtPaymentExpensePort createDebtPaymentExpensePort;
     private final RegisterDebtPaymentPort registerDebtPaymentPort;
     private final long maxFileSizeBytes;
@@ -142,6 +144,7 @@ public class ExpenseImportManagementUseCase implements PreviewExpenseImportPort,
     public ExpenseImportBatchResponse confirm(Long accountId, Long batchId) {
         CurrentUser currentUser = currentUser();
         accountAuthorizationService.requireActiveMemberForActiveAccount(accountId, currentUser.participantId());
+        lockAccountWrite(accountId);
         ExpenseImportBatch batch = importRepository.findByAccountIdAndIdForUpdate(accountId, batchId)
                 .orElseThrow(() -> new NotFoundException("IMPORT_BATCH_NOT_FOUND", "Import batch was not found."));
         ExpenseImportBatch confirmed = batch.confirm(Instant.now());
@@ -194,6 +197,10 @@ public class ExpenseImportManagementUseCase implements PreviewExpenseImportPort,
         } catch (DomainException ex) {
             throw new BusinessRuleViolationException("IMPORT_CONFIRMATION_FAILED", "Expense import confirmation failed.", ex);
         }
+    }
+
+    private void lockAccountWrite(Long accountId) {
+        if (accountWriteLock != null) accountWriteLock.lockWrite(accountId);
     }
 
     @Override

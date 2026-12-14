@@ -142,6 +142,9 @@ public class CatalogManagementUseCase implements
             throw new BusinessRuleViolationException("CATEGORY_TYPE_CHANGE_NOT_ALLOWED", "Category type cannot be changed.");
         }
         if (command.parentCategorySpecified() && !Objects.equals(command.parentCategoryId(), category.parentCategoryId())) {
+            if (Objects.equals(command.parentCategoryId(), category.id())) {
+                throw new BusinessRuleViolationException("CATEGORY_PARENT_SELF_REFERENCE", "A category cannot be its own parent.");
+            }
             if (categoryRepository.existsChild(command.accountId(), category.id())) {
                 throw new BusinessRuleViolationException("CATEGORY_PARENT_CHANGE_NOT_ALLOWED_AFTER_USE", "A category with children cannot change parent.");
             }

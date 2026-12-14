@@ -203,6 +203,16 @@ class CatalogManagementUseCaseTest {
     }
 
     @Test
+    void selfParentingIsRejectedAsBusinessRule() {
+        givenAdminAccess(AccountStatus.ACTIVE);
+        Category root = category(CatalogStatus.ACTIVE);
+        when(categoryRepository.findByAccountIdAndId(1L, 1L)).thenReturn(Optional.of(root));
+
+        assertThatThrownBy(() -> useCase.updateCategory(new UpdateCategoryCommand(1L, 1L, 1L, true, "Food", null, CategoryType.EXPENSE)))
+                .isInstanceOfSatisfying(BusinessRuleViolationException.class, ex -> assertThat(ex.code()).isEqualTo("CATEGORY_PARENT_SELF_REFERENCE"));
+    }
+
+    @Test
     void updateCategoryInArchivedAccountFails() {
         givenAdminAccess(AccountStatus.ARCHIVED);
 
