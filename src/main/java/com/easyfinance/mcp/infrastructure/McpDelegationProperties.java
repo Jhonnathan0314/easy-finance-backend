@@ -3,9 +3,12 @@ package com.easyfinance.mcp.infrastructure;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 @ConfigurationProperties(prefix = "easy-finance.security.mcp-delegation")
 public class McpDelegationProperties {
+    public static final Duration ABSOLUTE_MAX_TTL = Duration.ofSeconds(60);
     private boolean enabled;
     private String issuer;
     private String audience = "easy-finance-backend";
@@ -13,6 +16,7 @@ public class McpDelegationProperties {
     private String allowedClientSubjectDn;
     private boolean mtlsRequired = true;
     private Duration maxTtl = Duration.ofSeconds(60);
+    private Set<String> allowedAlgorithms = new LinkedHashSet<>(Set.of("RS256", "ES256"));
     private String readPath = "/api/v1/accounts/{accountId}/reports/financial";
 
     public boolean isEnabled() { return enabled; }
@@ -28,7 +32,14 @@ public class McpDelegationProperties {
     public boolean isMtlsRequired() { return mtlsRequired; }
     public void setMtlsRequired(boolean mtlsRequired) { this.mtlsRequired = mtlsRequired; }
     public Duration getMaxTtl() { return maxTtl; }
-    public void setMaxTtl(Duration maxTtl) { this.maxTtl = maxTtl; }
+    public void setMaxTtl(Duration maxTtl) {
+        if (maxTtl == null || maxTtl.isNegative() || maxTtl.isZero() || maxTtl.compareTo(ABSOLUTE_MAX_TTL) > 0) {
+            throw new IllegalArgumentException("MCP delegation TTL must be positive and no greater than 60 seconds.");
+        }
+        this.maxTtl = maxTtl;
+    }
+    public Set<String> getAllowedAlgorithms() { return allowedAlgorithms; }
+    public void setAllowedAlgorithms(Set<String> allowedAlgorithms) { this.allowedAlgorithms = allowedAlgorithms; }
     public String getReadPath() { return readPath; }
     public void setReadPath(String readPath) { this.readPath = readPath; }
 }

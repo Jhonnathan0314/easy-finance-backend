@@ -75,11 +75,25 @@ class McpDelegationValidatorTest {
         assertThrows(JwtAuthenticationException.class, () -> validator.validate("revoked", 1L));
     }
 
+    @Test
+    void rejectsMissingCorrelationIdNotBeforeAndFutureIssuedAt() {
+        var missing = Jwt.withTokenValue("token").header("alg", "RS256").issuer("https://mcp.test").subject("7")
+                .audience(java.util.List.of("easy-finance-backend")).issuedAt(Instant.now().minusSeconds(1)).expiresAt(Instant.now().plusSeconds(30))
+                .claim("jti", "missing-correlation").claim("account_id", 1L).claim("participant_id", "70")
+                .claim("scope", "finance:read").build();
+        when(decoder.decode("missing")).thenReturn(missing);
+        assertThrows(JwtAuthenticationException.class, () -> validator.validate("missing", 1L));
+
+        var future = jwt(Instant.now().plusSeconds(30), Instant.now().plusSeconds(50), "future", "finance:read");
+        when(decoder.decode("future")).thenReturn(future);
+        assertThrows(JwtAuthenticationException.class, () -> validator.validate("future", 1L));
+    }
+
     private static Jwt jwt(Instant issuedAt, Instant expiresAt, String jti, String scope) { return jwt(issuedAt, expiresAt, jti, scope, 1L); }
     private static Jwt jwt(Instant issuedAt, Instant expiresAt, String jti, String scope, Long accountId) {
         return Jwt.withTokenValue("token").header("alg", "RS256").header("kid", "mcp-1")
                 .issuer("https://mcp.test").subject("7").audience(java.util.List.of("easy-finance-backend"))
-                .issuedAt(issuedAt).expiresAt(expiresAt)
-                .claim("jti", jti).claim("account_id", accountId).claim("participant_id", "70").claim("scope", scope).build();
+                .issuedAt(issuedAt).notBefore(issuedAt).expiresAt(expiresAt)
+                .claim("jti", jti).claim("correlation_id", "corr-1").claim("account_id", accountId).claim("participant_id", "70").claim("scope", scope).build();
     }
 }
