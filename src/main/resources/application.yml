@@ -89,7 +89,6 @@ easy-finance:
       allowed-client-subject-dn: ${MCP_DELEGATION_CLIENT_SUBJECT_DN:}
       mtls-required: ${MCP_DELEGATION_MTLS_REQUIRED:true}
       max-ttl: ${MCP_DELEGATION_MAX_TTL:PT60S}
-      allowed-algorithms: ${MCP_DELEGATION_ALLOWED_ALGORITHMS:RS256,ES256}
     internal-identity:
       enabled: ${INTERNAL_IDENTITY_ENABLED:false}
       mtls-required: ${INTERNAL_IDENTITY_MTLS_REQUIRED:true}

@@ -13,7 +13,6 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -27,7 +26,7 @@ public class SecurityConfig {
             HttpSecurity http,
             RestSecurityExceptionHandler restSecurityExceptionHandler,
             JwtAuthenticationFilter jwtAuthenticationFilter,
-            ObjectProvider<McpDelegationFilter> mcpDelegationFilter
+            McpDelegationFilter mcpDelegationFilter
     ) throws Exception {
         http
                 .cors(Customizer.withDefaults())
@@ -52,11 +51,11 @@ public class SecurityConfig {
                         .accessDeniedHandler(restSecurityExceptionHandler)
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(mcpDelegationFilter, JwtAuthenticationFilter.class)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable);
 
-        mcpDelegationFilter.ifAvailable(filter -> http.addFilterBefore(filter, JwtAuthenticationFilter.class));
         return http.build();
     }
 
