@@ -26,7 +26,8 @@ class FinancialReportQueryUseCaseTest {
                 mock(PeriodResolutionService.class), mock(JdbcTemplate.class), mock(com.easyfinance.analytics.application.port.out.AnalyticsQueryPort.class),
                 mock(com.easyfinance.funds.application.usecase.FundQueryUseCase.class), mock(com.easyfinance.savings.application.usecase.SavingsGoalUseCase.class),
                 mock(com.easyfinance.receivables.application.usecase.ReceivableUseCase.class), mock(com.easyfinance.assets.application.usecase.AssetUseCase.class),
-                mock(com.easyfinance.projects.application.usecase.ProjectUseCase.class), mock(com.easyfinance.shared.application.CardObligationsPort.class), new com.fasterxml.jackson.databind.ObjectMapper());
+                mock(com.easyfinance.projects.application.usecase.ProjectUseCase.class), mock(com.easyfinance.shared.application.CardObligationsPort.class), new com.fasterxml.jackson.databind.ObjectMapper(),
+                mock(com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort.class));
     }
 
     @Test

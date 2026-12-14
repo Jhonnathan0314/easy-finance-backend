@@ -29,20 +29,29 @@ class FinancialReportIT extends PeriodsITSupport {
     void jsonAndXlsxUseTheSameSnapshotAndKeepUnknownValues() throws Exception {
         Fx fx = fixture();
         currentUser.as(fx.admin());
+        long expenseCategory = category(fx.accountId(), "EXPENSE");
+        long incomeCategory = category(fx.accountId(), "INCOME");
+        long paymentMethod = paymentMethod(fx.accountId());
+        expense(fx.accountId(), expenseCategory, paymentMethod, fx.admin(), 75, "2026-12-05");
+        income(fx.accountId(), incomeCategory, fx.admin(), 120, "2026-12-06");
         var request = new FinancialReportQuery(fx.accountId(), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10), null,
                 null, null, null, null, null, List.of("ECONOMIC", "POSITION", "CATEGORIES"), false, null, null, null, null);
 
         FinancialReportView json = reports.query(request);
+        var filtered = reports.query(new FinancialReportQuery(fx.accountId(), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10), null,
+                null, null, fx.admin(), expenseCategory, "LEAF", List.of("CATEGORIES"), false, null, null, null, null));
+        assertThat(filtered.sections().get("CATEGORIES").rows()).allSatisfy(row -> assertThat(row.get("categoryId")).isEqualTo(expenseCategory));
+        assertThat(filtered.sections().get("CATEGORIES").rows()).anySatisfy(row -> assertThat(row.get("amount")).isEqualTo(new java.math.BigDecimal("75.00")));
         var file = exports.export(request);
         exportAudit.record(fx.accountId(), "XLSX", json.metadata().contractVersion());
         assertThat(json.metadata().snapshotIsolation()).isEqualTo("REPEATABLE_READ");
         assertThat(json.position().totalNetWorth()).isNull();
 
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(file.content()))) {
-            var cash = workbook.getSheet("FlujoCaja");
-            String consumption = cash.getRow(1).getCell(1).getStringCellValue();
+            var economic = workbook.getSheet("Economico");
+            String consumption = valueFor(economic, "total.consumption.total");
             assertThat(new java.math.BigDecimal(consumption)).isEqualByComparingTo(json.economic().total().consumption().total());
-            assertThat(workbook.getSheet("Posicion").getRow(1).getCell(1).getStringCellValue()).isEmpty();
+            assertThat(valueFor(workbook.getSheet("Posicion"), "totalNetWorth")).isEqualTo("UNKNOWN");
             assertThat(workbook.getSheet("CATEGORIES")).isNotNull();
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE account_id=? AND event_type='FINANCIAL_REPORT_EXPORTED'", Integer.class, fx.accountId())).isEqualTo(1);
@@ -55,5 +64,37 @@ class FinancialReportIT extends PeriodsITSupport {
         var request = new FinancialReportQuery(fx.accountId(), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 13), null,
                 null, null, null, null, null, List.of("ECONOMIC"), false, null, null, null, null);
         assertThatThrownBy(() -> exports.export(request)).hasMessageContaining("admin");
+    }
+
+    @Test
+    void budgetsUseEf07RangeAndEffectiveEf16Execution() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        long category = category(fx.accountId(), "EXPENSE");
+        long paymentMethod = paymentMethod(fx.accountId());
+        expense(fx.accountId(), category, paymentMethod, fx.admin(), 40, "2026-12-05");
+        long budget = jdbc.queryForObject("INSERT INTO budgets(account_id,year,month,name,status,period_type,period_start,period_end) VALUES(?,?,?,?,?,?,?,?) RETURNING id", Long.class,
+                fx.accountId(), 2026, 12, "EF19 budget", "ACTIVE", "CALENDAR_MONTH", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
+        jdbc.update("INSERT INTO sub_budgets(account_id,budget_id,category_id,name,planned_amount,spent_amount,status,source_type,participant_id,category_scope) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                fx.accountId(), budget, category, "EF19 line", new java.math.BigDecimal("100"), java.math.BigDecimal.ZERO, "ACTIVE", "MANUAL", fx.admin(), "EXACT");
+
+        var report = reports.query(new FinancialReportQuery(fx.accountId(), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10), null,
+                null, null, fx.admin(), category, "LEAF", List.of("BUDGETS"), false, null, null, null, null));
+        var section = report.sections().get("BUDGETS");
+        assertThat(section.totals().get("plannedAmount")).isEqualTo(new java.math.BigDecimal("100.00"));
+        assertThat(section.totals().get("executedAmount")).isEqualTo(new java.math.BigDecimal("40.00"));
+        assertThat(section.totals().get("pendingAmount")).isEqualTo(new java.math.BigDecimal("60.00"));
+        assertThat(section.rows()).singleElement().satisfies(row -> assertThat(row.get("executed_amount")).isEqualTo(new java.math.BigDecimal("40.00")));
+    }
+
+    private String valueFor(org.apache.poi.ss.usermodel.Sheet sheet, String key) {
+        for (int row = 1; row <= sheet.getLastRowNum(); row++) {
+            var current = sheet.getRow(row);
+            if (current != null && key.equals(current.getCell(0).getStringCellValue())) {
+                var value = current.getCell(1);
+                return value.getCellType() == org.apache.poi.ss.usermodel.CellType.NUMERIC ? Double.toString(value.getNumericCellValue()) : value.getStringCellValue();
+            }
+        }
+        return null;
     }
 }

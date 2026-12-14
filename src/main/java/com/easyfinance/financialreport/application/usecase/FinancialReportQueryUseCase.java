@@ -14,7 +14,12 @@ import com.easyfinance.analytics.application.port.out.AnalyticsQueryPort;
 import com.easyfinance.analytics.application.query.CategoryAggregationLevel;
 import com.easyfinance.analytics.application.query.ExpenseBreakdownQuery;
 import com.easyfinance.analytics.application.query.IncomeBreakdownQuery;
+import com.easyfinance.analytics.application.query.CashflowGroupBy;
+import com.easyfinance.analytics.application.query.DebtAnalyticsQuery;
+import com.easyfinance.analytics.application.query.DebtAnalyticsState;
 import com.easyfinance.assets.application.usecase.AssetUseCase;
+import com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort;
+import com.easyfinance.budgets.domain.model.CategoryBudgetScope;
 import com.easyfinance.funds.application.usecase.FundQueryUseCase;
 import com.easyfinance.receivables.application.usecase.ReceivableUseCase;
 import com.easyfinance.savings.application.usecase.SavingsGoalUseCase;
@@ -52,13 +57,16 @@ public class FinancialReportQueryUseCase implements FinancialReportQueryPort {
     private final ProjectUseCase projects;
     private final CardObligationsPort cards;
     private final ObjectMapper mapper;
+    private final BudgetExpenseExecutionQueryPort budgetExecution;
 
     public FinancialReportQueryUseCase(FinancialFlowsUseCase flows, ForecastUseCase forecast, LiquidityContext ctx,
                                        PeriodResolutionService periods, JdbcTemplate jdbc, AnalyticsQueryPort analytics,
                                        FundQueryUseCase funds, SavingsGoalUseCase goals, ReceivableUseCase receivables,
-                                       AssetUseCase assets, ProjectUseCase projects, CardObligationsPort cards, ObjectMapper mapper) {
+                                       AssetUseCase assets, ProjectUseCase projects, CardObligationsPort cards, ObjectMapper mapper,
+                                       BudgetExpenseExecutionQueryPort budgetExecution) {
         this.flows = flows; this.forecast = forecast; this.ctx = ctx; this.periods = periods; this.jdbc = jdbc;
         this.analytics = analytics; this.funds = funds; this.goals = goals; this.receivables = receivables; this.assets = assets; this.projects = projects; this.cards = cards; this.mapper = mapper;
+        this.budgetExecution = budgetExecution;
     }
 
     @Override
@@ -66,6 +74,7 @@ public class FinancialReportQueryUseCase implements FinancialReportQueryPort {
     public FinancialReportView query(FinancialReportQuery r) {
         validate(r);
         ctx.reader(r.accountId());
+        validateFilters(r);
         LocalDate asOf = r.asOf() == null ? ctx.today() : r.asOf();
         PeriodType type = r.periodType() == null ? PeriodType.CALENDAR_MONTH : r.periodType();
         var resolved = periods.resolver(r.accountId(), type, r.cycleStartDay()).covering(r.from(), r.to());
@@ -81,7 +90,7 @@ public class FinancialReportQueryUseCase implements FinancialReportQueryPort {
         for (String raw : r.effectiveSections()) {
             String name = raw.toUpperCase(Locale.ROOT);
             if (name.equals("ECONOMIC") || name.equals("CASH") || name.equals("POSITION")) continue;
-            Section s = section(name, r);
+            Section s = section(name, r, resolved);
             sections.put(name, s);
             if (!"APPLIED".equals(s.status())) notApplicable.add(name);
         }
@@ -92,23 +101,25 @@ public class FinancialReportQueryUseCase implements FinancialReportQueryPort {
         List<Warning> warnings = new ArrayList<>();
         if (economic.totalNetWorth() == null) warnings.add(new Warning("UNKNOWN_TOTAL_NET_WORTH", "Liquidez o aperturas requeridas no permiten calcular totalNetWorth.", Map.of("source", "EF-09")));
         if (r.categoryId() != null && !r.effectiveSections().contains("CATEGORIES")) warnings.add(new Warning("CATEGORY_FILTER_SECTION_NOT_REQUESTED", "El filtro de categoría requiere solicitar la sección CATEGORIES.", Map.of("categoryId", r.categoryId())));
+        String completeness = globalCompleteness(economic.completeness(), sections, f, warnings);
         return new FinancialReportView(
                 new FinancialReportView.Metadata(r.accountId(), r.from(), r.to(), asOf, Instant.now(), "REPEATABLE_READ", "EF-19/v1"),
                 new FinancialReportView.Filters(new FinancialReportView.PeriodFilter(type.name(), r.cycleStartDay(), resolved.get(0).start(), resolved.get(resolved.size()-1).end()), r.participantId(), r.categoryId(), r.categoryScope(), r.effectiveSections(), notApplicable),
-                economic, position, sections, f, warnings, f == null ? economic.completeness() : f.completeness(),
+                economic, position, sections, f, warnings, completeness,
                 List.of(new Source("EF-09", "FinancialFlowsUseCase: economic, cash and position bridge", "CONFIRMED"), new Source("EF-17", "ForecastUseCase, only when explicitly requested", f == null ? "NOT_REQUESTED" : "ESTIMATED")));
     }
 
-    private Section section(String name, FinancialReportQuery r) {
+    private Section section(String name, FinancialReportQuery r, List<com.easyfinance.periods.domain.ResolvedPeriod> resolved) {
         long accountId = r.accountId();
         if (name.equals("CATEGORIES")) return categories(r);
         if (name.equals("DEBTS")) {
-            var d = analytics.getDebtSummary(accountId);
+            Object d = r.participantId() == null && r.categoryId() == null
+                    ? analytics.getDebtSummary(accountId)
+                    : analytics.getDebtAnalytics(new DebtAnalyticsQuery(accountId, r.from(), r.to(), CashflowGroupBy.MONTH, DebtAnalyticsState.ACTIVE, r.participantId(), r.categoryId(), null));
             return new Section("APPLIED", null, mapper.convertValue(d, new TypeReference<Map<String,Object>>() {}), List.of(), List.of());
         }
         if (name.equals("RECEIVABLES")) {
-            var items = receivables.list(accountId, null, null, "name", false, 0, 100).items().stream()
-                    .filter(v -> r.participantId() == null || Objects.equals(v.ownerParticipantId(), r.participantId())).toList();
+            var items = receivableRows(accountId, r.participantId());
             return rows("RECEIVABLES", mapper.convertValue(items, new TypeReference<List<Map<String,Object>>>() {}));
         }
         if (name.equals("FUNDS_GOALS")) return rows("FUNDS_GOALS", mapper.convertValue(funds.list(accountId, null, null, null, r.periodType() == null ? null : r.periodType().name(), r.cycleStartDay()), new TypeReference<List<Map<String,Object>>>() {}));
@@ -127,15 +138,15 @@ public class FinancialReportQueryUseCase implements FinancialReportQueryPort {
         if (name.equals("BUDGETS")) {
             List<Map<String,Object>> budgetRows;
             if (r.categoryId() == null && r.participantId() == null) {
-                budgetRows = jdbc.queryForList("select b.id,b.year,b.month,b.name,b.status,s.id as sub_budget_id,s.category_id,s.participant_id,s.planned_amount,s.category_scope from budgets b join sub_budgets s on s.budget_id=b.id where b.account_id=? order by b.year,b.month,s.id limit ?", accountId, MAX_ROWS);
+                budgetRows = jdbc.queryForList("select b.id,b.year,b.month,b.name,b.status,b.period_type,b.period_start,b.period_end,s.id as sub_budget_id,s.category_id,s.participant_id,s.planned_amount,s.category_scope from budgets b join sub_budgets s on s.budget_id=b.id where b.account_id=? order by b.year,b.month,s.id", accountId);
             } else if (r.categoryId() == null) {
-                budgetRows = jdbc.queryForList("select b.id,b.year,b.month,b.name,b.status,s.id as sub_budget_id,s.category_id,s.participant_id,s.planned_amount,s.category_scope from budgets b join sub_budgets s on s.budget_id=b.id where b.account_id=? and s.participant_id=? order by b.year,b.month,s.id limit ?", accountId, r.participantId(), MAX_ROWS);
+                budgetRows = jdbc.queryForList("select b.id,b.year,b.month,b.name,b.status,b.period_type,b.period_start,b.period_end,s.id as sub_budget_id,s.category_id,s.participant_id,s.planned_amount,s.category_scope from budgets b join sub_budgets s on s.budget_id=b.id where b.account_id=? and s.participant_id=? order by b.year,b.month,s.id", accountId, r.participantId());
             } else if (r.participantId() == null) {
-                budgetRows = jdbc.queryForList("with recursive category_tree(id) as (select id from categories where account_id=? and id=? union all select c.id from categories c join category_tree p on c.parent_category_id=p.id where c.account_id=?) select b.id,b.year,b.month,b.name,b.status,s.id as sub_budget_id,s.category_id,s.participant_id,s.planned_amount,s.category_scope from budgets b join sub_budgets s on s.budget_id=b.id where b.account_id=? and s.category_id in (select id from category_tree) order by b.year,b.month,s.id limit ?", accountId, r.categoryId(), accountId, accountId, MAX_ROWS);
+                budgetRows = jdbc.queryForList("with recursive category_tree(id) as (select id from categories where account_id=? and id=? union all select c.id from categories c join category_tree p on c.parent_category_id=p.id where c.account_id=?) select b.id,b.year,b.month,b.name,b.status,b.period_type,b.period_start,b.period_end,s.id as sub_budget_id,s.category_id,s.participant_id,s.planned_amount,s.category_scope from budgets b join sub_budgets s on s.budget_id=b.id where b.account_id=? and s.category_id in (select id from category_tree) order by b.year,b.month,s.id", accountId, r.categoryId(), accountId, accountId);
             } else {
-                budgetRows = jdbc.queryForList("with recursive category_tree(id) as (select id from categories where account_id=? and id=? union all select c.id from categories c join category_tree p on c.parent_category_id=p.id where c.account_id=?) select b.id,b.year,b.month,b.name,b.status,s.id as sub_budget_id,s.category_id,s.participant_id,s.planned_amount,s.category_scope from budgets b join sub_budgets s on s.budget_id=b.id where b.account_id=? and s.category_id in (select id from category_tree) and s.participant_id=? order by b.year,b.month,s.id limit ?", accountId, r.categoryId(), accountId, accountId, r.participantId(), MAX_ROWS);
+                budgetRows = jdbc.queryForList("with recursive category_tree(id) as (select id from categories where account_id=? and id=? union all select c.id from categories c join category_tree p on c.parent_category_id=p.id where c.account_id=?) select b.id,b.year,b.month,b.name,b.status,b.period_type,b.period_start,b.period_end,s.id as sub_budget_id,s.category_id,s.participant_id,s.planned_amount,s.category_scope from budgets b join sub_budgets s on s.budget_id=b.id where b.account_id=? and s.category_id in (select id from category_tree) and s.participant_id=? order by b.year,b.month,s.id", accountId, r.categoryId(), accountId, accountId, r.participantId());
             }
-            return rows("BUDGETS", budgetRows);
+            return budgetRows(r, resolved, budgetRows);
         }
         String table = null;
         if (table == null) return new Section("NOT_APPLICABLE", "UNKNOWN_SECTION", Map.of(), List.of(), List.of());
@@ -153,7 +164,41 @@ public class FinancialReportQueryUseCase implements FinancialReportQueryPort {
     }
 
     private Section rows(String name, List<Map<String,Object>> rows) {
+        if (rows.size() > MAX_ROWS) throw new BusinessRuleViolationException("REPORT_SECTION_TOO_LARGE", "La sección " + name + " supera el límite de " + MAX_ROWS + " filas.");
         return new Section("APPLIED", null, Map.of("rowCount", rows.size(), "source", name), rows, List.of());
+    }
+
+    private List<com.easyfinance.receivables.application.response.ReceivableResponses.ReceivableView> receivableRows(long accountId, Long participantId) {
+        var first = receivables.list(accountId, null, null, "name", false, 0, 100);
+        if (first.totalElements() > MAX_ROWS) throw new BusinessRuleViolationException("REPORT_SECTION_TOO_LARGE", "RECEIVABLES supera el límite de " + MAX_ROWS + " filas.");
+        List<com.easyfinance.receivables.application.response.ReceivableResponses.ReceivableView> all = new ArrayList<>(first.items());
+        for (int page = 1; page < first.totalPages(); page++) all.addAll(receivables.list(accountId, null, null, "name", false, page, 100).items());
+        return all.stream().filter(v -> participantId == null || Objects.equals(v.ownerParticipantId(), participantId)).toList();
+    }
+
+    private Section budgetRows(FinancialReportQuery r, List<com.easyfinance.periods.domain.ResolvedPeriod> resolved, List<Map<String,Object>> raw) {
+        if (raw.size() > MAX_ROWS) throw new BusinessRuleViolationException("REPORT_SECTION_TOO_LARGE", "BUDGETS supera el límite de " + MAX_ROWS + " filas.");
+        Set<String> labels = resolved.stream().map(p -> p.label().toString()).collect(java.util.stream.Collectors.toSet());
+        List<Map<String,Object>> filtered = raw.stream().filter(row -> labels.isEmpty() || labels.contains(row.get("year") + "-" + String.format("%02d", row.get("month")))).map(row -> (Map<String,Object>) new LinkedHashMap<>(row)).toList();
+        List<BudgetExpenseExecutionQueryPort.CategoryScopeKey> global = filtered.stream().filter(row -> row.get("participant_id") == null).map(row -> new BudgetExpenseExecutionQueryPort.CategoryScopeKey(((Number) row.get("category_id")).longValue(), scope(row.get("category_scope")))).toList();
+        List<BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey> participant = filtered.stream().filter(row -> row.get("participant_id") != null).map(row -> new BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey(((Number) row.get("category_id")).longValue(), ((Number) row.get("participant_id")).longValue(), scope(row.get("category_scope")))).toList();
+        Map<Long, java.math.BigDecimal> globalExecuted = global.isEmpty() ? Map.of() : budgetExecution.sumManualExecutionByCategoryScope(r.accountId(), r.from(), r.to(), global);
+        Map<BudgetExpenseExecutionQueryPort.CategoryParticipantKey, java.math.BigDecimal> participantExecuted = participant.isEmpty() ? Map.of() : budgetExecution.sumManualExecutionByCategoryParticipantScope(r.accountId(), r.from(), r.to(), participant);
+        List<Map<String,Object>> output = filtered.stream().<Map<String,Object>>map(row -> {
+            Map<String,Object> out = new LinkedHashMap<>(row); Long category = ((Number) row.get("category_id")).longValue();
+            java.math.BigDecimal executed = row.get("participant_id") == null ? globalExecuted.getOrDefault(category, java.math.BigDecimal.ZERO) : participantExecuted.getOrDefault(new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(category, ((Number) row.get("participant_id")).longValue()), java.math.BigDecimal.ZERO);
+            java.math.BigDecimal planned = new java.math.BigDecimal(row.get("planned_amount").toString()); out.put("executed_amount", executed); out.put("pending_amount", planned.subtract(executed).max(java.math.BigDecimal.ZERO)); return out;
+        }).toList();
+        java.math.BigDecimal planned = output.stream().map(x -> new java.math.BigDecimal(x.get("planned_amount").toString())).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+        java.math.BigDecimal executed = output.stream().map(x -> new java.math.BigDecimal(x.get("executed_amount").toString())).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+        return new Section("APPLIED", null, Map.of("rowCount", output.size(), "plannedAmount", planned, "executedAmount", executed, "pendingAmount", planned.subtract(executed).max(java.math.BigDecimal.ZERO), "periodType", r.periodType() == null ? PeriodType.CALENDAR_MONTH.name() : r.periodType().name()), output, List.of());
+    }
+
+    private CategoryBudgetScope scope(Object value) { return value == null ? CategoryBudgetScope.EXACT : CategoryBudgetScope.valueOf(value.toString().toUpperCase(Locale.ROOT)); }
+
+    private String globalCompleteness(String economic, Map<String,Section> sections, ForecastViews.ForecastView forecast, List<Warning> warnings) {
+        if (!"COMPLETE".equals(economic) || sections.values().stream().anyMatch(s -> !"APPLIED".equals(s.status())) || sections.values().stream().anyMatch(s -> !s.warnings().isEmpty()) || (forecast != null && !"COMPLETE".equals(forecast.completeness()))) return "PARTIAL";
+        return "COMPLETE";
     }
 
     private Section categories(FinancialReportQuery r) {
@@ -176,5 +221,15 @@ public class FinancialReportQueryUseCase implements FinancialReportQueryPort {
         if (r.to().isAfter(ctx.today())) throw new BusinessRuleViolationException("REPORT_TO_IN_FUTURE", "to no puede estar en el futuro.");
         if (r.from().plusYears(10).isBefore(r.to())) throw new BusinessRuleViolationException("REPORT_RANGE_TOO_LARGE", "El rango máximo es de 10 años.");
         if (r.sections() != null && r.sections().size() > 12) throw new BusinessRuleViolationException("REPORT_SECTIONS_TOO_MANY", "Máximo 12 secciones.");
+        if (r.categoryScope() != null && !r.categoryScope().isBlank()) {
+            try { CategoryAggregationLevel.valueOf(r.categoryScope().toUpperCase(Locale.ROOT)); } catch (IllegalArgumentException ex) { throw new BusinessRuleViolationException("REPORT_CATEGORY_SCOPE_INVALID", "categoryScope debe ser LEAF, ROOT o TREE."); }
+        }
+    }
+
+    private void validateFilters(FinancialReportQuery r) {
+        if (r.participantId() != null && jdbc.queryForObject("select count(*) from account_participants where account_id=? and participant_id=? and status='ACTIVE'", Integer.class, r.accountId(), r.participantId()) == 0)
+            throw new BusinessRuleViolationException("REPORT_PARTICIPANT_INVALID", "participantId debe pertenecer a la cuenta y estar activo.");
+        if (r.categoryId() != null && jdbc.queryForObject("select count(*) from categories where account_id=? and id=? and status='ACTIVE' and type in ('EXPENSE','INCOME')", Integer.class, r.accountId(), r.categoryId()) == 0)
+            throw new BusinessRuleViolationException("REPORT_CATEGORY_INVALID", "categoryId debe pertenecer a la cuenta y ser una categoría financiera activa.");
     }
 }
