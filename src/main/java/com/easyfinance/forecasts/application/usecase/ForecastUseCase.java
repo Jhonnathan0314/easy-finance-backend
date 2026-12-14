@@ -185,10 +185,10 @@ public class ForecastUseCase {
     private BigDecimal reservedFunds(long id) { return jdbc.queryForObject("SELECT COALESCE(SUM(balance),0) FROM v_fund_balances WHERE account_id=?", BigDecimal.class, id); }
     private BigDecimal futureCommitments(long id, LocalDate from, LocalDate to) { return jdbc.queryForObject("SELECT COALESCE(SUM(expected_amount-realized_amount),0) FROM project_commitments WHERE account_id=? AND status IN ('PLANNED','COMMITTED') AND expected_date BETWEEN ? AND ?", BigDecimal.class, id, from, to); }
     private RecurrenceEstimate futureRecurrences(long accountId, LocalDate asOf, LocalDate from, LocalDate to) {
-        return jdbc.query("SELECT o.amount,r.kind FROM recurrence_occurrences o JOIN recurrence_rules r ON r.account_id=o.account_id AND r.id=o.rule_id WHERE o.account_id=? AND o.scheduled_on>? AND o.scheduled_on BETWEEN ? AND ? AND o.state IN ('PLANNED','DUE') AND r.state='ACTIVE'", (rs, n) -> new Object[]{rs.getBigDecimal("amount"), rs.getString("kind")}, accountId, asOf, from, to)
-                .stream().reduce(new RecurrenceEstimate(ZERO, ZERO), (total, row) -> "INCOME".equals(row[1])
-                        ? new RecurrenceEstimate(total.income().add((BigDecimal) row[0]), total.expense())
-                        : new RecurrenceEstimate(total.income(), total.expense().add((BigDecimal) row[0])), (left, right) -> new RecurrenceEstimate(left.income().add(right.income()), left.expense().add(right.expense())));
+        return jdbc.queryForList("SELECT o.amount,r.kind FROM recurrence_occurrences o JOIN recurrence_rules r ON r.account_id=o.account_id AND r.id=o.rule_id WHERE o.account_id=? AND o.scheduled_on>? AND o.scheduled_on BETWEEN ? AND ? AND o.state IN ('PLANNED','DUE') AND r.state='ACTIVE'", accountId, asOf, from, to)
+                .stream().reduce(new RecurrenceEstimate(ZERO, ZERO), (total, row) -> "INCOME".equals(row.get("kind"))
+                        ? new RecurrenceEstimate(total.income().add((BigDecimal) row.get("amount")), total.expense())
+                        : new RecurrenceEstimate(total.income(), total.expense().add((BigDecimal) row.get("amount"))), (left, right) -> new RecurrenceEstimate(left.income().add(right.income()), left.expense().add(right.expense())));
     }
     private BudgetExecution futureBudgetExecution(long accountId, LocalDate periodStart, LocalDate periodEnd) {
         List<BudgetLine> lines = jdbc.query("""
