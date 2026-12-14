@@ -27,6 +27,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /** EF-17 read-only, stateless projection. It never inserts or updates a financial record. */
 @Service
@@ -125,11 +127,7 @@ public class ForecastUseCase {
             // assumptions/planned manual budget are scenario-adjusted, and a manual assumption
             // takes precedence over the same account-level plan to avoid double counting.
             BigDecimal plannedBaseOut = manualExpense.signum() > 0 ? manualExpense : pendingBudget;
-            BigDecimal matchedToBudget = recurrence.plans().stream()
-                    .filter(plan -> "EXPENSE".equals(plan.kind()))
-                    .filter(plan -> budget.lines().stream().anyMatch(line -> isSameBudgetSource(plan, line)))
-                    .map(RecurrencePlan::amount).reduce(ZERO, BigDecimal::add);
-            BigDecimal budgetCovered = matchedToBudget.min(pendingBudget);
+            BigDecimal budgetCovered = consumeCorrespondingBudget(recurrence.plans(), budget);
             BigDecimal plannedManualOut = plannedBaseOut.add(recurrence.expense().subtract(budgetCovered).max(ZERO));
             BigDecimal estimatedPlannedOut = scenarioOut(plannedManualOut, sc, hasFuture, outFactor);
             BigDecimal estimatedOut = estCashOut.add(estimatedPlannedOut);
@@ -187,7 +185,24 @@ public class ForecastUseCase {
 
     private static BigDecimal nullableZero(BigDecimal value) { return value == null ? ZERO : value; }
     private static boolean isSameBudgetSource(RecurrencePlan plan, BudgetLine line) {
-        return "MANUAL".equals(line.sourceType()) && Objects.equals(plan.categoryId(), line.categoryId()) && Objects.equals(plan.participantId(), line.participantId());
+        return "MANUAL".equals(line.sourceType()) && line.coveredCategoryIds().contains(plan.categoryId()) && Objects.equals(plan.participantId(), line.participantId());
+    }
+    private static BigDecimal consumeCorrespondingBudget(List<RecurrencePlan> plans, BudgetExecution budget) {
+        Map<Long, BigDecimal> remaining = new HashMap<>(budget.pendingByLine());
+        BigDecimal covered = ZERO;
+        for (RecurrencePlan plan : plans) {
+            if (!"EXPENSE".equals(plan.kind())) continue;
+            BigDecimal toCover = plan.amount();
+            for (BudgetLine line : budget.lines()) {
+                if (!isSameBudgetSource(plan, line)) continue;
+                BigDecimal available = remaining.getOrDefault(line.id(), ZERO);
+                BigDecimal used = available.min(toCover);
+                covered = covered.add(used); toCover = toCover.subtract(used);
+                remaining.put(line.id(), available.subtract(used));
+                if (toCover.signum() == 0) break;
+            }
+        }
+        return covered;
     }
     private static BigDecimal sum(BigDecimal left, BigDecimal right) {
         if (left == null) return right;
@@ -228,10 +243,11 @@ public class ForecastUseCase {
                 rs.getObject("participant_id", Long.class),
                 rs.getString("source_type"),
                 rs.getObject("debt_id", Long.class),
-                rs.getBigDecimal("planned_amount")), accountId, periodStart, periodEnd);
+                rs.getBigDecimal("planned_amount"),
+                categoryCoverage(accountId, rs.getObject("category_id", Long.class), CategoryBudgetScope.valueOf(rs.getString("category_scope")))), accountId, periodStart, periodEnd);
         BigDecimal planned = lines.stream().map(BudgetLine::planned).reduce(ZERO, BigDecimal::add);
         List<BudgetLine> manual = lines.stream().filter(line -> "MANUAL".equals(line.sourceType()) && line.categoryId() != null).toList();
-        if (manual.isEmpty()) return new BudgetExecution(planned, ZERO, ZERO, lines);
+        if (manual.isEmpty()) return new BudgetExecution(planned, ZERO, ZERO, lines, Map.of());
 
         List<BudgetExpenseExecutionQueryPort.CategoryScopeKey> globalKeys = manual.stream()
                 .filter(line -> line.participantId() == null)
@@ -258,7 +274,9 @@ public class ForecastUseCase {
         BigDecimal pending = manual.stream()
                 .map(line -> line.planned().subtract(allocated.getOrDefault(line.id(), ZERO)).max(ZERO))
                 .reduce(ZERO, BigDecimal::add);
-        return new BudgetExecution(planned, executed, pending, lines);
+        Map<Long, BigDecimal> pendingByLine = new HashMap<>();
+        for (BudgetLine line : manual) pendingByLine.put(line.id(), line.planned().subtract(allocated.getOrDefault(line.id(), ZERO)).max(ZERO));
+        return new BudgetExecution(planned, executed, pending, lines, pendingByLine);
     }
 
     private Map<Long, BigDecimal> allocateExecution(List<BudgetLine> lines, BigDecimal effective) {
@@ -383,9 +401,19 @@ public class ForecastUseCase {
         return new ReceivableEstimate(totals[0], unknown[0] ? null : totals[1], unknown[0] ? null : totals[2], totals[3], totals[4], unknown[0] ? List.of("RECEIVABLE_SCHEDULE_PARTIAL") : List.of(), unknown[0]);
     }
 
-    record BudgetLine(long id, Long categoryId, CategoryBudgetScope scope, Long participantId, String sourceType, Long debtId, BigDecimal planned) {}
+    private Set<Long> categoryCoverage(long accountId, Long categoryId, CategoryBudgetScope scope) {
+        if (categoryId == null) return Set.of();
+        if (scope == CategoryBudgetScope.EXACT) return Set.of(categoryId);
+        return jdbc.queryForList("SELECT id FROM categories WHERE account_id=? AND (id=? OR parent_category_id=?)", Long.class, accountId, categoryId, categoryId)
+                .stream().collect(Collectors.toSet());
+    }
+    record BudgetLine(long id, Long categoryId, CategoryBudgetScope scope, Long participantId, String sourceType, Long debtId, BigDecimal planned, Set<Long> coveredCategoryIds) {
+        BudgetLine(long id, Long categoryId, CategoryBudgetScope scope, Long participantId, String sourceType, Long debtId, BigDecimal planned) {
+            this(id, categoryId, scope, participantId, sourceType, debtId, planned, categoryId == null ? Set.of() : Set.of(categoryId));
+        }
+    }
     private record BudgetExecutionKey(Long categoryId, Long participantId) {}
-    private record BudgetExecution(BigDecimal planned, BigDecimal executed, BigDecimal pending, List<BudgetLine> lines) {}
+    private record BudgetExecution(BigDecimal planned, BigDecimal executed, BigDecimal pending, List<BudgetLine> lines, Map<Long, BigDecimal> pendingByLine) {}
     private record DebtPaymentEvidence(LocalDate paymentDate, String paymentType, BigDecimal amount, String cashflowTreatment) {}
     private record DebtEstimate(BigDecimal cashOut, BigDecimal capital, BigDecimal interest, BigDecimal unknownCapital, BigDecimal unknownInterest, BigDecimal unknownCashOut, boolean hasUnknown, List<String> warnings) {}
     private record ReceivableEstimate(BigDecimal cashIn, BigDecimal capital, BigDecimal interest, BigDecimal unknownCapital, BigDecimal unknownCashIn, List<String> warnings, boolean hasUnknown) {}

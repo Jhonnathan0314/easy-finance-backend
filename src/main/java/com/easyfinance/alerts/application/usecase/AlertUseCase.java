@@ -22,6 +22,8 @@ import com.easyfinance.forecasts.application.response.ForecastViews;
 import com.easyfinance.periods.domain.PeriodType;
 import com.easyfinance.periods.application.service.PeriodResolutionService;
 import com.easyfinance.periods.domain.ResolvedPeriod;
+import com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort;
+import com.easyfinance.budgets.domain.model.CategoryBudgetScope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -31,7 +33,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 @Service
@@ -45,11 +49,12 @@ public class AlertUseCase {
     private final CreateIncomePort incomes;
     private final ForecastUseCase forecasts;
     private final PeriodResolutionService periods;
+    private final BudgetExpenseExecutionQueryPort budgetExecution;
 
     public AlertUseCase(JdbcTemplate jdbc, LiquidityContext ctx, IdempotencyService idempotency, AuditEventPort audit,
-                        CreateExpensePort expenses, CreateIncomePort incomes, ForecastUseCase forecasts, PeriodResolutionService periods) {
+                        CreateExpensePort expenses, CreateIncomePort incomes, ForecastUseCase forecasts, PeriodResolutionService periods, BudgetExpenseExecutionQueryPort budgetExecution) {
         this.jdbc = jdbc; this.ctx = ctx; this.idempotency = idempotency; this.audit = audit;
-        this.expenses = expenses; this.incomes = incomes; this.forecasts = forecasts; this.periods = periods;
+        this.expenses = expenses; this.incomes = incomes; this.forecasts = forecasts; this.periods = periods; this.budgetExecution = budgetExecution;
     }
 
     public record CreateRule(String kind, String description, BigDecimal amount, Long participantId, Long categoryId,
@@ -81,7 +86,7 @@ public class AlertUseCase {
     @Transactional
     public List<AlertViews.AlertView> refresh(long accountId) {
         ctx.reader(accountId); ctx.lockAccountShared(accountId); List<AlertViews.AlertView> generated = refreshInternal(accountId); generated.addAll(refreshFinancialConnectors(accountId)); generated.addAll(refreshForecastAlerts(accountId));
-        List<AlertViews.AlertView> result = generated.stream().filter(a -> visibleTo(accountId, a.id(), ctx.user().participantId())).toList();
+        List<AlertViews.AlertView> result = generated.stream().filter(a -> visibleTo(accountId, a.id(), ctx.user().participantId())).map(a -> alertById(accountId, a.id(), ctx.user().participantId())).toList();
         ctx.audit("ALERTS_REFRESHED", "ACCOUNT", accountId, accountId, java.util.Map.of("generated", generated.size(), "visible", result.size()), null, java.util.Map.of("generated", generated.size(), "visible", result.size()));
         return result;
     }
@@ -179,11 +184,30 @@ public class AlertUseCase {
         jdbc.query("SELECT id,financial_account_id,cut_date FROM card_statements WHERE account_id=? AND status='ACTIVE' AND cut_date BETWEEN CURRENT_DATE AND CURRENT_DATE + (? * INTERVAL '1 day')", (rs,n) -> { LocalDate cut=rs.getObject("cut_date",LocalDate.class); out.add(upsertConnectorAlert(accountId,"CARD_CUT","CARD_STATEMENT",rs.getLong("id"),cut,"INFO","CONFIRMED","Corte de tarjeta","Se acerca el corte de la tarjeta","CARD_CUT:"+rs.getLong("id")+":"+cut,List.of(rs.getLong("id"),cut),null)); return null; }, accountId, days);
         jdbc.query("SELECT id,owner_participant_id,name,principal_outstanding FROM receivables WHERE account_id=? AND state='ACTIVE' AND principal_outstanding>0", (rs,n) -> { out.add(upsertConnectorAlert(accountId,"RECEIVABLE_OUTSTANDING","RECEIVABLE",rs.getLong("id"),null,"INFO","UNKNOWN","Cuenta por cobrar pendiente",rs.getString("name")+" · capital pendiente "+rs.getBigDecimal("principal_outstanding")+" COP; fecha de cobro no conocida","RECEIVABLE:"+rs.getLong("id")+":OUTSTANDING",List.of(rs.getLong("id"),rs.getBigDecimal("principal_outstanding")),rs.getLong("owner_participant_id"))); return null; }, accountId);
         BigDecimal threshold = jdbc.queryForList("SELECT COALESCE(MAX(budget_threshold_percent),100) AS threshold FROM alert_preferences WHERE account_id=? AND enabled", accountId).stream().findFirst().map(r -> (BigDecimal) r.get("threshold")).orElse(new BigDecimal("100"));
-        jdbc.query("SELECT sb.id,sb.name,sb.planned_amount,sb.spent_amount,b.year,b.month FROM sub_budgets sb JOIN budgets b ON b.account_id=sb.account_id AND b.id=sb.budget_id WHERE sb.account_id=? AND sb.status='ACTIVE' AND b.status='ACTIVE' AND b.year=EXTRACT(YEAR FROM CURRENT_DATE)::int AND b.month=EXTRACT(MONTH FROM CURRENT_DATE)::int AND sb.planned_amount>0 AND sb.spent_amount>=sb.planned_amount*(?/100)", (rs,n) -> { String key="BUDGET:"+rs.getLong("id")+":"+rs.getInt("year")+":"+rs.getInt("month"); out.add(upsertConnectorAlert(accountId,"BUDGET_THRESHOLD","BUDGET",rs.getLong("id"),null,"WARNING","CONFIRMED","Umbral presupuestario alcanzado",rs.getString("name")+" · ejecutado "+rs.getBigDecimal("spent_amount")+" de "+rs.getBigDecimal("planned_amount")+" COP",key,List.of(rs.getLong("id"),rs.getBigDecimal("spent_amount"),threshold),null)); return null; }, accountId, threshold);
+        ResolvedPeriod currentPeriod = periods.operative(accountId).resolveDate(ctx.today());
+        effectiveBudgetAlerts(accountId, currentPeriod, threshold, out);
         jdbc.query("SELECT p.id,p.name,s.current_budget,s.executed,s.committed,s.overspent FROM projects p JOIN v_project_budget_status s ON s.account_id=p.account_id AND s.project_id=p.id WHERE p.account_id=? AND p.state IN ('ACTIVE','ON_HOLD') AND (s.overspent>0 OR (s.current_budget>0 AND (s.executed+s.committed)>=s.current_budget))", (rs,n) -> { BigDecimal overspent=rs.getBigDecimal("overspent"); out.add(upsertConnectorAlert(accountId,"PROJECT_THRESHOLD","PROJECT",rs.getLong("id"),null,"WARNING","CONFIRMED","Desviación de proyecto",rs.getString("name")+" · " +(overspent.signum()>0?"exceso "+overspent:"presupuesto comprometido"),"PROJECT:"+rs.getLong("id")+":"+LocalDate.now(ZONE),List.of(rs.getLong("id"),rs.getBigDecimal("executed"),rs.getBigDecimal("committed"),overspent),null)); return null; }, accountId);
         jdbc.query("SELECT g.goal_id,g.fund_id,f.owner_participant_id,f.name,f.target_amount,f.target_date,g.balance,g.shortfall FROM v_savings_goal_status g JOIN funds f ON f.account_id=g.account_id AND f.id=g.fund_id WHERE g.account_id=? AND g.goal_state='ACTIVE' AND f.state='ACTIVE' AND g.shortfall>0 AND f.target_date IS NOT NULL AND f.target_date<=CURRENT_DATE + (? * INTERVAL '1 day')", (rs,n) -> { out.add(upsertConnectorAlert(accountId,"GOAL_CONTRIBUTION","SAVINGS_GOAL",rs.getLong("goal_id"),rs.getObject("target_date",LocalDate.class),"INFO","CONFIRMED","Aporte de meta pendiente",rs.getString("name")+" · faltan "+rs.getBigDecimal("shortfall")+" COP","GOAL:"+rs.getLong("goal_id")+":"+rs.getObject("target_date",LocalDate.class),List.of(rs.getLong("goal_id"),rs.getBigDecimal("balance"),rs.getBigDecimal("shortfall")),rs.getObject("owner_participant_id",Long.class))); return null; }, accountId, days);
         jdbc.query("SELECT id,owner_participant_id,name,target_amount,target_date FROM funds WHERE account_id=? AND state='ACTIVE' AND target_date IS NOT NULL AND target_date<=CURRENT_DATE + (? * INTERVAL '1 day') AND NOT EXISTS (SELECT 1 FROM fund_goal_profiles g WHERE g.account_id=funds.account_id AND g.fund_id=funds.id)", (rs,n) -> { out.add(upsertConnectorAlert(accountId,"FUND_CONTRIBUTION","FUND",rs.getLong("id"),rs.getObject("target_date",LocalDate.class),"INFO","ESTIMATED","Aporte de fondo pendiente",rs.getString("name")+" · objetivo "+rs.getBigDecimal("target_amount")+" COP","FUND:"+rs.getLong("id")+":"+rs.getObject("target_date",LocalDate.class),List.of(rs.getLong("id"),rs.getBigDecimal("target_amount")),rs.getObject("owner_participant_id",Long.class))); return null; }, accountId, days);
         return out;
+    }
+    private void effectiveBudgetAlerts(long accountId, ResolvedPeriod period, BigDecimal threshold, List<AlertViews.AlertView> out) {
+        record Line(long id, Long categoryId, CategoryBudgetScope scope, Long participantId, BigDecimal planned, String name) {}
+        record GroupKey(Long categoryId, CategoryBudgetScope scope, Long participantId) {}
+        List<Line> lines = jdbc.query("SELECT sb.id,sb.category_id,sb.category_scope,sb.participant_id,sb.planned_amount,sb.name FROM sub_budgets sb JOIN budgets b ON b.account_id=sb.account_id AND b.id=sb.budget_id WHERE sb.account_id=? AND b.period_start=? AND b.period_end=? AND sb.status='ACTIVE' AND b.status='ACTIVE' AND sb.planned_amount>0", (rs,n) -> new Line(rs.getLong("id"),rs.getObject("category_id",Long.class),CategoryBudgetScope.valueOf(rs.getString("category_scope")),rs.getObject("participant_id",Long.class),rs.getBigDecimal("planned_amount"),rs.getString("name")), accountId, period.start(), period.end());
+        List<Line> manual=lines.stream().filter(l -> l.categoryId()!=null).toList(); if(manual.isEmpty()) return;
+        Map<Long,BigDecimal> executed=new HashMap<>();
+        manual.stream().collect(java.util.stream.Collectors.groupingBy(l->new GroupKey(l.categoryId(),l.scope(),l.participantId()))).forEach((key,group)->{
+            BigDecimal effective;
+            if (key.participantId()==null) {
+                effective=budgetExecution.sumManualExecutionByCategoryScope(accountId,period.start(),period.end(),List.of(new BudgetExpenseExecutionQueryPort.CategoryScopeKey(key.categoryId(),key.scope()))).getOrDefault(key.categoryId(),BigDecimal.ZERO);
+            } else {
+                effective=budgetExecution.sumManualExecutionByCategoryParticipantScope(accountId,period.start(),period.end(),List.of(new BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey(key.categoryId(),key.participantId(),key.scope()))).getOrDefault(new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(key.categoryId(),key.participantId()),BigDecimal.ZERO);
+            }
+            BigDecimal total=group.stream().map(Line::planned).reduce(BigDecimal.ZERO,BigDecimal::add); BigDecimal used=BigDecimal.ZERO;
+            for(int i=0;i<group.size();i++){Line l=group.get(i); BigDecimal share=i==group.size()-1?effective.subtract(used):effective.multiply(l.planned()).divide(total,2,java.math.RoundingMode.HALF_UP); executed.put(l.id(),share); used=used.add(share);}
+        });
+        for(Line l:manual){BigDecimal value=executed.getOrDefault(l.id(),BigDecimal.ZERO); if(value.compareTo(l.planned().multiply(threshold).divide(new BigDecimal("100"),2,java.math.RoundingMode.HALF_UP))>=0){String key="BUDGET:"+l.id()+":"+period.start()+":"+period.end(); out.add(upsertConnectorAlert(accountId,"BUDGET_THRESHOLD","BUDGET",l.id(),null,"WARNING","CONFIRMED","Umbral presupuestario alcanzado",l.name()+" · ejecutado "+value+" de "+l.planned()+" COP",key,List.of(l.id(),value,l.planned(),threshold,period.start(),period.end()),null));}}
     }
     private AlertViews.AlertView upsertConnectorAlert(long accountId,String kind,String sourceType,Long sourceId,LocalDate dueDate,String severity,String basis,String title,String details,String dedupKey,Object hashSource,Long owner) {
         java.sql.Timestamp dueAt=dueDate==null?null:java.sql.Timestamp.valueOf(dueDate.atStartOfDay()); String hash=RequestHash.of(hashSource);
@@ -203,7 +227,8 @@ public class AlertUseCase {
     private LocalDate next(LocalDate d,String f){return switch(f){case"WEEKLY"->d.plusWeeks(1);case"BIWEEKLY"->d.plusWeeks(2);case"QUARTERLY"->d.plusMonths(3);case"YEARLY"->d.plusYears(1);default->d.plusMonths(1);};}
     private void addRecipients(long alertId,long accountId,Long owner){ jdbc.update("INSERT INTO financial_alert_recipients(alert_id,account_id,participant_id) SELECT ?,ap.account_id,ap.participant_id FROM account_participants ap LEFT JOIN alert_preferences pref ON pref.account_id=ap.account_id AND pref.participant_id=ap.participant_id WHERE ap.account_id=? AND ap.status='ACTIVE' AND COALESCE(pref.enabled,TRUE) AND (?::bigint IS NULL OR ap.participant_id=? OR ap.role='ACCOUNT_ADMIN') ON CONFLICT DO NOTHING",alertId,accountId,owner,owner); }
     private boolean visibleTo(long accountId,long alertId,long participantId){ return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM financial_alert_recipients r LEFT JOIN alert_preferences p ON p.account_id=r.account_id AND p.participant_id=r.participant_id WHERE r.account_id=? AND r.alert_id=? AND r.participant_id=? AND COALESCE(p.enabled,TRUE))",Boolean.class,accountId,alertId,participantId)); }
-    private AlertViews.AlertView alertById(long accountId,long id){return jdbc.query("SELECT a.id,a.kind,a.source_type,a.source_id,a.severity,a.basis,a.title,a.details,a.due_at,r.state,r.participant_id,a.dedup_key FROM financial_alerts a JOIN financial_alert_recipients r ON r.alert_id=a.id WHERE a.account_id=? AND a.id=? ORDER BY r.participant_id LIMIT 1",(rs,n)->new AlertViews.AlertView(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getObject(4,Long.class),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getTimestamp(9)==null?null:rs.getTimestamp(9).toInstant(),rs.getString(10),rs.getLong(11),rs.getString(12)),accountId,id).stream().findFirst().orElseThrow();}
+    private AlertViews.AlertView alertById(long accountId,long id){return alertById(accountId,id,null);}
+    private AlertViews.AlertView alertById(long accountId,long id,Long participantId){String recipient=participantId==null?"":" AND r.participant_id=?"; List<Object> args=new ArrayList<>(List.of(accountId,id)); if(participantId!=null) args.add(participantId); return jdbc.query("SELECT a.id,a.kind,a.source_type,a.source_id,a.severity,a.basis,a.title,a.details,a.due_at,r.state,r.participant_id,a.dedup_key FROM financial_alerts a JOIN financial_alert_recipients r ON r.alert_id=a.id WHERE a.account_id=? AND a.id=?"+recipient+" ORDER BY r.participant_id LIMIT 1",(rs,n)->new AlertViews.AlertView(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getObject(4,Long.class),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getTimestamp(9)==null?null:rs.getTimestamp(9).toInstant(),rs.getString(10),rs.getLong(11),rs.getString(12)),args.toArray()).stream().findFirst().orElseThrow();}
     private AlertViews.RecurrenceRuleView rule(long accountId,long id){return jdbc.query("SELECT id,kind,description,amount,currency,participant_id,category_id,payment_method_id,financial_account_id,frequency,day_spec,start_on,end_on,state,version FROM recurrence_rules WHERE account_id=? AND id=?",(rs,n)->new AlertViews.RecurrenceRuleView(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getBigDecimal(4),rs.getString(5),rs.getObject(6,Long.class),rs.getObject(7,Long.class),rs.getObject(8,Long.class),rs.getObject(9,Long.class),rs.getString(10),rs.getString(11),rs.getObject(12,LocalDate.class),rs.getObject(13,LocalDate.class),rs.getString(14),rs.getLong(15)),accountId,id).stream().findFirst().orElseThrow(()->new NotFoundException("RECURRENCE_NOT_FOUND","Recurrence rule was not found."));}
     private boolean member(long a,long p){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM account_participants WHERE account_id=? AND participant_id=? AND status='ACTIVE')",Boolean.class,a,p));}
     private static void validateRule(CreateRule c){if(c.kind()==null||!List.of("INCOME","EXPENSE").contains(c.kind()))throw new BusinessRuleViolationException("RECURRENCE_KIND_INVALID","kind must be INCOME or EXPENSE.");if(c.description()==null||c.description().isBlank()||c.description().length()>200)throw new BusinessRuleViolationException("RECURRENCE_DESCRIPTION_INVALID","description is required and has a maximum of 200 characters.");if(c.amount()==null||c.amount().signum()<=0)throw new BusinessRuleViolationException("RECURRENCE_AMOUNT_INVALID","amount must be positive.");if(c.frequency()==null||!List.of("CYCLE","WEEKLY","BIWEEKLY","MONTHLY","QUARTERLY","YEARLY").contains(c.frequency()))throw new BusinessRuleViolationException("RECURRENCE_FREQUENCY_INVALID","frequency is invalid.");if(c.startOn()==null||c.daySpec()==null||c.daySpec().isBlank())throw new BusinessRuleViolationException("RECURRENCE_SCHEDULE_INVALID","startOn and daySpec are required.");}
