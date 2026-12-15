@@ -60,6 +60,8 @@ class AnalyticsNonRegressionIT extends LiquidityITSupport {
             ((ObjectNode) node).remove("incomeBasis");
             ((ObjectNode) node).remove("assignedIncome");
             ((ObjectNode) node).remove("receivedIncome");
+            // CICLOS-01 F4: puente informativo aditivo; las cifras heredadas deben seguir idénticas
+            ((ObjectNode) node).remove("incomeBridge");
             node.elements().forEachRemaining(AnalyticsNonRegressionIT::removeAggregationLevels);
         } else if (node.isArray()) {
             node.elements().forEachRemaining(AnalyticsNonRegressionIT::removeAggregationLevels);
