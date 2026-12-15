@@ -256,7 +256,8 @@ public class AnalyticsController {
             @RequestParam(required = false) Long categoryId,
             @RequestParam(required = false) Long participantId,
             @RequestParam(required = false) IncomeStatus status,
-            @RequestParam(defaultValue = "LEAF") CategoryAggregationLevel aggregationLevel
+            @RequestParam(defaultValue = "LEAF") CategoryAggregationLevel aggregationLevel,
+            @RequestParam(required = false) com.easyfinance.income.application.query.IncomeBasis incomeBasis
     ) {
         return AnalyticsRestMapper.toDto(getIncomesByCategoryPort.getIncomesByCategory(new IncomeBreakdownQuery(
                 accountId,
@@ -265,7 +266,8 @@ public class AnalyticsController {
                 categoryId,
                 participantId,
                 status,
-                aggregationLevel
+                aggregationLevel,
+                incomeBasis
         )));
     }
 

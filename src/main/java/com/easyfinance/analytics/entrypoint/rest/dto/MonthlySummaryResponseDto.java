@@ -45,6 +45,8 @@ public record MonthlySummaryResponseDto(
         @Schema(description = "Ingresos por periodo financiero: asignados explicitamente a este periodo mas los automaticos cuya fecha cae en el rango. Un ingreso cuenta en un solo periodo.")
         BigDecimal assignedIncome,
         @Schema(description = "Base de totalIncome y netBalance: ASSIGNED (defecto) o RECEIVED.")
-        String incomeBasis
+        String incomeBasis,
+        @Schema(description = "Los mismos ingresos del periodo por fecha de recepcion y por periodo financiero, y su diferencia.")
+        IncomeBridgeDto incomeBridge
 ) {
 }

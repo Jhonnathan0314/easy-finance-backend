@@ -48,6 +48,11 @@ public record MonthlySummaryResponse(
                 activeDebtsCount, paidDebtsCount, budgetExpected, budgetPaid, budgetPending, ReconciliationSummary.empty(), generatedAt);
     }
 
+    /** CICLOS-01 F4: the two income figures of the same period, with their difference. */
+    public IncomeBridge incomeBridge() {
+        return IncomeBridge.of(receivedIncome, assignedIncome);
+    }
+
     public MonthlySummaryResponse withPeriod(String periodType, LocalDate periodStart, LocalDate periodEnd, Integer cycleStartDay) {
         return new MonthlySummaryResponse(accountId, year, month, totalIncome, totalExpenses, netBalance, netCashBalance, totalDebtRemaining,
                 totalDebtPaidInMonth, activeDebtsCount, paidDebtsCount, budgetExpected, budgetPaid, budgetPending, reconciliation, generatedAt,

@@ -20,6 +20,11 @@ public record CashflowSummaryResponseDto(
         BigDecimal totalDebtPaymentAlreadyWithheld,
         @Schema(description = "Informational EF-03 reconciliation figures (all non-negative, not necessarily additive). Zero when the period has no reconciliations.")
         ReconciliationSummaryDto reconciliation,
-        Instant generatedAt
+        Instant generatedAt,
+        @Schema(description = "Siempre RECEIVED: el flujo de caja real usa la fecha de recepcion de los ingresos.")
+        String incomeBasis,
+        @Schema(description = "Informativo: los mismos ingresos del rango por fecha de recepcion y por periodo financiero.")
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        IncomeBridgeDto incomeBridge
 ) {
 }

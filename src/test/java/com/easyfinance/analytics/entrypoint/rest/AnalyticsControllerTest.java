@@ -99,6 +99,35 @@ class AnalyticsControllerTest {
     }
 
     @Test
+    void incomesByCategoryDefaultsToAssignedPassesTheBasisAndExposesTheBridge() throws Exception {
+        when(getIncomesByCategoryPort.getIncomesByCategory(any())).thenReturn(new CategoryBreakdownResponse(
+                1L, LocalDate.of(2026, 5, 1), LocalDate.of(2026, 5, 31),
+                List.of(new CategoryAmountItem(3L, "Salary", new BigDecimal("1000.00"), 1L)),
+                "ASSIGNED", com.easyfinance.analytics.application.response.IncomeBridge.of(new BigDecimal("800.00"), new BigDecimal("1000.00"))));
+
+        mockMvc.perform(get("/api/v1/accounts/1/analytics/incomes-by-category?from=2026-05-01&to=2026-05-31"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.incomeBasis").value("ASSIGNED"))
+                .andExpect(jsonPath("$.incomeBridge.received").value(800.00))
+                .andExpect(jsonPath("$.incomeBridge.assigned").value(1000.00))
+                .andExpect(jsonPath("$.incomeBridge.difference").value(200.00));
+        var captor = org.mockito.ArgumentCaptor.forClass(com.easyfinance.analytics.application.query.IncomeBreakdownQuery.class);
+        org.mockito.Mockito.verify(getIncomesByCategoryPort).getIncomesByCategory(captor.capture());
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().incomeBasis()).isEqualTo(com.easyfinance.income.application.query.IncomeBasis.ASSIGNED);
+
+        mockMvc.perform(get("/api/v1/accounts/1/analytics/incomes-by-category?from=2026-05-01&to=2026-05-31&incomeBasis=RECEIVED")).andExpect(status().isOk());
+        org.mockito.Mockito.verify(getIncomesByCategoryPort, org.mockito.Mockito.times(2)).getIncomesByCategory(captor.capture());
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().incomeBasis()).isEqualTo(com.easyfinance.income.application.query.IncomeBasis.RECEIVED);
+
+        // expense breakdowns carry neither field
+        when(getExpensesByCategoryPort.getExpensesByCategory(any())).thenReturn(new CategoryBreakdownResponse(
+                1L, LocalDate.of(2026, 5, 1), LocalDate.of(2026, 5, 31), List.of()));
+        mockMvc.perform(get("/api/v1/accounts/1/analytics/expenses-by-category?from=2026-05-01&to=2026-05-31"))
+                .andExpect(jsonPath("$.incomeBasis").doesNotExist())
+                .andExpect(jsonPath("$.incomeBridge").doesNotExist());
+    }
+
+    @Test
     void categoryBreakdownEndpointsDelegate() throws Exception {
         when(getExpensesByCategoryPort.getExpensesByCategory(any())).thenReturn(new CategoryBreakdownResponse(
                 1L,
