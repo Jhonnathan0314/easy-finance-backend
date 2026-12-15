@@ -56,6 +56,10 @@ class AnalyticsNonRegressionIT extends LiquidityITSupport {
     private static void removeAggregationLevels(JsonNode node) {
         if (node.isObject()) {
             ((ObjectNode) node).remove("aggregationLevel");
+            // CICLOS-01 F1: campos aditivos del resumen mensual; los valores heredados deben seguir idénticos
+            ((ObjectNode) node).remove("incomeBasis");
+            ((ObjectNode) node).remove("assignedIncome");
+            ((ObjectNode) node).remove("receivedIncome");
             node.elements().forEachRemaining(AnalyticsNonRegressionIT::removeAggregationLevels);
         } else if (node.isArray()) {
             node.elements().forEachRemaining(AnalyticsNonRegressionIT::removeAggregationLevels);
