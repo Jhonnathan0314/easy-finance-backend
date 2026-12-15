@@ -146,6 +146,32 @@ class AuthControllerSecurityTest {
                 .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
     }
 
+    /**
+     * TEC-02: the compose default and the .env example must allow every header the application allows by default
+     * (the app's CorsProperties is the single source of truth). A missing Idempotency-Key there made the browser preflight
+     * reject idempotent writes in production, because compose always injects CORS_ALLOWED_HEADERS into the container.
+     */
+    @Test
+    void deploymentConfigurationAllowsTheSameCorsHeadersAsTheApplication() throws Exception {
+        java.util.List<String> required = new com.easyfinance.shared.infrastructure.security.CorsProperties().getAllowedHeaders();
+        org.junit.jupiter.api.Assertions.assertTrue(required.contains("Idempotency-Key"));
+
+        String compose = java.nio.file.Files.readString(java.nio.file.Path.of("docker-compose.yml"));
+        java.util.regex.Matcher composeValue = java.util.regex.Pattern.compile("CORS_ALLOWED_HEADERS: \\$\\{CORS_ALLOWED_HEADERS:-([^}]*)}").matcher(compose);
+        org.junit.jupiter.api.Assertions.assertTrue(composeValue.find(), "docker-compose.yml must define the CORS_ALLOWED_HEADERS default");
+        String env = java.nio.file.Files.readString(java.nio.file.Path.of(".env.example"));
+        java.util.regex.Matcher envValue = java.util.regex.Pattern.compile("(?m)^CORS_ALLOWED_HEADERS=(.*)$").matcher(env);
+        org.junit.jupiter.api.Assertions.assertTrue(envValue.find(), ".env.example must define CORS_ALLOWED_HEADERS");
+
+        for (String declared : java.util.List.of(composeValue.group(1), envValue.group(1))) {
+            java.util.Set<String> headers = new java.util.HashSet<>();
+            for (String header : declared.split(",")) headers.add(header.trim().toLowerCase());
+            for (String header : required) {
+                org.junit.jupiter.api.Assertions.assertTrue(headers.contains(header.toLowerCase()), "missing CORS header in deployment config: " + header + " (declared: " + declared + ")");
+            }
+        }
+    }
+
     @Test
     void refreshRemainsPublic() throws Exception {
         when(refreshSessionPort.refreshSession(any())).thenReturn(sessionResult());
