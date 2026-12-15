@@ -243,4 +243,80 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         jdbc.update("INSERT INTO financial_account_opening_balances (account_id,financial_account_id,balance_date,amount,idempotency_key,request_hash,created_by) VALUES (?,?,?,? ,?,?,?)",
                 fx.accountId(), financialAccount, LocalDate.of(2026, 12, 10), amount, "forecast-open-" + System.nanoTime(), "c".repeat(64), userId);
     }
+
+    // ---------------------------------------------------------------- CICLOS-01 F4: ingreso confirmado por período asignado
+
+    private long incomeCategory(Fx fx) {
+        return jdbc.queryForObject("INSERT INTO categories (account_id,name,normalized_name,type,status) VALUES (?,?,?,?,?) RETURNING id",
+                Long.class, fx.accountId(), "F4 income " + System.nanoTime(), "f4-income-" + System.nanoTime(), "INCOME", "ACTIVE");
+    }
+
+    private void income(Fx fx, long category, String amount, String date, Integer year, Integer month) {
+        jdbc.update("INSERT INTO incomes (account_id,category_id,participant_id,description,amount,currency,income_date,status,assigned_period_year,assigned_period_month) VALUES (?,?,?,?,?,'COP',?,'ACTIVE',?,?)",
+                fx.accountId(), category, fx.admin(), "F4", new BigDecimal(amount), LocalDate.parse(date), year, month);
+    }
+
+    @Test
+    void confirmedIncomeFollowsTheAssignedPeriodWhileEveryCashMagnitudeStaysByReceivedDate() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        opening(fx, new BigDecimal("1000"));
+        long cat = incomeCategory(fx);
+        income(fx, cat, "300", "2026-12-12", 2027, 1);   // received in 2026-12, assigned forward to 2027-01
+        income(fx, cat, "100", "2026-12-15", null, null); // automatic
+        income(fx, cat, "50", "2027-01-05", 2026, 12);   // received in 2027-01, assigned back to 2026-12
+        long expenseCategory = jdbc.queryForObject("INSERT INTO categories (account_id,name,normalized_name,type,status) VALUES (?,?,?,'EXPENSE','ACTIVE') RETURNING id",
+                Long.class, fx.accountId(), "F4 gasto " + System.nanoTime(), "f4-gasto-" + System.nanoTime());
+        expense(fx.accountId(), expenseCategory, paymentMethod(fx.accountId()), fx.admin(), 200, "2026-12-20");
+
+        var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.CALENDAR_MONTH, null, LocalDate.of(2026, 12, 10), null, null, null, null);
+        var dec = view.periods().get(0).confirmed();
+        var jan = view.periods().get(1).confirmed();
+
+        // budgetary magnitudes: by assigned period (Dec = automatic 100 + assigned-back 50; Jan = the 300 assigned forward)
+        assertThat(dec.income().value()).isEqualByComparingTo("150");
+        assertThat(jan.income().value()).isEqualByComparingTo("300");
+        assertThat(dec.income().value().add(jan.income().value())).as("each income counts once").isEqualByComparingTo("450");
+        // the deficit is recalculated from that income: 200 consumption against 150 assigned income (by date it would be none)
+        assertThat(dec.consumption().value()).isEqualByComparingTo("200");
+        assertThat(dec.operationalDeficit().value()).isEqualByComparingTo("50");
+        assertThat(jan.operationalDeficit().value()).isEqualByComparingTo("0");
+        // cash magnitudes: by received date, exactly as before
+        assertThat(dec.cashIn().value()).as("net liquidity change: 300 + 100 received, minus the 200 expense").isEqualByComparingTo("200");
+        assertThat(jan.cashIn().value()).isEqualByComparingTo("50");
+        assertThat(view.openingLiquidity().value()).isEqualByComparingTo("1000");
+        assertThat(view.accumulatedDelta().value()).isEqualByComparingTo("250");
+        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1250");
+        assertThat(view.assumptions()).contains("INCOME_BASIS=ASSIGNED");
+    }
+
+    @Test
+    void withoutExplicitAssignmentsTheForecastIsIdenticalToTheReceivedDateFigures() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        opening(fx, new BigDecimal("1000"));
+        long cat = incomeCategory(fx);
+        income(fx, cat, "300", "2026-12-12", null, null);
+        income(fx, cat, "50", "2027-01-05", null, null);
+
+        var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.CALENDAR_MONTH, null, LocalDate.of(2026, 12, 10), null, null, null, null);
+        assertThat(view.periods().get(0).confirmed().income().value()).isEqualByComparingTo("300");
+        assertThat(view.periods().get(0).confirmed().cashIn().value()).isEqualByComparingTo("300");
+        assertThat(view.periods().get(1).confirmed().income().value()).isEqualByComparingTo("50");
+        assertThat(view.periods().get(1).confirmed().cashIn().value()).isEqualByComparingTo("50");
+    }
+
+    @Test
+    void anAssignmentToAPeriodOutsideTheHorizonLeavesTheProjectionAndKeepsItsCash() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        opening(fx, new BigDecimal("1000"));
+        long cat = incomeCategory(fx);
+        income(fx, cat, "300", "2026-12-12", 2030, 6);
+
+        var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.CALENDAR_MONTH, null, LocalDate.of(2026, 12, 10), null, null, null, null);
+        assertThat(view.periods().stream().map(pp -> pp.confirmed().income().value()).reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo("0");
+        assertThat(view.periods().get(0).confirmed().cashIn().value()).as("the money did arrive on 2026-12-12").isEqualByComparingTo("300");
+        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1300");
+    }
 }
