@@ -68,6 +68,9 @@ public class BudgetPeriodAdaptationUseCase implements BudgetPeriodAdaptationPort
     private final PeriodResolutionService periodResolution;
     private final AuditEventPort audit;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.easyfinance.periods.application.service.PeriodModelGuard modelGuard;
+
     public BudgetPeriodAdaptationUseCase(CurrentUserProvider currentUserProvider, AccountAuthorizationService authorization,
                                          BudgetPeriodAdaptationRepositoryPort repository, PeriodResolutionService periodResolution, AuditEventPort audit) {
         this.currentUserProvider = currentUserProvider;
@@ -83,6 +86,7 @@ public class BudgetPeriodAdaptationUseCase implements BudgetPeriodAdaptationPort
     @Override
     @Transactional(readOnly = true)
     public AdaptationPlanView preview(Long accountId) {
+        if (modelGuard != null) modelGuard.requireLegacyEntrypoint();
         CurrentUser user = user();
         authorization.requireActiveAdminForActiveAccount(accountId, user.participantId());
         Plan plan = plan(accountId);
@@ -115,6 +119,7 @@ public class BudgetPeriodAdaptationUseCase implements BudgetPeriodAdaptationPort
     @Override
     @Transactional
     public AdaptationApplyView apply(Long accountId, String planHash) {
+        if (modelGuard != null) modelGuard.requireLegacyEntrypoint();
         CurrentUser user = user();
         authorization.requireActiveAdminForActiveAccount(accountId, user.participantId());
         if (planHash == null || planHash.isBlank()) {

@@ -1,10 +1,13 @@
 package com.easyfinance.periods.entrypoint.rest;
 
+import com.easyfinance.periods.application.command.PeriodCommands.ApplyUniformCycle;
 import com.easyfinance.periods.application.command.PeriodCommands.ListPeriods;
 import com.easyfinance.periods.application.command.PeriodCommands.ResolvePeriod;
 import com.easyfinance.periods.application.command.PeriodCommands.SetPeriodConfig;
 import com.easyfinance.periods.application.port.in.PeriodPorts.PeriodConfigPort;
 import com.easyfinance.periods.application.port.in.PeriodPorts.PeriodQueryPort;
+import com.easyfinance.periods.application.port.in.PeriodPorts.UniformCyclePort;
+import com.easyfinance.periods.application.response.PeriodResponses.UniformPreviewView;
 import com.easyfinance.periods.application.response.PeriodResponses.PeriodConfigView;
 import com.easyfinance.periods.application.response.PeriodResponses.PeriodView;
 import com.easyfinance.periods.domain.PeriodType;
@@ -39,10 +42,12 @@ public class PeriodsController {
 
     private final PeriodConfigPort config;
     private final PeriodQueryPort periods;
+    private final UniformCyclePort uniform;
 
-    public PeriodsController(PeriodConfigPort config, PeriodQueryPort periods) {
+    public PeriodsController(PeriodConfigPort config, PeriodQueryPort periods, UniformCyclePort uniform) {
         this.config = config;
         this.periods = periods;
+        this.uniform = uniform;
     }
 
     @GetMapping("/period-config")
@@ -51,10 +56,19 @@ public class PeriodsController {
         return config.get(accountId);
     }
 
+    @GetMapping("/period-config/preview")
+    @Operation(summary = "Vista previa SOLO LECTURA del dia de inicio uniforme: presupuestos e impactos que cambian, ejecucion antes/despues, previewHash (ADMIN)")
+    public UniformPreviewView previewUniform(@PathVariable Long accountId, @RequestParam Integer day) {
+        return uniform.preview(accountId, day);
+    }
+
     @PutMapping("/period-config")
-    @Operation(summary = "Programar la vigencia del dia de inicio del ciclo (ADMIN; idempotente por contenido)")
+    @Operation(summary = "Aplicar el dia de inicio UNIFORME de todo el historico (ADMIN; Idempotency-Key obligatoria; previewHash de la vista previa)")
     public PeriodConfigView setConfig(@PathVariable Long accountId, @Valid @RequestBody SetPeriodConfigRequest request) {
-        return config.set(new SetPeriodConfig(accountId, request.cycleStartDay(), request.effectiveYear(), request.effectiveMonth()));
+        if (request.effectiveYear() != null || request.effectiveMonth() != null) {
+            return config.set(new SetPeriodConfig(accountId, request.cycleStartDay(), request.effectiveYear(), request.effectiveMonth()));
+        }
+        return uniform.apply(new ApplyUniformCycle(accountId, request.cycleStartDay(), request.previewHash()));
     }
 
     @GetMapping("/periods/resolve")

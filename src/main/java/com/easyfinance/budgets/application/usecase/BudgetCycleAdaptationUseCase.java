@@ -46,6 +46,9 @@ public class BudgetCycleAdaptationUseCase implements BudgetCycleAdaptationPort {
     private final BudgetExpenseExecutionQueryPort executionQuery;
     private final PeriodResolutionService periodResolution;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.easyfinance.periods.application.service.PeriodModelGuard modelGuard;
+
     public BudgetCycleAdaptationUseCase(CurrentUserProvider currentUserProvider, AccountAuthorizationService authorization,
                                         BudgetRepositoryPort budgetRepository, SubBudgetRepositoryPort subBudgetRepository,
                                         BudgetImpactRepositoryPort impactRepository, BudgetExpenseExecutionQueryPort executionQuery,
@@ -62,6 +65,7 @@ public class BudgetCycleAdaptationUseCase implements BudgetCycleAdaptationPort {
     @Override
     @Transactional(readOnly = true)
     public CycleAdaptationProposalResponse propose(Long accountId, Integer cycleStartDay, Integer effectiveYear, Integer effectiveMonth) {
+        if (modelGuard != null) modelGuard.requireLegacyEntrypoint();
         CurrentUser user = currentUserProvider.currentUser().filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
         authorization.requireActiveMember(accountId, user.participantId());
