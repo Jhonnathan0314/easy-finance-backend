@@ -158,6 +158,34 @@ public class JdbcUniformCycleRepository implements UniformCycleRepositoryPort {
         return jdbc.queryForObject("SELECT COUNT(*) FROM incomes WHERE account_id = ? AND status = 'ACTIVE' AND assigned_period_year IS NOT NULL", Long.class, accountId);
     }
 
+    private static final String CYCLE_OCCURRENCES = """
+            FROM recurrence_occurrences o JOIN recurrence_rules r ON r.account_id = o.account_id AND r.id = o.rule_id
+            WHERE o.account_id = ? AND r.frequency = 'CYCLE' AND o.state IN ('PLANNED', 'DUE') AND o.linked_record_id IS NULL AND o.scheduled_on >= ?""";
+    /** Budget-threshold alerts are keyed BUDGET:{subBudgetId}:{start}:{end}; one is stale when no current sub-budget/budget pair produces that key. */
+    private static final String STALE_BUDGET_ALERTS = """
+            FROM financial_alerts a WHERE a.account_id = ? AND a.dedup_key LIKE 'BUDGET:%' AND NOT EXISTS (
+                SELECT 1 FROM sub_budgets sb JOIN budgets b ON b.account_id = sb.account_id AND b.id = sb.budget_id
+                WHERE sb.account_id = a.account_id AND a.dedup_key = 'BUDGET:' || sb.id || ':' || b.period_start || ':' || b.period_end)""";
+
+    @Override
+    public CycleDependentData cycleDependentData(Long accountId, LocalDate today, java.util.Collection<Long> budgetsChangingWindow) {
+        long occurrences = jdbc.queryForObject("SELECT COUNT(*) " + CYCLE_OCCURRENCES, Long.class, accountId, Date.valueOf(today));
+        // stale NOW, or keyed by the current window of a budget whose window is about to change (stale as soon as the operation rewrites it)
+        long alerts = jdbc.queryForObject("SELECT COUNT(*) " + STALE_BUDGET_ALERTS + " OR (a.account_id = ? AND a.dedup_key LIKE 'BUDGET:%' AND EXISTS (SELECT 1 FROM sub_budgets sb JOIN budgets b ON b.account_id = sb.account_id AND b.id = sb.budget_id "
+                + "WHERE sb.account_id = a.account_id AND b.id = ANY (?) AND a.dedup_key = 'BUDGET:' || sb.id || ':' || b.period_start || ':' || b.period_end))", Long.class,
+                accountId, accountId, budgetsChangingWindow.toArray(new Long[0]));
+        return new CycleDependentData(occurrences, alerts);
+    }
+
+    @Override
+    public CycleDependentData regenerateCycleDependentData(Long accountId, LocalDate today) {
+        // alerts of the occurrences first (source_id has no FK); recipients cascade
+        jdbc.update("DELETE FROM financial_alerts a WHERE a.account_id = ? AND a.source_type = 'RECURRENCE' AND a.source_id IN (SELECT o.id " + CYCLE_OCCURRENCES + ")", accountId, accountId, Date.valueOf(today));
+        long occurrences = jdbc.update("DELETE FROM recurrence_occurrences WHERE id IN (SELECT o.id " + CYCLE_OCCURRENCES + ")", accountId, Date.valueOf(today));
+        long alerts = jdbc.update("DELETE FROM financial_alerts WHERE id IN (SELECT a.id " + STALE_BUDGET_ALERTS + ")", accountId);
+        return new CycleDependentData(occurrences, alerts);
+    }
+
     @Override
     public BigDecimal activeExpensesTotal(Long accountId, LocalDate from, LocalDate to) {
         return jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE account_id = ? AND status = 'ACTIVE' AND expense_date BETWEEN ? AND ?",

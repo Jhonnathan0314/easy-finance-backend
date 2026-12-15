@@ -40,6 +40,8 @@ class UniformCycleFlowIT extends PeriodsITSupport {
 
     @Autowired UniformCyclePort uniform;
     @Autowired CreateInstallmentExpensePort installments;
+    @Autowired com.easyfinance.income.application.port.in.AssignIncomePeriodPort assignIncome;
+    @Autowired com.easyfinance.alerts.application.usecase.AlertUseCase alertUseCase;
 
     static final AtomicInteger FAIL_AFTER = new AtomicInteger(-1);
     static volatile String failOn;
@@ -393,37 +395,96 @@ class UniformCycleFlowIT extends PeriodsITSupport {
         assertThat(stateSignature(account)).isNotEqualTo(before);
 
         Map<String, Object> event = jdbc.queryForMap("SELECT metadata_json::text AS meta, previous_state_json::text AS prev FROM audit_events WHERE account_id = ? AND event_type = 'ACCOUNT_PERIOD_CONFIG_APPLIED'", account);
-        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        var meta = mapper.readTree(event.get("meta").toString());
-        var prev = mapper.readTree(event.get("prev").toString());
+        var meta = new com.fasterxml.jackson.databind.ObjectMapper().readTree(event.get("meta").toString());
         assertThat(meta.get("impactsMoved").asInt()).isEqualTo(meta.get("impacts").size());
         assertThat(meta.get("createdBudgetIds")).isNotEmpty();
 
-        // exact restoration using ONLY the event: impacts (+ derived plan) back to their budget and label, budget windows back, created budgets removed, validities reinserted
-        // undoing the steps in REVERSE order is valid at every step because the forward order was (two-pass plan)
-        var impactSteps = new java.util.ArrayList<com.fasterxml.jackson.databind.JsonNode>();
-        meta.get("impacts").forEach(impactSteps::add);
-        java.util.Collections.reverse(impactSteps);
-        for (var m : impactSteps) {
-            String[] label = m.get("fromLabel").asText().split("-");
-            jdbc.update("UPDATE budget_impacts SET budget_id = ?, period_year = ?, period_month = ? WHERE id = ?", m.get("fromBudgetId").asLong(), Integer.parseInt(label[0]), Integer.parseInt(label[1]), m.get("impactId").asLong());
-            jdbc.update("UPDATE sub_budgets SET budget_id = ? WHERE id = (SELECT sub_budget_id FROM budget_impacts WHERE id = ?)", m.get("fromBudgetId").asLong(), m.get("impactId").asLong());
-        }
-        for (var created : meta.get("createdBudgetIds")) {
-            jdbc.update("DELETE FROM budgets WHERE id = ?", created.asLong());
-        }
-        var budgetSteps = new java.util.ArrayList<com.fasterxml.jackson.databind.JsonNode>();
-        meta.get("budgets").forEach(budgetSteps::add);
-        java.util.Collections.reverse(budgetSteps);
-        for (var b : budgetSteps) {
-            String[] from = b.get("from").asText().split("[ .]+"); // "TYPE start..end"
-            jdbc.update("UPDATE budgets SET period_type = ?, period_start = ?::date, period_end = ?::date WHERE id = ?", from[0], from[1], from[2], b.get("budgetId").asLong());
-        }
-        jdbc.update("DELETE FROM account_period_configs WHERE account_id = ?", account);
-        for (var v : prev.get("validities")) {
-            jdbc.update("INSERT INTO account_period_configs (account_id, cycle_start_day, effective_year, effective_month) VALUES (?,?,?,?)", account, v.get("cycleStartDay").asInt(), v.get("effectiveYear").asInt(), v.get("effectiveMonth").asInt());
+        // exact restoration with the versioned procedure (docs/ciclos-01), using ONLY the audit event, in ONE transaction
+        long eventId = jdbc.queryForObject("SELECT id FROM audit_events WHERE account_id = ? AND event_type = 'ACCOUNT_PERIOD_CONFIG_APPLIED'", Long.class, account);
+        String script = java.nio.file.Files.readString(java.nio.file.Path.of("docs/ciclos-01/restore_period_config_from_audit.sql"));
+        try (var connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (var st = connection.createStatement()) {
+                st.execute("SELECT set_config('restore.event_id', '" + eventId + "', true)");
+                st.execute(script);
+                connection.commit();
+            } catch (Exception ex) {
+                connection.rollback();
+                throw ex;
+            }
         }
         assertThat(stateSignature(account)).as("restored from the audit event only").isEqualTo(before);
         assertThat(origin(account)).isEqualTo(originBefore);
+    }
+
+    @Test
+    void thePreviewHashDetectsEveryRelevantChangeBetweenThePreviewAndTheApply() {
+        Scenario s = scenario();
+        long a = s.fx().accountId();
+        long someIncome = jdbc.queryForObject("SELECT id FROM incomes WHERE account_id = ? AND assigned_period_year IS NULL ORDER BY id LIMIT 1", Long.class, a);
+        long assignedIncome = jdbc.queryForObject("SELECT id FROM incomes WHERE account_id = ? AND assigned_period_year IS NOT NULL ORDER BY id LIMIT 1", Long.class, a);
+        long someDebt = jdbc.queryForObject("SELECT id FROM debts WHERE account_id = ? ORDER BY id LIMIT 1", Long.class, a);
+        long emptyBudget = jdbc.queryForObject("INSERT INTO budgets (account_id, year, month, name, status, period_type, period_start, period_end) VALUES (?, 2031, 1, 'Spare', 'ACTIVE', 'CALENDAR_MONTH', DATE '2031-01-01', DATE '2031-01-31') RETURNING id", Long.class, a);
+        record Change(String name, Runnable mutation) {
+        }
+        List<Change> changes = List.of(
+                new Change("budget status", () -> jdbc.update("UPDATE budgets SET status = 'CLOSED' WHERE id = ?", emptyBudget)),
+                new Change("budget window", () -> jdbc.update("UPDATE budgets SET period_end = DATE '2031-01-30' WHERE id = ?", emptyBudget)),
+                new Change("new budget", () -> jdbc.update("INSERT INTO budgets (account_id, year, month, name, status, period_type, period_start, period_end) VALUES (?, 2031, 2, 'New', 'ACTIVE', 'CALENDAR_MONTH', DATE '2031-02-01', DATE '2031-02-28')", a)),
+                new Change("impact status", () -> jdbc.update("UPDATE budget_impacts SET status = 'PAID', paid_amount = expected_amount WHERE id = (SELECT max(id) FROM budget_impacts WHERE account_id = ? AND status = 'ACTIVE')", a)),
+                new Change("impact paid amount", () -> jdbc.update("UPDATE budget_impacts SET paid_amount = paid_amount + 1 WHERE id = (SELECT min(id) FROM budget_impacts WHERE account_id = ? AND status = 'ACTIVE')", a)),
+                new Change("derived plan placement", () -> jdbc.update("UPDATE sub_budgets SET budget_id = ? WHERE id = (SELECT sub_budget_id FROM budget_impacts WHERE account_id = ? AND status = 'CANCELLED' LIMIT 1)", emptyBudget, a)),
+                new Change("manual plan amount", () -> jdbc.update("UPDATE sub_budgets SET planned_amount = planned_amount + 1 WHERE id = (SELECT min(id) FROM sub_budgets WHERE account_id = ? AND source_type = 'MANUAL')", a)),
+                new Change("manual plan created", () -> jdbc.update("INSERT INTO sub_budgets (account_id, budget_id, category_id, name, planned_amount, status, source_type) VALUES (?, ?, ?, 'Late', 5, 'ACTIVE', 'MANUAL')", a, emptyBudget, s.category())),
+                new Change("explicit income assignment set (F1 path)", () -> assignIncome.assignPeriod(new com.easyfinance.income.application.command.AssignIncomePeriodCommand(a, someIncome, com.easyfinance.income.application.command.FinancialPeriodChoice.explicit(2026, 9)))),
+                new Change("explicit income assignment cleared (F1 path)", () -> assignIncome.assignPeriod(new com.easyfinance.income.application.command.AssignIncomePeriodCommand(a, assignedIncome, com.easyfinance.income.application.command.FinancialPeriodChoice.AUTO))),
+                new Change("income amount", () -> jdbc.update("UPDATE incomes SET amount = amount + 1 WHERE id = ?", someIncome)),
+                new Change("income created", () -> income(a, jdbc.queryForObject("SELECT id FROM categories WHERE account_id = ? AND type = 'INCOME' LIMIT 1", Long.class, a), s.fx().admin(), 7, "2026-12-20")),
+                new Change("expense created", () -> expense(a, s.category(), s.card(), s.fx().admin(), 11, "2026-12-20")),
+                new Change("debt payment created", () -> jdbc.update("INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, payment_date, capital_amount, interest_amount) VALUES (?,?,?,'INSTALLMENT',1,DATE '2026-12-20',1,0)", a, someDebt, s.fx().admin())),
+                new Change("pending validity", () -> jdbc.update("INSERT INTO account_period_configs (account_id, cycle_start_day, effective_year, effective_month) VALUES (?, 20, 2027, 6)", a)),
+                new Change("cycle recurrence materialised", () -> {
+                    alertUseCase.createRule(a, new com.easyfinance.alerts.application.usecase.AlertUseCase.CreateRule("EXPENSE", "Cycle rule", new BigDecimal("10"), s.fx().admin(), null, null, null, "CYCLE", "CYCLE_START",
+                            LocalDate.of(2026, 12, 1), null, "key-rule-hash-" + a));
+                    alertUseCase.refresh(a);
+                }));
+        int n = 0;
+        for (Change change : changes) {
+            UniformPreviewView preview = uniform.preview(a, 15);
+            assertThat(uniform.preview(a, 15).previewHash()).as("stable before the change: %s", change.name()).isEqualTo(preview.previewHash());
+            change.mutation().run();
+            var signature = stateSignature(a);
+            RequestIdempotencyContext.set("key-hash-" + n++ + "-" + a);
+            assertThatThrownBy(() -> uniform.apply(new ApplyUniformCycle(a, 15, preview.previewHash()))).as("%s must make the preview stale", change.name())
+                    .isInstanceOfSatisfying(DomainException.class, ex -> assertThat(ex.code()).isEqualTo("PERIOD_PREVIEW_STALE"));
+            RequestIdempotencyContext.clear();
+            assertThat(stateSignature(a)).as("nothing written after %s", change.name()).isEqualTo(signature);
+            assertThat(uniform.preview(a, 15).previewHash()).as("a fresh preview reflects %s", change.name()).isNotEqualTo(preview.previewHash());
+        }
+    }
+
+    @Test
+    void theRestoreProcedureRefusesToUndoAnythingButTheLastApply() throws Exception {
+        Scenario s = scenario();
+        long account = s.fx().accountId();
+        applyDay(s, 15, "key-restore-1-" + account);
+        long first = jdbc.queryForObject("SELECT max(id) FROM audit_events WHERE account_id = ? AND event_type = 'ACCOUNT_PERIOD_CONFIG_APPLIED'", Long.class, account);
+        applyDay(s, 25, "key-restore-2-" + account);
+        var signature = stateSignature(account);
+        String script = java.nio.file.Files.readString(java.nio.file.Path.of("docs/ciclos-01/restore_period_config_from_audit.sql"));
+        assertThatThrownBy(() -> {
+            try (var connection = jdbc.getDataSource().getConnection()) {
+                connection.setAutoCommit(false);
+                try (var st = connection.createStatement()) {
+                    st.execute("SELECT set_config('restore.event_id', '" + first + "', true)");
+                    st.execute(script);
+                    connection.commit();
+                } catch (Exception ex) {
+                    connection.rollback();
+                    throw ex;
+                }
+            }
+        }).hasMessageContaining("applyUniform posterior");
+        assertThat(stateSignature(account)).isEqualTo(signature);
     }
 }

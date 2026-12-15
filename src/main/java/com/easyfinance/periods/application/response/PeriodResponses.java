@@ -41,6 +41,6 @@ public final class PeriodResponses {
     /** Read-only preview of {@code applyUniform}; {@code previewHash} must be echoed back to apply (any change of the account state in between makes it stale: 409). */
     public record UniformPreviewView(Long accountId, Integer currentDay, boolean uniform, Integer targetDay, boolean alreadyApplied, List<BudgetWindowChange> budgetChanges,
                                      List<ImpactMoveView> impactMoves, int normalizedImpacts, List<String> budgetsToCreate, List<ExecutionByLabel> executionByLabel,
-                                     long explicitIncomeAssignments, List<UniformBlocker> blockers, String previewHash) {
+                                     long explicitIncomeAssignments, long cycleOccurrencesToRegenerate, long staleBudgetAlertsToRemove, List<UniformBlocker> blockers, String previewHash) {
     }
 }

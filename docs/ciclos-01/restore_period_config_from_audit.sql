@@ -1,0 +1,61 @@
+-- CICLOS-01 F2: restauración EXACTA del estado anterior a un applyUniform, usando solo su evento de auditoría (ACCOUNT_PERIOD_CONFIG_APPLIED).
+-- Procedimiento operativo (no es un endpoint). Ver docs/ciclos-01/RESTAURACION_EXACTA_AUDITORIA.md.
+--
+-- Uso (una sola transacción; el id del evento sale de: SELECT id, created_at FROM audit_events WHERE account_id = <cuenta> AND event_type = 'ACCOUNT_PERIOD_CONFIG_APPLIED' ORDER BY id DESC):
+--   psql -v ON_ERROR_STOP=1 -1 -c "SELECT set_config('restore.event_id', '<ID>', true)" -f restore_period_config_from_audit.sql
+--
+-- Se niega a actuar si: el evento no existe, hay un applyUniform posterior en la cuenta (solo se deshace el último), o un presupuesto creado por la operación ya no está vacío.
+-- Restaura: ubicación de cada impacto y de su subplan derivado, ventana (tipo, inicio, fin) de cada presupuesto, vigencias archivadas y elimina los presupuestos creados vacíos.
+-- NO restaura datos regenerables: ocurrencias futuras de recurrencias CYCLE y alertas de presupuesto de ventanas obsoletas (el refresco normal de alertas las vuelve a generar).
+DO $restore$
+DECLARE
+    ev        audit_events%ROWTYPE;
+    meta      jsonb;
+    prev      jsonb;
+    step      record;
+    created   bigint;
+    v         jsonb;
+BEGIN
+    SELECT * INTO ev FROM audit_events WHERE id = current_setting('restore.event_id')::bigint AND event_type = 'ACCOUNT_PERIOD_CONFIG_APPLIED';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'restore: no existe el evento ACCOUNT_PERIOD_CONFIG_APPLIED %', current_setting('restore.event_id');
+    END IF;
+    IF EXISTS (SELECT 1 FROM audit_events WHERE account_id = ev.account_id AND event_type = 'ACCOUNT_PERIOD_CONFIG_APPLIED' AND id > ev.id) THEN
+        RAISE EXCEPTION 'restore: hay un applyUniform posterior en la cuenta %; restaurar primero el último', ev.account_id;
+    END IF;
+    meta := ev.metadata_json::jsonb;
+    prev := ev.previous_state_json::jsonb;
+
+    -- mismo orden de bloqueo que la operación: cuenta, presupuestos por id, advisory del trigger
+    PERFORM 1 FROM accounts WHERE id = ev.account_id FOR NO KEY UPDATE;
+    PERFORM 1 FROM budgets WHERE account_id = ev.account_id ORDER BY id FOR UPDATE;
+    PERFORM pg_advisory_xact_lock(hashtextextended('budgets_period:' || ev.account_id::text, 0));
+
+    -- deshacer en orden INVERSO al de aplicación: cada paso intermedio satisface las restricciones no diferibles porque el orden de ida lo hacía
+    FOR step IN SELECT e, n FROM jsonb_array_elements(meta -> 'impacts') WITH ORDINALITY AS t(e, n) ORDER BY n DESC LOOP
+        UPDATE budget_impacts SET budget_id = (step.e ->> 'fromBudgetId')::bigint,
+               period_year = split_part(step.e ->> 'fromLabel', '-', 1)::int, period_month = split_part(step.e ->> 'fromLabel', '-', 2)::int
+         WHERE account_id = ev.account_id AND id = (step.e ->> 'impactId')::bigint;
+        UPDATE sub_budgets SET budget_id = (step.e ->> 'fromBudgetId')::bigint
+         WHERE account_id = ev.account_id AND id = (SELECT sub_budget_id FROM budget_impacts WHERE account_id = ev.account_id AND id = (step.e ->> 'impactId')::bigint);
+    END LOOP;
+
+    FOR created IN SELECT value::bigint FROM jsonb_array_elements_text(meta -> 'createdBudgetIds') LOOP
+        IF EXISTS (SELECT 1 FROM budget_impacts WHERE budget_id = created) OR EXISTS (SELECT 1 FROM sub_budgets WHERE budget_id = created) THEN
+            RAISE EXCEPTION 'restore: el presupuesto creado % ya no está vacío', created;
+        END IF;
+        DELETE FROM budgets WHERE account_id = ev.account_id AND id = created;
+    END LOOP;
+
+    FOR step IN SELECT e, n FROM jsonb_array_elements(meta -> 'budgets') WITH ORDINALITY AS t(e, n) ORDER BY n DESC LOOP
+        UPDATE budgets SET period_type = step.e ->> 'fromType', period_start = (step.e ->> 'fromStart')::date, period_end = (step.e ->> 'fromEnd')::date, updated_at = NOW()
+         WHERE account_id = ev.account_id AND id = (step.e ->> 'budgetId')::bigint;
+    END LOOP;
+
+    DELETE FROM account_period_configs WHERE account_id = ev.account_id;
+    FOR v IN SELECT value FROM jsonb_array_elements(prev -> 'validities') LOOP
+        INSERT INTO account_period_configs (account_id, cycle_start_day, effective_year, effective_month)
+        VALUES (ev.account_id, (v ->> 'cycleStartDay')::int, (v ->> 'effectiveYear')::int, (v ->> 'effectiveMonth')::int);
+    END LOOP;
+END
+$restore$;

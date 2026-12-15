@@ -42,6 +42,7 @@ class UniformCycleConcurrencyIT extends PeriodsITSupport {
 
     @Autowired UniformCyclePort uniform;
     @Autowired CreateInstallmentExpensePort installments;
+    @Autowired com.easyfinance.income.application.port.in.AssignIncomePeriodPort assignIncome;
 
     static volatile long pauseMillis;
     static final AtomicLong PAUSE_STARTED = new AtomicLong();
@@ -233,6 +234,45 @@ class UniformCycleConcurrencyIT extends PeriodsITSupport {
             assertThat(seen.stream().mapToInt(Integer::intValue).sum()).as("the readers really ran during the changes").isGreaterThan(50);
         } finally {
             running.set(false);
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void anIncomeAssignmentMadeWhileApplyHoldsTheLockWaitsAndIsNeverLost() throws Exception {
+        Fx fx = account();
+        long a = fx.accountId();
+        long incomeCategory = category(a, "INCOME");
+        income(a, incomeCategory, fx.admin(), 1_000_000, "2026-12-12");
+        long incomeId = jdbc.queryForObject("SELECT id FROM incomes WHERE account_id = ?", Long.class, a);
+        var preview = uniform.preview(a, 15);
+        pauseMillis = 1200;
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Long> apply = pool.submit(() -> {
+                RequestIdempotencyContext.set("key-conc-income-" + a);
+                uniform.apply(new ApplyUniformCycle(a, 15, preview.previewHash()));
+                return System.nanoTime();
+            });
+            while (PAUSE_STARTED.get() == 0) {
+                Thread.sleep(10);
+            }
+            Thread.sleep(200);
+            long started = System.nanoTime();
+            Future<Long> assign = pool.submit(() -> {
+                assignIncome.assignPeriod(new com.easyfinance.income.application.command.AssignIncomePeriodCommand(a, incomeId, com.easyfinance.income.application.command.FinancialPeriodChoice.explicit(2026, 11)));
+                return System.nanoTime();
+            });
+            long applied = within(apply);
+            long assigned = within(assign);
+            assertThat(assigned).as("the assignment waited for the account lock").isGreaterThan(applied - 50_000_000L);
+            assertThat((assigned - started) / 1_000_000).isGreaterThan(700);
+            assertThat(jdbc.queryForObject("SELECT assigned_period_year || '-' || assigned_period_month FROM incomes WHERE id = ?", String.class, incomeId)).isEqualTo("2026-11");
+            assertThat(violations(a)).isZero();
+            // and a preview taken BEFORE the assignment is now stale: the next apply needs a fresh one
+            RequestIdempotencyContext.set("key-conc-income-2-" + a);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> uniform.apply(new ApplyUniformCycle(a, 25, uniform.preview(a, 15).previewHash()))).isInstanceOf(DomainException.class);
+        } finally {
             pool.shutdownNow();
         }
     }

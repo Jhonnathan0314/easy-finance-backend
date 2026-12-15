@@ -88,7 +88,7 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
     }
 
     /** Everything a plan was computed from; its hash is the {@code previewHash}. */
-    private record Snapshot(List<BudgetRow> budgets, List<ImpactRow> impacts, List<StoredConfig> stored, Plan plan, String hash) {
+    private record Snapshot(List<BudgetRow> budgets, List<ImpactRow> impacts, List<StoredConfig> stored, Plan plan, String hash, UniformCycleRepositoryPort.CycleDependentData cycleData) {
     }
 
     @Override
@@ -148,12 +148,17 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         for (ImpactMove move : plan.impactMoves()) {
             repository.moveImpact(accountId, move.before().id(), move.before().subBudgetId(), budgetIds.get(move.to()), move.to());
         }
+        // (9) D-G: future unconfirmed occurrences of CYCLE recurrences and budget alerts keyed by an obsolete window were materialised with the old windows: the normal refresh regenerates them
+        UniformCycleRepositoryPort.CycleDependentData regenerated = repository.regenerateCycleDependentData(accountId, clock.today());
         // (6) one retroactive validity replaces the previous ones (archived in the audit event below)
         Long configId = repository.replaceValidities(accountId, day, actor);
         // (8) postconditions inside the transaction: any violation is an exception, hence a total rollback
         verifyPostconditions(accountId, day, snapshot, originBefore);
+        if (regenerated.occurrences() != snapshot.cycleData().occurrences() || regenerated.staleBudgetAlerts() != snapshot.cycleData().staleBudgetAlerts()) {
+            throw new IllegalStateException("PERIOD_UNIFORM_POSTCONDITION_FAILED: cycle-dependent data differs from the preview");
+        }
         // (7) audit in the same transaction
-        audit.record(new AuditEvent(APPLIED, AGGREGATE, configId, accountId, actor, user.participantId(), metadata(day, snapshot, budgetIds),
+        audit.record(new AuditEvent(APPLIED, AGGREGATE, configId, accountId, actor, user.participantId(), metadata(day, snapshot, budgetIds, regenerated),
                 previousState(snapshot), newState(configId, day)));
         idempotency.complete(claim, ResourceType.PERIOD_CONFIG, configId);
         return configPort.get(accountId);
@@ -166,8 +171,14 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         List<ImpactRow> impacts = repository.impacts(accountId);
         List<StoredConfig> stored = configRepository.findByAccount(accountId);
         Plan plan = UniformCyclePlanner.plan(day, budgets, impacts);
-        String hash = UniformCyclePlanner.hash(day, budgets, impacts, PeriodResolutionService.toConfigs(stored));
-        return new Snapshot(budgets, impacts, stored, plan, hash);
+        // the hash covers what the plan depends on AND what the preview shows or the operation must not change: derived plan placement, manual plans, expenses, incomes (with their
+        // explicit assignments), debt payments and the cycle-dependent recurrence data
+        Map<String, String> extras = new LinkedHashMap<>(repository.originFingerprint(accountId));
+        extras.put("derivedPlacement", repository.derivedPlacementFingerprint(accountId));
+        UniformCycleRepositoryPort.CycleDependentData cycleData = repository.cycleDependentData(accountId, clock.today(), plan.budgetChanges().stream().map(c -> c.before().id()).toList());
+        extras.put("cycleData", cycleData.occurrences() + "/" + cycleData.staleBudgetAlerts());
+        String hash = UniformCyclePlanner.hash(day, budgets, impacts, PeriodResolutionService.toConfigs(stored), extras);
+        return new Snapshot(budgets, impacts, stored, plan, hash, cycleData);
     }
 
     private UniformPreviewView toPreview(Long accountId, int day, Snapshot snapshot) {
@@ -203,7 +214,8 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         Integer currentDay = operative.startDay(operative.labelOf(today));
         List<UniformBlocker> blockers = plan.blockers().stream().map(b -> new UniformBlocker(b.code(), b.message())).toList();
         return new UniformPreviewView(accountId, currentDay, uniform, day, plan.isEmpty() && isUniformAt(snapshot.stored(), day), budgetChanges, moves, normalized,
-                plan.budgetsToCreate().stream().map(c -> c.target().label().toString()).toList(), execution, repository.explicitIncomeAssignments(accountId), blockers, snapshot.hash());
+                plan.budgetsToCreate().stream().map(c -> c.target().label().toString()).toList(), execution, repository.explicitIncomeAssignments(accountId), snapshot.cycleData().occurrences(),
+                snapshot.cycleData().staleBudgetAlerts(), blockers, snapshot.hash());
     }
 
     private static boolean isUniform(List<StoredConfig> stored) {
@@ -273,20 +285,26 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         }
     }
 
-    private Map<String, Object> metadata(int day, Snapshot snapshot, Map<YearMonth, Long> budgetIds) {
+    private Map<String, Object> metadata(int day, Snapshot snapshot, Map<YearMonth, Long> budgetIds, UniformCycleRepositoryPort.CycleDependentData regenerated) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("previousCycleStartDay", previousDay(snapshot.stored()));
         map.put("cycleStartDay", day);
         map.put("previewHash", snapshot.hash());
         map.put("budgetsUpdated", snapshot.plan().budgetChanges().size());
         map.put("budgetsCreated", snapshot.plan().budgetsToCreate().size());
+        map.put("cycleOccurrencesRemoved", regenerated.occurrences());
+        map.put("staleBudgetAlertsRemoved", regenerated.staleBudgetAlerts());
         map.put("impactsMoved", snapshot.plan().impactMoves().size());
         List<Map<String, Object>> budgets = new ArrayList<>();
         for (BudgetChange c : snapshot.plan().budgetChanges()) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("budgetId", c.before().id());
-            m.put("from", c.before().periodType() + " " + c.before().start() + ".." + c.before().end());
-            m.put("to", c.target().type() + " " + c.target().start() + ".." + c.target().end());
+            m.put("fromType", c.before().periodType());
+            m.put("fromStart", c.before().start().toString());
+            m.put("fromEnd", c.before().end().toString());
+            m.put("toType", c.target().type().name());
+            m.put("toStart", c.target().start().toString());
+            m.put("toEnd", c.target().end().toString());
             budgets.add(m);
         }
         map.put("budgets", budgets);

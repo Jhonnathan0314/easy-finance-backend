@@ -165,6 +165,14 @@ public final class UniformCyclePlanner {
 
     /** SHA-256 over the day and the exact state the plan was computed from: any concurrent change makes a previously shown hash stale. */
     public static String hash(int day, List<BudgetRow> budgets, List<ImpactRow> impacts, List<CycleConfig> validities) {
+        return hash(day, budgets, impacts, validities, Map.of());
+    }
+
+    /**
+     * {@code extras}: named fingerprints of everything else the preview shows or the operation must leave untouched (derived plan placement, manual plans, expenses, incomes with
+     * their explicit assignments, debt payments, cycle-dependent recurrences): a change in any of them between the preview and the apply makes the hash stale.
+     */
+    public static String hash(int day, List<BudgetRow> budgets, List<ImpactRow> impacts, List<CycleConfig> validities, Map<String, String> extras) {
         StringBuilder sb = new StringBuilder("uniform:").append(day).append('\n');
         validities.stream().sorted(Comparator.comparing(CycleConfig::effective)).forEach(v -> sb.append("v:").append(v.effective()).append(':').append(v.cycleStartDay()).append('\n'));
         budgets.stream().sorted(Comparator.comparingLong(BudgetRow::id)).forEach(b -> sb.append("b:").append(b.id()).append(':').append(b.year()).append('-').append(b.month())
@@ -172,6 +180,7 @@ public final class UniformCyclePlanner {
         impacts.stream().sorted(Comparator.comparingLong(ImpactRow::id)).forEach(i -> sb.append("i:").append(i.id()).append(':').append(i.debtId()).append(':').append(i.budgetId())
                 .append(':').append(i.subBudgetId()).append(':').append(i.year()).append('-').append(i.month()).append(':').append(i.status())
                 .append(':').append(i.expected().toPlainString()).append(':').append(i.paid().toPlainString()).append(':').append(i.debtStartDate()).append('\n'));
+        new TreeMap<>(extras).forEach((k, v) -> sb.append("x:").append(k).append('=').append(v).append('\n'));
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(sb.toString().getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException ex) {
