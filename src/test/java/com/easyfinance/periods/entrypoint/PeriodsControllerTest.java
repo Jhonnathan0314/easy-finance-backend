@@ -44,7 +44,7 @@ class PeriodsControllerTest {
 
     @Test
     void everyEndpointRequiresAToken() throws Exception {
-        for (String path : List.of("/period-config", "/periods", "/periods/resolve?year=2027&month=1")) {
+        for (String path : List.of("/period-config", "/period-config/preview?day=15", "/periods", "/periods/resolve?year=2027&month=1")) {
             mvc.perform(get("/api/v1/accounts/1" + path)).andExpect(status().isUnauthorized());
         }
         mvc.perform(put("/api/v1/accounts/1/period-config").contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());
@@ -58,6 +58,7 @@ class PeriodsControllerTest {
     static class TestConfig {
         @Bean PeriodConfigPort periodConfigPort() { return mock(PeriodConfigPort.class); }
         @Bean PeriodQueryPort periodQueryPort() { return mock(PeriodQueryPort.class); }
+        @Bean com.easyfinance.periods.application.port.in.PeriodPorts.UniformCyclePort uniformCyclePort() { return mock(com.easyfinance.periods.application.port.in.PeriodPorts.UniformCyclePort.class); }
         @Bean JwtTokenService jwtTokenService() { return mock(JwtTokenService.class); }
         @Bean ObjectMapper objectMapper() { return new ObjectMapper().findAndRegisterModules(); }
     }

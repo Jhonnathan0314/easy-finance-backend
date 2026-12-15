@@ -49,6 +49,9 @@ public class PeriodConfigUseCase implements PeriodConfigPort {
     private final BusinessClock clock;
     private final AuditEventPort audit;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.easyfinance.periods.application.service.PeriodModelGuard modelGuard;
+
     public PeriodConfigUseCase(CurrentUserProvider currentUserProvider, AccountAuthorizationService authorization,
                                PeriodConfigRepositoryPort repository, BusinessClock clock, AuditEventPort audit) {
         this.currentUserProvider = currentUserProvider;
@@ -68,6 +71,7 @@ public class PeriodConfigUseCase implements PeriodConfigPort {
     @Override
     @Transactional
     public PeriodConfigView set(SetPeriodConfig command) {
+        if (modelGuard != null) modelGuard.requireLegacyEntrypoint();
         CurrentUser user = user();
         authorization.requireActiveAdminForActiveAccount(command.accountId(), user.participantId());
         if (command.cycleStartDay() == null) {

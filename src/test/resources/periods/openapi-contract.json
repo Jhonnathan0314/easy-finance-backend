@@ -4,6 +4,7 @@
     "/api/v1/accounts/{accountId}/budgets/period-adaptation/apply" : [ "post" ],
     "/api/v1/accounts/{accountId}/budgets/period-adaptation/preview" : [ "get" ],
     "/api/v1/accounts/{accountId}/period-config" : [ "get", "put" ],
+    "/api/v1/accounts/{accountId}/period-config/preview" : [ "get" ],
     "/api/v1/accounts/{accountId}/periods" : [ "get" ],
     "/api/v1/accounts/{accountId}/periods/resolve" : [ "get" ]
   },
@@ -85,7 +86,7 @@
       "required" : [ ]
     },
     "MonthlySummaryResponseDto" : {
-      "properties" : [ "accountId", "activeDebtsCount", "budgetExpected", "budgetPaid", "budgetPending", "cycleStartDay", "generatedAt", "month", "netBalance", "netCashBalance", "paidDebtsCount", "periodEnd", "periodStart", "periodType", "reconciliation", "totalDebtPaidInMonth", "totalDebtRemaining", "totalExpenses", "totalIncome", "year" ],
+      "properties" : [ "accountId", "activeDebtsCount", "assignedIncome", "budgetExpected", "budgetPaid", "budgetPending", "cycleStartDay", "generatedAt", "incomeBasis", "month", "netBalance", "netCashBalance", "paidDebtsCount", "periodEnd", "periodStart", "periodType", "receivedIncome", "reconciliation", "totalDebtPaidInMonth", "totalDebtRemaining", "totalExpenses", "totalIncome", "year" ],
       "required" : [ ]
     },
     "PeriodConfigView" : {
@@ -97,8 +98,8 @@
       "required" : [ ]
     },
     "SetPeriodConfigRequest" : {
-      "properties" : [ "cycleStartDay", "effectiveMonth", "effectiveYear" ],
-      "required" : [ "cycleStartDay", "effectiveMonth", "effectiveYear" ]
+      "properties" : [ "cycleStartDay", "effectiveMonth", "effectiveYear", "previewHash" ],
+      "required" : [ "cycleStartDay" ]
     }
   }
 }

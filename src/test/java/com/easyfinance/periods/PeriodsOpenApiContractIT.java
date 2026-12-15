@@ -127,10 +127,12 @@ class PeriodsOpenApiContractIT extends PeriodsITSupport {
             }
         });
         assertThat(undocumented).isEmpty();
-        assertThat(found).hasSize(4);
+        assertThat(found).hasSize(5); // + GET /period-config/preview (CICLOS-01 F2)
         assertThat(docs.get("tags").toString()).contains("PERIOD_CONFIG_EFFECTIVE_IN_PAST").contains("PERIOD_CONFIG_INVALID_DAY").contains("PERIOD_CONFIG_CONFLICTS_WITH_ADAPTED_BUDGETS");
         JsonNode request = docs.get("components").get("schemas").get("SetPeriodConfigRequest");
-        assertThat(iterable(request.get("required").elements(), true)).contains("cycleStartDay", "effectiveYear", "effectiveMonth");
+        // CICLOS-01 F2: the body is {cycleStartDay, previewHash}; effectiveYear/effectiveMonth stay as optional, deprecated fields of the closed forward-only model
+        assertThat(iterable(request.get("required").elements(), true)).containsExactly("cycleStartDay");
+        assertThat(iterable(request.get("properties").fieldNames(), false)).contains("previewHash", "effectiveYear", "effectiveMonth");
     }
 
     @Test

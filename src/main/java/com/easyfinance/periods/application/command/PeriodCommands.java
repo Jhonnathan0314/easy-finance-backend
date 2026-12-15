@@ -17,4 +17,7 @@ public final class PeriodCommands {
 
     public record ListPeriods(Long accountId, Integer count, PeriodType periodType, Integer cycleStartDay, Integer endYear, Integer endMonth) {
     }
+
+    public record ApplyUniformCycle(Long accountId, Integer cycleStartDay, String previewHash) {
+    }
 }
