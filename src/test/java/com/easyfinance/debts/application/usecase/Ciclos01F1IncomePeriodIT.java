@@ -410,6 +410,30 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
         assertThat(total("account_id = " + fx.accountId())).isEqualByComparingTo(before);
     }
 
+    @Test
+    void dashboardCashSeriesAndSummaryStayConsistentWhateverTheAssignments() {
+        Fx fx = fixture();
+        cycleFrom(fx, 15, 2027, 2);
+        IncomeResponse a = income(fx, "1000000.10", LocalDate.of(2026, 12, 10), null);
+        IncomeResponse b = income(fx, "2000000.20", LocalDate.of(2026, 12, 20), null);
+        IncomeResponse c = income(fx, "500000.30", LocalDate.of(2027, 1, 5), null);
+        LocalDate from = LocalDate.of(2026, 11, 1), to = LocalDate.of(2027, 1, 31);
+        Runnable verify = () -> {
+            var summary = analytics.getCashflowSummary(new CashflowSummaryQuery(fx.accountId(), from, to, null, null, null));
+            var monthly = analytics.getCashflow(fx.accountId(), from, to, com.easyfinance.analytics.application.query.CashflowGroupBy.MONTH, null);
+            BigDecimal series = monthly.stream().map(i -> i.totalIncome()).reduce(BigDecimal.ZERO, BigDecimal::add);
+            assertThat(series).as("series by month = summary").isEqualByComparingTo(summary.totalIncome());
+            // the fixture income (2026-05-02) is outside the window: only the three created here, by received date
+            assertThat(summary.totalIncome()).isEqualByComparingTo("3500000.60");
+        };
+        verify.run();
+        assign(fx, a.id(), FinancialPeriodChoice.explicit(2027, 3));
+        assign(fx, c.id(), FinancialPeriodChoice.explicit(2026, 11));
+        verify.run();
+        assign(fx, b.id(), FinancialPeriodChoice.explicit(2026, 9));
+        verify.run();
+    }
+
     // ------------------------------------------------------------------------------------------ export / import
 
     @Test
