@@ -90,9 +90,12 @@ public class ForecastUseCase {
         LocalDate cutoff = snapshots.cutoff(accountId).orElse(null);
         List<FinancialFlowsRepositoryPort.EventAgg> confirmed = queryFrom.isAfter(queryTo) ? List.of() : events.eventAggregates(accountId, queryFrom, queryTo, cutoff, null);
         // CICLOS-01 F4: the budgetary projection reads confirmed income by assigned period; cash magnitudes stay by received date.
+        // The budgetary cut (which incomes belong to a period) is separate from the cash cut (what is already in the opening balance):
+        // an explicit income already received but assigned to a future period still counts there, and never again in cash.
         List<Map<String, Object>> explicitIncomes = jdbc.queryForList(
                 "SELECT income_date, assigned_period_year AS y, assigned_period_month AS m, amount FROM incomes WHERE account_id = ? AND status = 'ACTIVE' "
-                        + "AND assigned_period_year IS NOT NULL AND income_date > ?", accountId, java.sql.Date.valueOf(effectiveAsOf));
+                        + "AND assigned_period_year IS NOT NULL AND (income_date > ? OR assigned_period_year >= ?)",
+                accountId, java.sql.Date.valueOf(effectiveAsOf), effectiveAsOf.getYear());
         BigDecimal opening = openingLiquidity(accountId, effectiveAsOf);
         BigDecimal reserved = reservedFunds(accountId);
         List<ForecastPeriod> out = new ArrayList<>();
@@ -107,7 +110,7 @@ public class ForecastUseCase {
             LocalDate end = p.end();
             var rows = confirmed.stream().filter(r -> r.date().isAfter(effectiveAsOf) && !r.date().isBefore(start) && !r.date().isAfter(end)).toList();
             var totals = FlowsMath.totals(rows, cutoff != null);
-            BigDecimal income = totals.income().total().add(assignedIncomeShift(explicitIncomes, p));
+            BigDecimal income = totals.income().total().add(assignedIncomeShift(explicitIncomes, p, effectiveAsOf));
             BigDecimal consumption = totals.consumption().total();
             BigDecimal capital = totals.nonMonetary().withheldPrincipal();
             BigDecimal interest = totals.consumption().financialCost().paid().add(totals.consumption().financialCost().withheld());
@@ -180,17 +183,20 @@ public class ForecastUseCase {
     }
 
     /**
-     * Moves each explicitly assigned income (received after asOf) from the window of its received date to the period of its label.
+     * Budgetary shift of explicitly assigned incomes. Cash and the by-date income only see events after asOf, so:
+     * an income received after asOf leaves the window of its date and lands in the period of its label; one already received
+     * (on or before asOf) is not in that by-date income, so it only lands in its label period when that period is entirely after asOf.
      * Automatic incomes, cash-in and every other flow are untouched, so with no explicit assignment the result is zero.
      */
-    private static BigDecimal assignedIncomeShift(List<Map<String, Object>> explicitIncomes, ResolvedPeriod p) {
+    private static BigDecimal assignedIncomeShift(List<Map<String, Object>> explicitIncomes, ResolvedPeriod p, LocalDate asOf) {
         BigDecimal shift = ZERO;
         for (Map<String, Object> row : explicitIncomes) {
             BigDecimal amount = (BigDecimal) row.get("amount");
             LocalDate date = ((java.sql.Date) row.get("income_date")).toLocalDate();
+            boolean receivedAfterAsOf = date.isAfter(asOf);
             boolean byLabel = YearMonth.of(((Number) row.get("y")).intValue(), ((Number) row.get("m")).intValue()).equals(p.label());
-            boolean byDate = !date.isBefore(p.start()) && !date.isAfter(p.end());
-            if (byLabel) shift = shift.add(amount);
+            boolean byDate = receivedAfterAsOf && !date.isBefore(p.start()) && !date.isAfter(p.end());
+            if (byLabel && (receivedAfterAsOf || p.start().isAfter(asOf))) shift = shift.add(amount);
             if (byDate) shift = shift.subtract(amount);
         }
         return shift;

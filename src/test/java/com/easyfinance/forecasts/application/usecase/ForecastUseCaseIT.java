@@ -319,4 +319,39 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         assertThat(view.periods().get(0).confirmed().cashIn().value()).as("the money did arrive on 2026-12-12").isEqualByComparingTo("300");
         assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1300");
     }
+
+    @Test
+    void budgetaryCutIsSeparateFromTheCashCutForIncomesReceivedBeforeDuringAndAfterAsOf() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        opening(fx, new BigDecimal("1000"));
+        long cat = incomeCategory(fx);
+        // asOf = 2026-12-10, calendar months: 2026-12 is the current period, 2027-01 and 2027-02 are future
+        income(fx, cat, "1", "2026-12-05", 2026, 11);   // before asOf -> previous period: not in the horizon
+        income(fx, cat, "2", "2026-12-05", 2026, 12);   // before asOf -> current period: already in the opening, like an automatic one
+        income(fx, cat, "4", "2026-12-05", 2027, 1);    // before asOf -> FUTURE period: counts there (the review finding)
+        income(fx, cat, "8", "2026-12-10", 2027, 2);    // on asOf -> future period: counts there
+        income(fx, cat, "16", "2026-12-10", 2026, 12);  // on asOf -> current period: not counted
+        income(fx, cat, "32", "2026-12-20", 2026, 11);  // after asOf -> previous period: leaves the projection
+        income(fx, cat, "64", "2026-12-20", 2026, 12);  // after asOf -> current period: stays
+        income(fx, cat, "128", "2026-12-20", 2027, 2);  // after asOf -> future period: leaves December, lands in February
+        income(fx, cat, "256", "2026-12-22", null, null); // automatic after asOf
+        income(fx, cat, "512", "2026-12-03", null, null); // automatic before asOf: already in the opening
+
+        var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.CALENDAR_MONTH, null, LocalDate.of(2026, 12, 10), null, null, null, null);
+        var dec = view.periods().get(0).confirmed();
+        var jan = view.periods().get(1).confirmed();
+        var feb = view.periods().get(2).confirmed();
+
+        assertThat(dec.income().value()).isEqualByComparingTo("320");  // 64 + 256
+        assertThat(jan.income().value()).isEqualByComparingTo("4");
+        assertThat(feb.income().value()).isEqualByComparingTo("136");  // 8 + 128
+        // cash is by received date and never counts the already-received ones twice: only the four events after asOf (32+64+128+256)
+        assertThat(dec.cashIn().value()).isEqualByComparingTo("480");
+        assertThat(jan.cashIn().value()).isEqualByComparingTo("0");
+        assertThat(feb.cashIn().value()).isEqualByComparingTo("0");
+        assertThat(view.openingLiquidity().value()).isEqualByComparingTo("1000");
+        assertThat(view.accumulatedDelta().value()).isEqualByComparingTo("480");
+        assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1480");
+    }
 }
