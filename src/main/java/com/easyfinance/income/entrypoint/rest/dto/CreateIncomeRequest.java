@@ -13,10 +13,15 @@ public record CreateIncomeRequest(
         @NotBlank String description,
         @NotNull @DecimalMin(value = "0.01") BigDecimal amount,
         @NotNull LocalDate incomeDate,
-        Long financialAccountId
+        Long financialAccountId,
+        FinancialPeriodDto financialPeriod
 ) {
 
     public CreateIncomeRequest(Long categoryId, Long participantId, String description, BigDecimal amount, LocalDate incomeDate) {
-        this(categoryId, participantId, description, amount, incomeDate, null);
+        this(categoryId, participantId, description, amount, incomeDate, null, null);
+    }
+
+    public CreateIncomeRequest(Long categoryId, Long participantId, String description, BigDecimal amount, LocalDate incomeDate, Long financialAccountId) {
+        this(categoryId, participantId, description, amount, incomeDate, financialAccountId, null);
     }
 }

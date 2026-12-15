@@ -61,10 +61,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
     public MonthlySummaryResponse getMonthlySummary(Long accountId, Integer year, Integer month, LocalDate startInclusive, LocalDate endInclusive) {
         MonthlySummaryResponse base = queryMonthlySummary(accountId, year, month, startInclusive, endInclusive);
         ReconciliationSummary reconciliation = reconciliationSummary(accountId, startInclusive, endInclusive, null, null, null);
-        return new MonthlySummaryResponse(
-                base.accountId(), base.year(), base.month(), base.totalIncome(), base.totalExpenses(), base.netBalance(),
-                base.netCashBalance(), base.totalDebtRemaining(), base.totalDebtPaidInMonth(), base.activeDebtsCount(),
-                base.paidDebtsCount(), base.budgetExpected(), base.budgetPaid(), base.budgetPending(), reconciliation, base.generatedAt());
+        return base.withReconciliation(reconciliation);
     }
 
     private MonthlySummaryResponse queryMonthlySummary(Long accountId, Integer year, Integer month, LocalDate startInclusive, LocalDate endInclusive) {
@@ -97,14 +94,16 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                           AND dp.payment_date BETWEEN ? AND ?
                           AND dp.cashflow_treatment = 'CASH_OUTFLOW'
                           AND cash_debt.state <> 'CANCELLED'
-                    ), 0) AS cash_debt_payment_outflow
+                    ), 0) AS cash_debt_payment_outflow,
+                    COALESCE((SELECT SUM(i.amount) FROM incomes i WHERE i.account_id = ? AND i.status = 'ACTIVE' AND ((i.assigned_period_year = ? AND i.assigned_period_month = ?) OR (i.assigned_period_year IS NULL AND i.income_date BETWEEN ? AND ?))), 0) AS assigned_income
                 """,
                 (rs, rowNum) -> {
-                    BigDecimal totalIncome = money(rs, "total_income");
+                    BigDecimal receivedIncome = money(rs, "total_income");
+                    BigDecimal totalIncome = money(rs, "assigned_income");
                     BigDecimal totalExpenses = money(rs, "total_expenses");
                     BigDecimal budgetExpected = money(rs, "budget_expected");
                     BigDecimal budgetPaid = money(rs, "budget_paid");
-                    BigDecimal netCashBalance = totalIncome
+                    BigDecimal netCashBalance = receivedIncome
                             .subtract(money(rs, "cash_simple_expense_outflow"))
                             .subtract(money(rs, "cash_debt_payment_outflow"));
                     return new MonthlySummaryResponse(
@@ -123,7 +122,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                             budgetPaid,
                             budgetExpected.subtract(budgetPaid),
                             Instant.now()
-                    );
+                    ).withIncomeBasis(false, receivedIncome, totalIncome);
                 },
                 accountId, startInclusive, endInclusive,
                 accountId, startInclusive, endInclusive,
@@ -134,7 +133,8 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 accountId, year, month,
                 accountId, year, month,
                 accountId, startInclusive, endInclusive,
-                accountId, startInclusive, endInclusive
+                accountId, startInclusive, endInclusive,
+                accountId, year, month, startInclusive, endInclusive
         );
     }
 

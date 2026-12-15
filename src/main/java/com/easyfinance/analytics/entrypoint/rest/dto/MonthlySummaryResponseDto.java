@@ -39,6 +39,12 @@ public record MonthlySummaryResponseDto(
         LocalDate periodEnd,
         @Schema(description = "Dia de inicio uniforme; solo en RETROSPECTIVE_CYCLE.")
         @JsonInclude(JsonInclude.Include.NON_NULL)
-        Integer cycleStartDay
+        Integer cycleStartDay,
+        @Schema(description = "Ingresos por fecha de recepcion (caja real) en el rango consultado. Alimenta netCashBalance.")
+        BigDecimal receivedIncome,
+        @Schema(description = "Ingresos por periodo financiero: asignados explicitamente a este periodo mas los automaticos cuya fecha cae en el rango. Un ingreso cuenta en un solo periodo.")
+        BigDecimal assignedIncome,
+        @Schema(description = "Base de totalIncome y netBalance: ASSIGNED (defecto) o RECEIVED.")
+        String incomeBasis
 ) {
 }

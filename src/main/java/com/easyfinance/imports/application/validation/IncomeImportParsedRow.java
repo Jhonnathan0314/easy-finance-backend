@@ -12,9 +12,12 @@ public record IncomeImportParsedRow(
         String participantLabel,
         BigDecimal amount,
         String status,
-        List<String> errors
+        List<String> errors,
+        Integer periodYear,
+        Integer periodMonth
 ) {
-    public IncomeImportParsedRow(Integer rowNumber, LocalDate incomeDate, String description, String categoryName, String participantLabel, BigDecimal amount, List<String> errors) { this(rowNumber,incomeDate,description,categoryName,participantLabel,amount,null,errors); }
+    public IncomeImportParsedRow(Integer rowNumber, LocalDate incomeDate, String description, String categoryName, String participantLabel, BigDecimal amount, List<String> errors) { this(rowNumber,incomeDate,description,categoryName,participantLabel,amount,null,errors,null,null); }
+    public IncomeImportParsedRow(Integer rowNumber, LocalDate incomeDate, String description, String categoryName, String participantLabel, BigDecimal amount, String status, List<String> errors) { this(rowNumber,incomeDate,description,categoryName,participantLabel,amount,status,errors,null,null); }
     public IncomeImportParsedRow {
         errors = errors == null ? List.of() : List.copyOf(errors);
     }

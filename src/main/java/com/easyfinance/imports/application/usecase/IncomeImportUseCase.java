@@ -128,7 +128,9 @@ public class IncomeImportUseCase implements GenerateIncomeImportTemplatePort, Im
                     row.categoryId(),
                     row.description(),
                     com.easyfinance.shared.domain.Money.cop(row.amount()),
-                    row.incomeDate()
+                    row.incomeDate(),
+                    null,
+                    row.financialPeriod() == null ? null : com.easyfinance.income.application.command.FinancialPeriodChoice.explicit(row.financialPeriod().getYear(), row.financialPeriod().getMonthValue())
             ));
             if (incomeRepository != null && "CANCELLED".equalsIgnoreCase(row.status())) incomeRepository.findByAccountIdAndId(command.accountId(), created.id()).ifPresent(i -> incomeRepository.save(i.cancel()));
             createdRows.add(new IncomeImportRowResponse(
@@ -142,7 +144,9 @@ public class IncomeImportUseCase implements GenerateIncomeImportTemplatePort, Im
                     row.amount(),
                     true,
                     created.id(),
-                    List.of()
+                    List.of(),
+                    row.financialPeriod() == null ? null : row.financialPeriod().getYear(),
+                    row.financialPeriod() == null ? null : row.financialPeriod().getMonthValue()
             ));
         }
         return new IncomeImportResponse(createdRows.size(), createdRows);
@@ -153,6 +157,22 @@ public class IncomeImportUseCase implements GenerateIncomeImportTemplatePort, Im
     public IncomeImportResponse previewIncomes(ImportIncomeCommand command) {
         AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser().participantId());
         return new IncomeImportResponse(0, validateImport(command, access).rows());
+    }
+
+    /** CICLOS-01 F1: both columns empty = automatic period; both present and valid = explicit assignment; anything else is a row error. Nothing is ever inferred. */
+    private static java.time.YearMonth resolvePeriod(IncomeImportParsedRow row, List<String> errors) {
+        if (row.periodYear() == null && row.periodMonth() == null) {
+            return null;
+        }
+        if (row.periodYear() == null || row.periodMonth() == null) {
+            errors.add("Periodo incompleto: indique anio y mes del periodo o deje ambos vacios");
+            return null;
+        }
+        if (row.periodYear() < 2000 || row.periodYear() > 2100 || row.periodMonth() < 1 || row.periodMonth() > 12) {
+            errors.add("Periodo invalido");
+            return null;
+        }
+        return java.time.YearMonth.of(row.periodYear(), row.periodMonth());
     }
 
     private ValidatedIncomeImport validateImport(ImportIncomeCommand command, AccountAccess access) {
@@ -167,6 +187,7 @@ public class IncomeImportUseCase implements GenerateIncomeImportTemplatePort, Im
             List<String> errors = new ArrayList<>(parsedRow.errors());
             Long categoryId = resolveCategory(command.accountId(), parsedRow.categoryName(), errors);
             ParticipantResolution participant = resolveParticipant(access, participantCatalog, parsedRow.participantLabel(), errors);
+            java.time.YearMonth period = resolvePeriod(parsedRow, errors);
             boolean valid = errors.isEmpty() && categoryId != null && participant != null;
             if (valid) {
                 validRows.add(new ValidatedIncomeRow(
@@ -178,7 +199,8 @@ public class IncomeImportUseCase implements GenerateIncomeImportTemplatePort, Im
                         participant.participantId(),
                         parsedRow.amount(),
                         categoryId,
-                        parsedRow.status()
+                        parsedRow.status(),
+                        period
                 ));
             }
             validationRows.add(new IncomeImportRowResponse(
@@ -192,7 +214,9 @@ public class IncomeImportUseCase implements GenerateIncomeImportTemplatePort, Im
                     parsedRow.amount(),
                     valid,
                     null,
-                    errors
+                    errors,
+                    parsedRow.periodYear(),
+                    parsedRow.periodMonth()
             ));
         }
 
@@ -334,7 +358,8 @@ public class IncomeImportUseCase implements GenerateIncomeImportTemplatePort, Im
             Long participantId,
             BigDecimal amount,
             Long categoryId
-            , String status
+            , String status,
+            java.time.YearMonth financialPeriod
     ) {
     }
 

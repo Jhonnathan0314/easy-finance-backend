@@ -24,7 +24,10 @@ public record MonthlySummaryResponse(
         String periodType,
         LocalDate periodStart,
         LocalDate periodEnd,
-        Integer cycleStartDay
+        Integer cycleStartDay,
+        BigDecimal receivedIncome,
+        BigDecimal assignedIncome,
+        String incomeBasis
 ) {
     public MonthlySummaryResponse(
             Long accountId, Integer year, Integer month, BigDecimal totalIncome, BigDecimal totalExpenses, BigDecimal netBalance,
@@ -33,7 +36,7 @@ public record MonthlySummaryResponse(
             Instant generatedAt
     ) {
         this(accountId, year, month, totalIncome, totalExpenses, netBalance, netCashBalance, totalDebtRemaining, totalDebtPaidInMonth,
-                activeDebtsCount, paidDebtsCount, budgetExpected, budgetPaid, budgetPending, reconciliation, generatedAt, null, null, null, null);
+                activeDebtsCount, paidDebtsCount, budgetExpected, budgetPaid, budgetPending, reconciliation, generatedAt, null, null, null, null, totalIncome, totalIncome, "ASSIGNED");
     }
 
     public MonthlySummaryResponse(
@@ -48,6 +51,27 @@ public record MonthlySummaryResponse(
     public MonthlySummaryResponse withPeriod(String periodType, LocalDate periodStart, LocalDate periodEnd, Integer cycleStartDay) {
         return new MonthlySummaryResponse(accountId, year, month, totalIncome, totalExpenses, netBalance, netCashBalance, totalDebtRemaining,
                 totalDebtPaidInMonth, activeDebtsCount, paidDebtsCount, budgetExpected, budgetPaid, budgetPending, reconciliation, generatedAt,
-                periodType, periodStart, periodEnd, cycleStartDay);
+                periodType, periodStart, periodEnd, cycleStartDay, receivedIncome, assignedIncome, incomeBasis);
+    }
+
+    /** Carries both income figures computed by the query (totalIncome/netBalance keep the ASSIGNED basis here; the use case may switch to RECEIVED). */
+    public MonthlySummaryResponse withIncomeBasis(boolean received, BigDecimal receivedIncome, BigDecimal assignedIncome) {
+        return new MonthlySummaryResponse(accountId, year, month, totalIncome, totalExpenses, netBalance, netCashBalance, totalDebtRemaining,
+                totalDebtPaidInMonth, activeDebtsCount, paidDebtsCount, budgetExpected, budgetPaid, budgetPending, reconciliation, generatedAt,
+                periodType, periodStart, periodEnd, cycleStartDay, receivedIncome, assignedIncome, received ? "RECEIVED" : "ASSIGNED");
+    }
+
+    public MonthlySummaryResponse withReconciliation(ReconciliationSummary newReconciliation) {
+        return new MonthlySummaryResponse(accountId, year, month, totalIncome, totalExpenses, netBalance, netCashBalance, totalDebtRemaining,
+                totalDebtPaidInMonth, activeDebtsCount, paidDebtsCount, budgetExpected, budgetPaid, budgetPending, newReconciliation, generatedAt,
+                periodType, periodStart, periodEnd, cycleStartDay, receivedIncome, assignedIncome, incomeBasis);
+    }
+
+    /** CICLOS-01 F1: ASSIGNED (default) reports income by financial period; RECEIVED by received date. {@code netCashBalance} always uses received income. */
+    public MonthlySummaryResponse withIncomeBasis(boolean received) {
+        BigDecimal income = received ? receivedIncome : assignedIncome;
+        return new MonthlySummaryResponse(accountId, year, month, income, totalExpenses, income.subtract(totalExpenses), netCashBalance, totalDebtRemaining,
+                totalDebtPaidInMonth, activeDebtsCount, paidDebtsCount, budgetExpected, budgetPaid, budgetPending, reconciliation, generatedAt,
+                periodType, periodStart, periodEnd, cycleStartDay, receivedIncome, assignedIncome, received ? "RECEIVED" : "ASSIGNED");
     }
 }

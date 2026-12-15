@@ -29,6 +29,8 @@ public class ApachePoiIncomeImportParser implements IncomeImportParserPort {
     private static final String DATE_HEADER = "Fecha";
     private static final String DATE_HEADER_WITH_FORMAT = "Fecha (yyyy-MM-dd)";
     private static final String PARTICIPANT_HEADER = "Participante";
+    private static final List<String> YEAR_HEADERS = List.of("Anio periodo", "Año periodo", "Año período", "Anio período");
+    private static final List<String> MONTH_HEADERS = List.of("Mes periodo", "Mes período");
     private static final List<String> REQUIRED_HEADERS = List.of("Descripcion", "Categoria", "Monto");
     private final int maxRows;
 
@@ -93,7 +95,28 @@ public class ApachePoiIncomeImportParser implements IncomeImportParserPort {
             description = description.trim();
         }
         String status = columns.containsKey("Estado") ? optionalText(optionalCell(row, columns, "Estado")) : null;
-        return new IncomeImportParsedRow(row.getRowNum() + 1, date, description, category, participant, amount, status, errors);
+        Integer periodYear = readPeriodPart(row, columns, YEAR_HEADERS, "Anio del periodo", errors);
+        Integer periodMonth = readPeriodPart(row, columns, MONTH_HEADERS, "Mes del periodo", errors);
+        return new IncomeImportParsedRow(row.getRowNum() + 1, date, description, category, participant, amount, status, errors, periodYear, periodMonth);
+    }
+
+    /** Optional integer column found under any of the accepted headers (with or without accents); empty = absent. */
+    private Integer readPeriodPart(Row row, Map<String, Integer> columns, List<String> headers, String label, List<String> errors) {
+        for (String header : headers) {
+            Cell cell = optionalCell(row, columns, header);
+            if (cell == null || cell.getCellType() == CellType.BLANK) continue;
+            if (cell.getCellType() == CellType.FORMULA) { errors.add(label + " invalido"); return null; }
+            String value = text(cell).trim();
+            if (value.isBlank()) continue;
+            try {
+                BigDecimal number = cell.getCellType() == CellType.NUMERIC ? BigDecimal.valueOf(cell.getNumericCellValue()) : new BigDecimal(value);
+                return number.intValueExact();
+            } catch (RuntimeException ex) {
+                errors.add(label + " invalido");
+                return null;
+            }
+        }
+        return null;
     }
 
     private LocalDate readDate(Cell cell, List<String> errors) {

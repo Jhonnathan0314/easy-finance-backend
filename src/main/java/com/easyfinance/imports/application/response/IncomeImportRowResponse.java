@@ -15,6 +15,11 @@ public record IncomeImportRowResponse(
         BigDecimal amount,
         boolean valid,
         Long createdIncomeId,
-        List<String> errors
+        List<String> errors,
+        Integer periodYear,
+        Integer periodMonth
 ) {
+    public IncomeImportRowResponse(Integer rowNumber, LocalDate incomeDate, String description, String categoryName, Long categoryId, String participantLabel, Long participantId, BigDecimal amount, boolean valid, Long createdIncomeId, List<String> errors) {
+        this(rowNumber, incomeDate, description, categoryName, categoryId, participantLabel, participantId, amount, valid, createdIncomeId, errors, null, null);
+    }
 }

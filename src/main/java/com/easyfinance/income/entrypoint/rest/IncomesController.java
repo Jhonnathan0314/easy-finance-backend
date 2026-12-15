@@ -1,5 +1,12 @@
 package com.easyfinance.income.entrypoint.rest;
 
+import com.easyfinance.income.application.command.AssignIncomePeriodCommand;
+import com.easyfinance.income.application.command.AssignIncomePeriodsCommand;
+import com.easyfinance.income.application.port.in.AssignIncomePeriodPort;
+import com.easyfinance.income.application.query.IncomeBasis;
+import com.easyfinance.income.application.response.IncomePeriodAssignmentResponse;
+import com.easyfinance.income.entrypoint.rest.dto.AssignIncomePeriodRequest;
+import com.easyfinance.income.entrypoint.rest.dto.AssignIncomePeriodsRequest;
 import com.easyfinance.income.application.port.in.CancelIncomePort;
 import com.easyfinance.income.application.port.in.CreateIncomePort;
 import com.easyfinance.income.application.port.in.DuplicateIncomePort;
@@ -45,6 +52,7 @@ public class IncomesController {
     private final UpdateIncomePort updateIncomePort;
     private final CancelIncomePort cancelIncomePort;
     private final DuplicateIncomePort duplicateIncomePort;
+    private final AssignIncomePeriodPort assignIncomePeriodPort;
 
     public IncomesController(
             CreateIncomePort createIncomePort,
@@ -52,7 +60,8 @@ public class IncomesController {
             GetIncomePort getIncomePort,
             UpdateIncomePort updateIncomePort,
             CancelIncomePort cancelIncomePort,
-            DuplicateIncomePort duplicateIncomePort
+            DuplicateIncomePort duplicateIncomePort,
+            AssignIncomePeriodPort assignIncomePeriodPort
     ) {
         this.createIncomePort = createIncomePort;
         this.listIncomesPort = listIncomesPort;
@@ -60,6 +69,7 @@ public class IncomesController {
         this.updateIncomePort = updateIncomePort;
         this.cancelIncomePort = cancelIncomePort;
         this.duplicateIncomePort = duplicateIncomePort;
+        this.assignIncomePeriodPort = assignIncomePeriodPort;
     }
 
     @PostMapping
@@ -85,7 +95,8 @@ public class IncomesController {
             @RequestParam(required = false) Integer size,
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) PeriodType periodType,
-            @RequestParam(required = false) Integer cycleStartDay
+            @RequestParam(required = false) Integer cycleStartDay,
+            @RequestParam(required = false) IncomeBasis basis
     ) {
         var query = new ListIncomesQuery(
                 accountId,
@@ -100,7 +111,10 @@ public class IncomesController {
                 PageQuery.of(page, size),
                 sort,
                 periodType,
-                cycleStartDay
+                cycleStartDay,
+                basis,
+                null,
+                null
         );
         return IncomeRestMapper.toDto(listIncomesPort.listIncomes(query), IncomeRestMapper::toDto);
     }
@@ -117,6 +131,23 @@ public class IncomesController {
             @Valid @RequestBody UpdateIncomeRequest request
     ) {
         return IncomeRestMapper.toDto(updateIncomePort.updateIncome(IncomeRestMapper.toCommand(accountId, incomeId, request)));
+    }
+
+    @PatchMapping("/{incomeId}/period")
+    public IncomeResponseDto assignPeriod(
+            @PathVariable Long accountId,
+            @PathVariable Long incomeId,
+            @Valid @RequestBody AssignIncomePeriodRequest request
+    ) {
+        return IncomeRestMapper.toDto(assignIncomePeriodPort.assignPeriod(new AssignIncomePeriodCommand(accountId, incomeId, request.financialPeriod().toChoice())));
+    }
+
+    @PostMapping("/period-assignments")
+    public IncomePeriodAssignmentResponse assignPeriods(
+            @PathVariable Long accountId,
+            @Valid @RequestBody AssignIncomePeriodsRequest request
+    ) {
+        return assignIncomePeriodPort.assignPeriods(new AssignIncomePeriodsCommand(accountId, request.incomeIds(), request.financialPeriod().toChoice()));
     }
 
     @PatchMapping("/{incomeId}/cancel")

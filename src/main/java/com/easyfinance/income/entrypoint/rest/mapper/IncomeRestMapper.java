@@ -30,7 +30,8 @@ public final class IncomeRestMapper {
                 request.description(),
                 toPositiveCop(request.amount()),
                 request.incomeDate(),
-                request.financialAccountId()
+                request.financialAccountId(),
+                request.financialPeriod() == null ? null : request.financialPeriod().toChoice()
         );
     }
 
@@ -43,7 +44,8 @@ public final class IncomeRestMapper {
                 request.description(),
                 toPositiveCop(request.amount()),
                 request.incomeDate(),
-                request.financialAccountId()
+                request.financialAccountId(),
+                request.financialPeriod() == null ? null : request.financialPeriod().toChoice()
         );
     }
 
@@ -70,7 +72,11 @@ public final class IncomeRestMapper {
                 response.status(),
                 response.createdAt(),
                 response.updatedAt(),
-                response.financialAccountId()
+                response.financialAccountId(),
+                response.incomeDate(),
+                response.financialPeriod() == null ? null : new IncomeResponseDto.PeriodDto(response.financialPeriod().year(), response.financialPeriod().month(),
+                        response.financialPeriod().source(), response.financialPeriod().windowStart(), response.financialPeriod().windowEnd()),
+                response.suggestedPeriod() == null ? null : new IncomeResponseDto.SuggestedPeriodDto(response.suggestedPeriod().year(), response.suggestedPeriod().month())
         );
     }
 

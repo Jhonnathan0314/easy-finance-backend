@@ -45,6 +45,7 @@ class IncomesControllerTest {
     private final UpdateIncomePort updateIncomePort = mock(UpdateIncomePort.class);
     private final CancelIncomePort cancelIncomePort = mock(CancelIncomePort.class);
     private final DuplicateIncomePort duplicateIncomePort = mock(DuplicateIncomePort.class);
+    private final com.easyfinance.income.application.port.in.AssignIncomePeriodPort assignPeriodPort = mock(com.easyfinance.income.application.port.in.AssignIncomePeriodPort.class);
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -52,7 +53,7 @@ class IncomesControllerTest {
         LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new IncomesController(createIncomePort, listIncomesPort, getIncomePort, updateIncomePort, cancelIncomePort, duplicateIncomePort))
+                .standaloneSetup(new IncomesController(createIncomePort, listIncomesPort, getIncomePort, updateIncomePort, cancelIncomePort, duplicateIncomePort, assignPeriodPort))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setValidator(validator)
                 .build();
@@ -227,5 +228,85 @@ class IncomesControllerTest {
                 Instant.now(),
                 Instant.now()
         );
+    }
+
+    @Test
+    void patchPeriodAssignsAndClearsThroughTheSamePort() throws Exception {
+        when(assignPeriodPort.assignPeriod(any())).thenReturn(income());
+
+        mockMvc.perform(patch("/api/v1/accounts/1/incomes/5/period")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financialPeriod\":{\"mode\":\"EXPLICIT\",\"year\":2027,\"month\":1}}"))
+                .andExpect(status().isOk());
+        org.mockito.ArgumentCaptor<com.easyfinance.income.application.command.AssignIncomePeriodCommand> captor =
+                org.mockito.ArgumentCaptor.forClass(com.easyfinance.income.application.command.AssignIncomePeriodCommand.class);
+        verify(assignPeriodPort).assignPeriod(captor.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(java.time.YearMonth.of(2027, 1), captor.getValue().financialPeriod().stored());
+
+        mockMvc.perform(patch("/api/v1/accounts/1/incomes/5/period")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financialPeriod\":{\"mode\":\"AUTO\"}}"))
+                .andExpect(status().isOk());
+        verify(assignPeriodPort, org.mockito.Mockito.times(2)).assignPeriod(captor.capture());
+        org.junit.jupiter.api.Assertions.assertNull(captor.getValue().financialPeriod().stored());
+    }
+
+    @Test
+    void invalidPeriodsAreRejectedBeforeReachingTheUseCase() throws Exception {
+        for (String body : List.of(
+                "{\"financialPeriod\":{\"mode\":\"EXPLICIT\",\"year\":2027}}",
+                "{\"financialPeriod\":{\"mode\":\"EXPLICIT\",\"year\":2027,\"month\":13}}",
+                "{\"financialPeriod\":{\"mode\":\"EXPLICIT\",\"year\":1999,\"month\":1}}",
+                "{\"financialPeriod\":{\"mode\":\"AUTO\",\"year\":2027,\"month\":1}}",
+                "{\"financialPeriod\":{\"mode\":\"MAYBE\"}}")) {
+            mockMvc.perform(patch("/api/v1/accounts/1/incomes/5/period").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("INCOME_PERIOD_INVALID"));
+        }
+        mockMvc.perform(patch("/api/v1/accounts/1/incomes/5/period").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verifyNoInteractions(assignPeriodPort);
+    }
+
+    @Test
+    void bulkAssignmentDelegatesAndReturnsTheSummary() throws Exception {
+        when(assignPeriodPort.assignPeriods(any())).thenReturn(new com.easyfinance.income.application.response.IncomePeriodAssignmentResponse(2, new java.math.BigDecimal("300.50"),
+                List.of(new com.easyfinance.income.application.response.IncomePeriodAssignmentResponse.ByPeriod(2027, 1, 2, new java.math.BigDecimal("300.50")))));
+
+        mockMvc.perform(post("/api/v1/accounts/1/incomes/period-assignments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"incomeIds\":[5,6],\"financialPeriod\":{\"mode\":\"EXPLICIT\",\"year\":2027,\"month\":1}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updated").value(2))
+                .andExpect(jsonPath("$.totalAmount").value(300.50))
+                .andExpect(jsonPath("$.byPeriod[0].month").value(1));
+    }
+
+    @Test
+    void createAndUpdateAcceptAnOptionalFinancialPeriodAndListAcceptsTheBasis() throws Exception {
+        when(createIncomePort.createIncome(any())).thenReturn(income());
+        when(updateIncomePort.updateIncome(any())).thenReturn(income());
+        when(listIncomesPort.listIncomes(any())).thenReturn(new PageResponse<>(List.of(income()), 0, 20, 1, 1));
+
+        mockMvc.perform(post("/api/v1/accounts/1/incomes").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"categoryId\":2,\"description\":\"Salary\",\"amount\":2500000,\"incomeDate\":\"2026-12-14\",\"financialPeriod\":{\"mode\":\"EXPLICIT\",\"year\":2027,\"month\":1}}"))
+                .andExpect(status().isCreated());
+        org.mockito.ArgumentCaptor<com.easyfinance.income.application.command.CreateIncomeCommand> create = org.mockito.ArgumentCaptor.forClass(com.easyfinance.income.application.command.CreateIncomeCommand.class);
+        verify(createIncomePort).createIncome(create.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(java.time.YearMonth.of(2027, 1), create.getValue().financialPeriod().stored());
+        org.junit.jupiter.api.Assertions.assertEquals(java.time.LocalDate.of(2026, 12, 14), create.getValue().incomeDate());
+
+        mockMvc.perform(put("/api/v1/accounts/1/incomes/5").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"categoryId\":2,\"description\":\"Salary\",\"amount\":2500000,\"incomeDate\":\"2026-12-14\"}"))
+                .andExpect(status().isOk());
+        org.mockito.ArgumentCaptor<com.easyfinance.income.application.command.UpdateIncomeCommand> update = org.mockito.ArgumentCaptor.forClass(com.easyfinance.income.application.command.UpdateIncomeCommand.class);
+        verify(updateIncomePort).updateIncome(update.capture());
+        org.junit.jupiter.api.Assertions.assertNull(update.getValue().financialPeriod(), "absent means unchanged");
+
+        mockMvc.perform(get("/api/v1/accounts/1/incomes").param("year", "2027").param("month", "1").param("basis", "RECEIVED")).andExpect(status().isOk());
+        org.mockito.ArgumentCaptor<com.easyfinance.income.application.query.ListIncomesQuery> list = org.mockito.ArgumentCaptor.forClass(com.easyfinance.income.application.query.ListIncomesQuery.class);
+        verify(listIncomesPort).listIncomes(list.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(com.easyfinance.income.application.query.IncomeBasis.RECEIVED, list.getValue().basis());
+        mockMvc.perform(get("/api/v1/accounts/1/incomes").param("basis", "NOPE")).andExpect(status().isBadRequest());
     }
 }

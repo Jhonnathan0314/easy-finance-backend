@@ -21,7 +21,10 @@ public record ListIncomesQuery(
         PageQuery pageQuery,
         String sort,
         PeriodType periodType,
-        Integer cycleStartDay
+        Integer cycleStartDay,
+        IncomeBasis basis,
+        LocalDate windowFrom,
+        LocalDate windowTo
 ) {
     public ListIncomesQuery {
         if (month != null && year == null) {
@@ -36,18 +39,29 @@ public record ListIncomesQuery(
         if (from != null && to != null && from.isAfter(to)) {
             throw new BusinessRuleViolationException("INCOME_DATE_INVALID", "Date range is invalid.");
         }
+        basis = basis == null ? IncomeBasis.ASSIGNED : basis;
         search = normalizeSearch(search);
         categoryIds = normalizeIds(categoryIds);
     }
 
     public ListIncomesQuery(Long accountId, Integer year, Integer month, LocalDate from, LocalDate to, List<Long> categoryIds, Long participantId,
                             IncomeStatus status, String search, PageQuery pageQuery, String sort) {
-        this(accountId, year, month, from, to, categoryIds, participantId, status, search, pageQuery, sort, null, null);
+        this(accountId, year, month, from, to, categoryIds, participantId, status, search, pageQuery, sort, null, null, null, null, null);
+    }
+
+    public ListIncomesQuery(Long accountId, Integer year, Integer month, LocalDate from, LocalDate to, List<Long> categoryIds, Long participantId,
+                            IncomeStatus status, String search, PageQuery pageQuery, String sort, PeriodType periodType, Integer cycleStartDay) {
+        this(accountId, year, month, from, to, categoryIds, participantId, status, search, pageQuery, sort, periodType, cycleStartDay, null, null, null);
     }
 
     /** The same query restricted to a resolved period range instead of (year, month). */
     public ListIncomesQuery withPeriodRange(LocalDate periodFrom, LocalDate periodTo) {
-        return new ListIncomesQuery(accountId, null, null, periodFrom, periodTo, categoryIds, participantId, status, search, pageQuery, sort, null, null);
+        return new ListIncomesQuery(accountId, null, null, periodFrom, periodTo, categoryIds, participantId, status, search, pageQuery, sort, null, null, basis, null, null);
+    }
+
+    /** ASSIGNED basis: keeps the (year, month) label and carries the date window the automatic incomes of that label fall in. */
+    public ListIncomesQuery withPeriodWindow(LocalDate periodFrom, LocalDate periodTo) {
+        return new ListIncomesQuery(accountId, year, month, from, to, categoryIds, participantId, status, search, pageQuery, sort, null, null, basis, periodFrom, periodTo);
     }
 
     private static String normalizeSearch(String value) {

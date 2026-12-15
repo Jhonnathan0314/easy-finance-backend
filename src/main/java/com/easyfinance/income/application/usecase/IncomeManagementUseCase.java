@@ -8,7 +8,14 @@ import com.easyfinance.catalogs.application.port.in.CatalogValidationPort;
 import com.easyfinance.catalogs.application.validation.CategoryValidationView;
 import com.easyfinance.catalogs.domain.model.CatalogStatus;
 import com.easyfinance.catalogs.domain.model.CategoryType;
+import com.easyfinance.income.application.command.AssignIncomePeriodCommand;
+import com.easyfinance.income.application.command.AssignIncomePeriodsCommand;
 import com.easyfinance.income.application.command.CreateIncomeCommand;
+import com.easyfinance.income.application.command.FinancialPeriodChoice;
+import com.easyfinance.income.application.port.in.AssignIncomePeriodPort;
+import com.easyfinance.income.application.query.IncomeBasis;
+import com.easyfinance.income.application.response.IncomePeriodAssignmentResponse;
+import com.easyfinance.periods.domain.PeriodResolver;
 import com.easyfinance.income.application.command.DuplicateIncomeCommand;
 import com.easyfinance.income.application.command.UpdateIncomeCommand;
 import com.easyfinance.income.application.port.in.CancelIncomePort;
@@ -56,7 +63,8 @@ public class IncomeManagementUseCase implements
         GetIncomePort,
         UpdateIncomePort,
         CancelIncomePort,
-        DuplicateIncomePort {
+        DuplicateIncomePort,
+        AssignIncomePeriodPort {
 
     private final CurrentUserProvider currentUserProvider;
     private final AccountAuthorizationService accountAuthorizationService;
@@ -135,9 +143,11 @@ public class IncomeManagementUseCase implements
         var claim = claim(IdempotentOperation.CREATE_INCOME, command, command.accountId(), currentUser);
         if (claim != null && claim.replay()) return toResponse(incomeRepository.findByAccountIdAndId(command.accountId(), claim.resourceId())
                 .orElseThrow(() -> new IllegalStateException("Idempotent income resource is missing.")));
-        Income income = Income.create(command.accountId(), command.categoryId(), assignedParticipantId, command.description(), command.amount(), command.incomeDate(), command.financialAccountId());
+        YearMonth initialPeriod = command.financialPeriod() == null ? null : command.financialPeriod().stored();
+        Income income = Income.create(command.accountId(), command.categoryId(), assignedParticipantId, command.description(), command.amount(), command.incomeDate(), command.financialAccountId(), initialPeriod);
         Income saved = incomeRepository.save(income);
         recordAudit("INCOME_CREATED", saved, null, saved, currentUser);
+        recordPeriodAudit(saved, null, currentUser);
         complete(claim, ResourceType.INCOME, saved.id());
         return toResponse(saved);
     }
@@ -147,6 +157,7 @@ public class IncomeManagementUseCase implements
     public PageResponse<IncomeResponse> listIncomes(ListIncomesQuery query) {
         accountAuthorizationService.requireActiveMember(query.accountId(), currentParticipantId());
         ListIncomesQuery effective = query;
+        boolean assigned = query.basis() == IncomeBasis.ASSIGNED && query.year() != null;
         if (query.periodType() != null || query.cycleStartDay() != null) {
             // EF-07: year+month with a cycle mode filter by the resolved range (the stored income dates are never changed); calendar keeps the legacy filter
             var resolver = periodResolution.resolver(query.accountId(), query.periodType(), query.cycleStartDay());
@@ -155,17 +166,23 @@ public class IncomeManagementUseCase implements
                     throw new BusinessRuleViolationException("INCOME_DATE_INVALID", "A cycle period type requires year and month.");
                 }
                 ResolvedPeriod period = resolver.resolve(YearMonth.of(query.year(), query.month()));
-                LocalDate from = query.from() == null || query.from().isBefore(period.start()) ? period.start() : query.from();
-                LocalDate to = query.to() == null || query.to().isAfter(period.end()) ? period.end() : query.to();
-                if (from.isAfter(to)) {
-                    return new PageResponse<>(List.of(), query.pageQuery().page(), query.pageQuery().size(), 0, 0);
+                if (assigned) {
+                    // F1: explicit assignments of the label plus the automatic incomes whose date falls in the window; explicit from/to still apply to the received date
+                    effective = query.withPeriodWindow(period.start(), period.end());
+                } else {
+                    LocalDate from = query.from() == null || query.from().isBefore(period.start()) ? period.start() : query.from();
+                    LocalDate to = query.to() == null || query.to().isAfter(period.end()) ? period.end() : query.to();
+                    if (from.isAfter(to)) {
+                        return new PageResponse<>(List.of(), query.pageQuery().page(), query.pageQuery().size(), 0, 0);
+                    }
+                    effective = query.withPeriodRange(from, to);
                 }
-                effective = query.withPeriodRange(from, to);
             }
         }
         PageResponse<Income> page = incomeRepository.findAll(effective);
+        PeriodResolver resolver = periodResolution.operative(query.accountId());
         return new PageResponse<>(
-                page.content().stream().map(this::toResponse).toList(),
+                page.content().stream().map(income -> toResponse(income, resolver)).toList(),
                 page.page(),
                 page.size(),
                 page.totalElements(),
@@ -202,6 +219,9 @@ public class IncomeManagementUseCase implements
                 ? income.participantId()
                 : assignedParticipantValidator.resolveAssignedParticipantId(access, command.participantId());
         Income updated = income.update(command.categoryId(), assignedParticipantId, command.description(), command.amount(), command.incomeDate());
+        if (command.financialPeriod() != null) {
+            updated = updated.withAssignedPeriod(command.financialPeriod().stored());
+        }
         if (command.financialAccountId() != null) {
             updated = updated.withFinancialAccount(command.financialAccountId());
         }
@@ -211,6 +231,7 @@ public class IncomeManagementUseCase implements
         }
         Income saved = incomeRepository.save(updated);
         recordAudit("INCOME_UPDATED", saved, income, saved, currentUser);
+        recordPeriodAudit(saved, income.assignedPeriod(), currentUser);
         complete(claim, ResourceType.INCOME, saved.id());
         return toResponse(saved);
     }
@@ -271,6 +292,93 @@ public class IncomeManagementUseCase implements
         complete(claim, ResourceType.INCOME, incomeId);
     }
 
+    @Override
+    @Transactional
+    public IncomeResponse assignPeriod(AssignIncomePeriodCommand command) {
+        CurrentUser currentUser = currentUser();
+        AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        lockAccountWrite(command.accountId());
+        Income income = findIncome(command.accountId(), command.incomeId());
+        ensureCanMutate(income, access, currentUser.participantId(), "INCOME_UPDATE_NOT_ALLOWED");
+        var claim = claim(IdempotentOperation.ASSIGN_INCOME_PERIOD, command, command.accountId(), currentUser);
+        if (claim != null && claim.replay()) return toResponse(findIncome(command.accountId(), claim.resourceId()));
+        income.ensureActive();
+        YearMonth target = command.financialPeriod().stored();
+        Income saved = income;
+        if (!java.util.Objects.equals(income.assignedPeriod(), target)) {
+            saved = incomeRepository.save(income.withAssignedPeriod(target));
+            recordPeriodAudit(saved, income.assignedPeriod(), currentUser);
+        }
+        complete(claim, ResourceType.INCOME, saved.id());
+        return toResponse(saved);
+    }
+
+    /** Bulk assignment (all or nothing): at most {@value #MAX_BATCH} incomes, every one active and mutable by the caller. */
+    @Override
+    @Transactional
+    public IncomePeriodAssignmentResponse assignPeriods(AssignIncomePeriodsCommand command) {
+        CurrentUser currentUser = currentUser();
+        AccountAccess access = accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        List<Long> ids = command.incomeIds() == null ? List.of() : command.incomeIds().stream().filter(java.util.Objects::nonNull).distinct().sorted().toList();
+        if (ids.isEmpty()) {
+            throw new BusinessRuleViolationException("INCOME_PERIOD_BATCH_EMPTY", "Select at least one income.");
+        }
+        if (ids.size() > MAX_BATCH) {
+            throw new BusinessRuleViolationException("INCOME_PERIOD_BATCH_TOO_LARGE", "At most " + MAX_BATCH + " incomes can be assigned at once.");
+        }
+        lockAccountWrite(command.accountId());
+        List<Income> incomes = incomeRepository.findAllByAccountIdAndIdIn(command.accountId(), ids);
+        if (incomes.size() != ids.size()) {
+            throw new NotFoundException("INCOME_NOT_FOUND", "Income was not found.");
+        }
+        for (Income income : incomes) {
+            ensureCanMutate(income, access, currentUser.participantId(), "INCOME_UPDATE_NOT_ALLOWED");
+        }
+        var claim = claim(IdempotentOperation.ASSIGN_INCOME_PERIODS, Map.of("accountId", command.accountId(), "incomeIds", ids, "auto", command.financialPeriod().auto(),
+                "period", String.valueOf(command.financialPeriod().period())), command.accountId(), currentUser);
+        boolean replay = claim != null && claim.replay();
+        YearMonth target = command.financialPeriod().stored();
+        List<Income> result = incomes;
+        if (!replay) {
+            for (Income income : incomes) {
+                income.ensureActive();
+            }
+            List<Income> changed = incomes.stream().filter(i -> !java.util.Objects.equals(i.assignedPeriod(), target)).map(i -> i.withAssignedPeriod(target)).toList();
+            if (!changed.isEmpty()) {
+                var previous = new java.util.HashMap<Long, YearMonth>();
+                incomes.forEach(i -> previous.put(i.id(), i.assignedPeriod()));
+                var saved = incomeRepository.saveAll(command.accountId(), changed);
+                saved.forEach(i -> recordPeriodAudit(i, previous.get(i.id()), currentUser));
+                var savedById = new java.util.HashMap<Long, Income>();
+                saved.forEach(i -> savedById.put(i.id(), i));
+                result = incomes.stream().map(i -> savedById.getOrDefault(i.id(), i)).toList();
+            }
+            complete(claim, ResourceType.INCOME, ids.getFirst());
+        }
+        PeriodResolver resolver = periodResolution.operative(command.accountId());
+        var totals = new java.util.TreeMap<YearMonth, long[]>();
+        var amounts = new java.util.TreeMap<YearMonth, java.math.BigDecimal>();
+        java.math.BigDecimal total = java.math.BigDecimal.ZERO;
+        for (Income income : result) {
+            YearMonth label = income.assignedPeriod() != null ? income.assignedPeriod() : resolver.resolveDate(income.incomeDate()).label();
+            totals.computeIfAbsent(label, k -> new long[1])[0]++;
+            amounts.merge(label, income.amount().amount(), java.math.BigDecimal::add);
+            total = total.add(income.amount().amount());
+        }
+        List<IncomePeriodAssignmentResponse.ByPeriod> by = totals.entrySet().stream()
+                .map(e -> new IncomePeriodAssignmentResponse.ByPeriod(e.getKey().getYear(), e.getKey().getMonthValue(), (int) e.getValue()[0], amounts.get(e.getKey()))).toList();
+        return new IncomePeriodAssignmentResponse(result.size(), total, by);
+    }
+
+    private static final int MAX_BATCH = 200;
+
+    private void recordPeriodAudit(Income after, YearMonth before, CurrentUser user) {
+        if (audit == null || java.util.Objects.equals(before, after.assignedPeriod())) return;
+        String type = after.assignedPeriod() == null ? "INCOME_PERIOD_CLEARED" : "INCOME_PERIOD_ASSIGNED";
+        audit.record(new AuditEvent(type, "INCOME", after.id(), after.accountId(), user.userId(), user.participantId(), Map.of(),
+                Map.of("assignedPeriod", before == null ? "AUTO" : before.toString()), Map.of("assignedPeriod", after.assignedPeriod() == null ? "AUTO" : after.assignedPeriod().toString())));
+    }
+
     private CurrentUser currentUser() {
         return currentUserProvider.currentUser()
                 .filter(CurrentUser::authenticated)
@@ -299,7 +407,8 @@ public class IncomeManagementUseCase implements
     private static Map<String, Object> incomeSnapshot(Income income) {
         return Map.of("id", income.id(), "categoryId", income.categoryId(), "participantId", income.participantId(),
                 "amount", income.amount().amount(), "incomeDate", income.incomeDate(), "status", income.status().name(),
-                "financialAccountId", income.financialAccountId() == null ? "UNASSIGNED" : income.financialAccountId());
+                "financialAccountId", income.financialAccountId() == null ? "UNASSIGNED" : income.financialAccountId(),
+                "assignedPeriod", income.assignedPeriod() == null ? "AUTO" : income.assignedPeriod().toString());
     }
 
     private Long currentParticipantId() {
@@ -333,6 +442,14 @@ public class IncomeManagementUseCase implements
     }
 
     private IncomeResponse toResponse(Income income) {
+        return toResponse(income, periodResolution.operative(income.accountId()));
+    }
+
+    private IncomeResponse toResponse(Income income, PeriodResolver resolver) {
+        // F1: the effective period and its window come from the account's configuration; the received date (incomeDate) is never altered
+        ResolvedPeriod automatic = resolver.resolveDate(income.incomeDate());
+        YearMonth effective = income.assignedPeriod() != null ? income.assignedPeriod() : automatic.label();
+        ResolvedPeriod window = income.assignedPeriod() != null ? resolver.resolve(income.assignedPeriod()) : automatic;
         return new IncomeResponse(
                 income.id(),
                 income.accountId(),
@@ -345,7 +462,9 @@ public class IncomeManagementUseCase implements
                 income.status().name(),
                 income.createdAt(),
                 income.updatedAt(),
-                income.financialAccountId()
+                income.financialAccountId(),
+                new IncomeResponse.PeriodView(effective.getYear(), effective.getMonthValue(), income.assignedPeriod() != null ? "EXPLICIT" : "AUTO", window.start(), window.end()),
+                new IncomeResponse.SuggestedPeriod(automatic.label().getYear(), automatic.label().getMonthValue())
         );
     }
 }
