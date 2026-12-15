@@ -16,10 +16,19 @@ public record IncomeResponseDto(
         String status,
         Instant createdAt,
         Instant updatedAt,
-        Long financialAccountId
+        Long financialAccountId,
+        LocalDate receivedDate,
+        PeriodDto financialPeriod,
+        SuggestedPeriodDto suggestedPeriod
 ) {
 
     public IncomeResponseDto(Long id, Long accountId, Long categoryId, Long participantId, String description, BigDecimal amount, String currency, LocalDate incomeDate, String status, Instant createdAt, Instant updatedAt) {
-        this(id, accountId, categoryId, participantId, description, amount, currency, incomeDate, status, createdAt, updatedAt, null);
+        this(id, accountId, categoryId, participantId, description, amount, currency, incomeDate, status, createdAt, updatedAt, null, incomeDate, null, null);
+    }
+
+    public record PeriodDto(int year, int month, String source, LocalDate windowStart, LocalDate windowEnd) {
+    }
+
+    public record SuggestedPeriodDto(int year, int month) {
     }
 }

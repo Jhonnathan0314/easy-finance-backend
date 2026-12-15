@@ -61,7 +61,10 @@ public final class AnalyticsRestMapper {
                 response.periodType(),
                 response.periodStart(),
                 response.periodEnd(),
-                response.cycleStartDay()
+                response.cycleStartDay(),
+                response.receivedIncome(),
+                response.assignedIncome(),
+                response.incomeBasis()
         );
     }
 

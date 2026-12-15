@@ -33,7 +33,7 @@ public class ApachePoiIncomeImportTemplateGenerator implements IncomeImportTempl
     private static final String VALUES_SHEET = "Valores";
     private static final String CATEGORY_RANGE = "CategoriasIngreso";
     private static final String PARTICIPANT_RANGE = "ParticipantesIngreso";
-    private static final String[] HEADERS = {"Fecha (yyyy-MM-dd)", "Descripcion", "Categoria", "Monto", "Participante", "Estado"};
+    private static final String[] HEADERS = {"Fecha (yyyy-MM-dd)", "Descripcion", "Categoria", "Monto", "Participante", "Estado", "Anio periodo", "Mes periodo"};
 
     @Override
     public byte[] generate(IncomeImportTemplateData data) {
@@ -61,7 +61,7 @@ public class ApachePoiIncomeImportTemplateGenerator implements IncomeImportTempl
         header.createCell(0).setCellValue("Categorias");
         header.createCell(1).setCellValue("Participantes");
         header.createCell(2).setCellValue("Instrucciones");
-        header.createCell(3).setCellValue("No modificar cabeceras. Maximo 1000 filas. Categoria debe existir activa y ser INCOME. Participante es opcional; vacio usa el usuario logueado.");
+        header.createCell(3).setCellValue("No modificar cabeceras. Maximo 1000 filas. Anio y Mes de periodo son opcionales y van juntos: vacios = el periodo sigue a la fecha; con valores asignan el periodo financiero (mes de cierre) sin cambiar la fecha de recepcion. Categoria debe existir activa y ser INCOME. Participante es opcional; vacio usa el usuario logueado.");
 
         int rows = Math.max(Math.max(categoryNames.size(), participantLabels.size()), 1);
         for (int i = 0; i < rows; i++) {

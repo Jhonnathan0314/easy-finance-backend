@@ -19,6 +19,7 @@ public class IncomePersistenceMapper {
                 entity.getIncomeDate(),
                 IncomeStatus.valueOf(entity.getStatus().name()),
                 entity.getFinancialAccountId(),
+                entity.getAssignedPeriodYear() == null ? null : java.time.YearMonth.of(entity.getAssignedPeriodYear(), entity.getAssignedPeriodMonth()),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
@@ -41,5 +42,7 @@ public class IncomePersistenceMapper {
         entity.setIncomeDate(income.incomeDate());
         entity.setStatus(IncomeStatusJpa.valueOf(income.status().name()));
         entity.setFinancialAccountId(income.financialAccountId());
+        entity.setAssignedPeriodYear(income.assignedPeriod() == null ? null : (short) income.assignedPeriod().getYear());
+        entity.setAssignedPeriodMonth(income.assignedPeriod() == null ? null : (short) income.assignedPeriod().getMonthValue());
     }
 }

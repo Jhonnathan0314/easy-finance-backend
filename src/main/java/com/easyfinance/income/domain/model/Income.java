@@ -7,6 +7,7 @@ import com.easyfinance.shared.domain.Money;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
 
 public final class Income {
 
@@ -19,10 +20,12 @@ public final class Income {
     private final LocalDate incomeDate;
     private final IncomeStatus status;
     private final Long financialAccountId;
+    /** CICLOS-01 F1: explicit financial period (closing month label). {@code null} = automatic by date; the received date is never altered. */
+    private final YearMonth assignedPeriod;
     private final Instant createdAt;
     private final Instant updatedAt;
 
-    private Income(Long id, Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, IncomeStatus status, Long financialAccountId, Instant createdAt, Instant updatedAt) {
+    private Income(Long id, Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, IncomeStatus status, Long financialAccountId, YearMonth assignedPeriod, Instant createdAt, Instant updatedAt) {
         this.id = id;
         this.accountId = requireId(accountId, "INCOME_ACCOUNT_REQUIRED", "Account id is required.");
         this.categoryId = requireId(categoryId, "INCOME_CATEGORY_REQUIRED", "Income category is required.");
@@ -32,39 +35,50 @@ public final class Income {
         this.incomeDate = requireIncomeDate(incomeDate);
         this.status = requireStatus(status);
         this.financialAccountId = financialAccountId;
+        this.assignedPeriod = requirePeriod(assignedPeriod);
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
     }
 
     public static Income create(Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate) {
-        return new Income(null, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.ACTIVE, null, null, null);
+        return new Income(null, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.ACTIVE, null, null, null, null);
     }
 
     public static Income create(Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, Long financialAccountId) {
-        return new Income(null, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.ACTIVE, financialAccountId, null, null);
+        return new Income(null, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.ACTIVE, financialAccountId, null, null, null);
+    }
+
+    public static Income create(Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, Long financialAccountId, YearMonth assignedPeriod) {
+        return new Income(null, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.ACTIVE, financialAccountId, assignedPeriod, null, null);
     }
 
     public static Income restore(Long id, Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, IncomeStatus status, Instant createdAt, Instant updatedAt) {
-        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, null, createdAt, updatedAt);
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, null, null, createdAt, updatedAt);
     }
 
-    public static Income restore(Long id, Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, IncomeStatus status, Long financialAccountId, Instant createdAt, Instant updatedAt) {
-        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, financialAccountId, createdAt, updatedAt);
+    public static Income restore(Long id, Long accountId, Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate, IncomeStatus status, Long financialAccountId, YearMonth assignedPeriod, Instant createdAt, Instant updatedAt) {
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, financialAccountId, assignedPeriod, createdAt, updatedAt);
     }
 
     public Income update(Long categoryId, Long participantId, String description, Money amount, LocalDate incomeDate) {
         ensureActive();
-        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, financialAccountId, createdAt, updatedAt);
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, financialAccountId, assignedPeriod, createdAt, updatedAt);
+    }
+
+    /** CICLOS-01 F1: same income with another explicit financial period ({@code null} = automatic). Date, amount and every other fact stay untouched. */
+    public Income withAssignedPeriod(YearMonth period) {
+        ensureActive();
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, financialAccountId, period, createdAt, updatedAt);
     }
 
     /** Same income with another destination financial account (EF-08). */
     public Income withFinancialAccount(Long newFinancialAccountId) {
-        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, newFinancialAccountId, createdAt, updatedAt);
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, status, newFinancialAccountId, assignedPeriod, createdAt, updatedAt);
     }
 
     public Income cancel() {
         ensureActive();
-        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.CANCELLED, financialAccountId, createdAt, updatedAt);
+        return new Income(id, accountId, categoryId, participantId, description, amount, incomeDate, IncomeStatus.CANCELLED, financialAccountId, assignedPeriod, createdAt, updatedAt);
     }
 
     public void ensureActive() {
@@ -85,6 +99,7 @@ public final class Income {
     public LocalDate incomeDate() { return incomeDate; }
     public IncomeStatus status() { return status; }
     public Long financialAccountId() { return financialAccountId; }
+    public YearMonth assignedPeriod() { return assignedPeriod; }
     public Instant createdAt() { return createdAt; }
     public Instant updatedAt() { return updatedAt; }
 
@@ -105,6 +120,13 @@ public final class Income {
     private static LocalDate requireIncomeDate(LocalDate value) {
         if (value == null) {
             throw new BusinessRuleViolationException("INCOME_DATE_INVALID", "Income date is required.");
+        }
+        return value;
+    }
+
+    private static YearMonth requirePeriod(YearMonth value) {
+        if (value != null && (value.getYear() < 2000 || value.getYear() > 2100)) {
+            throw new BusinessRuleViolationException("INCOME_PERIOD_INVALID", "Income financial period is invalid.");
         }
         return value;
     }

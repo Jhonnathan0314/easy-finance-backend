@@ -164,7 +164,14 @@ public class ExportService {
                 : (y == null ? "" : " and extract(year from x_date)=:y") + (mo == null ? "" : " and extract(month from x_date)=:m");
         String sql;
         switch(m) {
-            case "incomes" -> sql="select x.income_date,x.description,c.name,x.amount,p.display_name,x.status from incomes x join categories c on c.id=x.category_id join participants p on p.id=x.participant_id where x.account_id=:a" + period.replace("x_date","x.income_date") + " order by x.income_date,x.id";
+            case "incomes" -> {
+                // CICLOS-01 F1: an income belongs to the period it was explicitly assigned to, otherwise to the one its date falls in (never both);
+                // the two trailing columns carry the explicit assignment (blank = automatic) so an export can be imported back without losing it
+                String byDate = period.replace("x_date","x.income_date");
+                String assigned = (y == null ? "" : " and x.assigned_period_year=:y") + (mo == null ? "" : " and x.assigned_period_month=:m");
+                String filter = (y == null && !byCycle) ? "" : " and ((x.assigned_period_year is not null" + assigned + ") or (x.assigned_period_year is null" + byDate + "))";
+                sql="select x.income_date,x.description,c.name,x.amount,p.display_name,x.status,x.assigned_period_year,x.assigned_period_month from incomes x join categories c on c.id=x.category_id join participants p on p.id=x.participant_id where x.account_id=:a" + filter + " order by x.income_date,x.id";
+            }
             case "expenses" -> sql="select x.expense_date,x.description,x.amount,c.name,pm.name,x.payment_state,'NO',null,null,null,p.display_name,x.status,x.id,x.expense_type from expenses x join categories c on c.id=x.category_id join payment_methods pm on pm.id=x.payment_method_id join participants p on p.id=x.participant_id where x.account_id=:a" + period.replace("x_date","x.expense_date") + " order by x.expense_date,x.id";
             case "debts" -> sql="select x.name,x.description,x.total_amount,x.remaining_amount,x.installment_count,x.installment_amount,x.start_date,x.end_date,p.display_name,x.notes,x.state from debts x join participants p on p.id=x.participant_id where x.account_id=:a order by x.start_date,x.id";
             case "categories" -> sql="select c.name,c.type,c.description,c.status,c.parent_category_id,p.name,case when p.id is null then c.name else p.name || ' › ' || c.name end,case when p.id is null then 0 else 1 end from categories c left join categories p on p.account_id=c.account_id and p.id=c.parent_category_id where c.account_id=:a order by coalesce(p.name,c.name),c.name";
@@ -173,7 +180,7 @@ public class ExportService {
             default -> throw new IllegalArgumentException();
         }
         var q=em.createNativeQuery(sql).setParameter("a",a);
-        if (byCycle) { q.setParameter("ps", cycle.start()); q.setParameter("pe", cycle.end()); }
+        if (byCycle) { q.setParameter("ps", cycle.start()); q.setParameter("pe", cycle.end()); if (m.equals("incomes")) { if(y!=null)q.setParameter("y",y); if(mo!=null)q.setParameter("m",mo); } }
         else { if(y!=null)q.setParameter("y",y); if(mo!=null)q.setParameter("m",mo); }
         List<Object[]> result = q.getResultList();
         return m.equals("expenses") ? withInstallmentFinancialState(a, result) : result;
@@ -197,6 +204,6 @@ public class ExportService {
             return exported;
         }).toList();
     }
-    private String[] headers(String m) { return switch(m) { case "incomes" -> new String[]{"Fecha (yyyy-MM-dd)","Descripcion","Categoria","Monto","Participante","Estado"}; case "expenses" -> new String[]{"Fecha","DescripciÃ³n","Monto","CategorÃ­a","MedioPago","EstadoPago","AplicaPagoDeuda","Deuda","TipoPagoDeuda","NotasPagoDeuda","Participante","Estado","Estado financiero de compra a cuotas"}; case "debts" -> new String[]{"Nombre","Descripcion","Capital","SaldoPendiente","NumeroCuotas","ValorCuota","FechaInicio","FechaVencimiento","Participante","Notas","Estado"}; case "categories" -> new String[]{"Nombre","Tipo","Descripcion","Estado","IdCategoriaPadre","CategoriaPadre","RutaCategoria","Profundidad"}; case "payment-methods" -> new String[]{"Nombre","Tipo","Descripcion","Estado"}; case "budgets" -> new String[]{"Año","Mes","NombrePresupuesto","Categoria","NombreSubpresupuesto","Valor","Participante","Estado"}; default -> new String[0]; }; }
+    private String[] headers(String m) { return switch(m) { case "incomes" -> new String[]{"Fecha (yyyy-MM-dd)","Descripcion","Categoria","Monto","Participante","Estado","Anio periodo","Mes periodo"}; case "expenses" -> new String[]{"Fecha","DescripciÃ³n","Monto","CategorÃ­a","MedioPago","EstadoPago","AplicaPagoDeuda","Deuda","TipoPagoDeuda","NotasPagoDeuda","Participante","Estado","Estado financiero de compra a cuotas"}; case "debts" -> new String[]{"Nombre","Descripcion","Capital","SaldoPendiente","NumeroCuotas","ValorCuota","FechaInicio","FechaVencimiento","Participante","Notas","Estado"}; case "categories" -> new String[]{"Nombre","Tipo","Descripcion","Estado","IdCategoriaPadre","CategoriaPadre","RutaCategoria","Profundidad"}; case "payment-methods" -> new String[]{"Nombre","Tipo","Descripcion","Estado"}; case "budgets" -> new String[]{"Año","Mes","NombrePresupuesto","Categoria","NombreSubpresupuesto","Valor","Participante","Estado"}; default -> new String[0]; }; }
     public record ExportFile(String filename,String contentType,byte[] content) {}
 }

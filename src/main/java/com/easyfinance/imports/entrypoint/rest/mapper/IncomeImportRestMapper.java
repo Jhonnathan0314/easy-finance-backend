@@ -24,7 +24,9 @@ public final class IncomeImportRestMapper {
                                 row.amount(),
                                 row.valid(),
                                 row.createdIncomeId(),
-                                row.errors()
+                                row.errors(),
+                                row.periodYear(),
+                                row.periodMonth()
                         ))
                         .toList()
         );

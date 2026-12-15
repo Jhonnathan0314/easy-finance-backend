@@ -1,6 +1,7 @@
 package com.easyfinance.income.infrastructure.persistence;
 
 import com.easyfinance.income.application.port.out.IncomeRepositoryPort;
+import com.easyfinance.income.application.query.IncomeBasis;
 import com.easyfinance.income.application.query.ListIncomesQuery;
 import com.easyfinance.income.application.response.PageResponse;
 import com.easyfinance.income.domain.model.Income;
@@ -46,6 +47,24 @@ public class JpaIncomeRepositoryAdapter implements IncomeRepositoryPort {
     }
 
     @Override
+    public java.util.List<Income> findAllByAccountIdAndIdIn(Long accountId, java.util.Collection<Long> ids) {
+        return repository.findAllByAccountIdAndIdIn(accountId, ids).stream().map(mapper::toDomain).toList();
+    }
+
+    @Override
+    public java.util.List<Income> saveAll(Long accountId, java.util.List<Income> incomes) {
+        var entities = repository.findAllByAccountIdAndIdIn(accountId, incomes.stream().map(Income::id).toList());
+        var byId = new java.util.HashMap<Long, IncomeJpaEntity>();
+        entities.forEach(e -> byId.put(e.getId(), e));
+        for (Income income : incomes) {
+            IncomeJpaEntity entity = byId.get(income.id());
+            if (entity == null) throw new NotFoundException("INCOME_NOT_FOUND", "Income was not found.");
+            mapper.copyToEntity(income, entity);
+        }
+        return repository.saveAllAndFlush(entities).stream().map(mapper::toDomain).toList();
+    }
+
+    @Override
     public PageResponse<Income> findAll(ListIncomesQuery query) {
         var page = repository.findAll(specification(query), PageRequest.of(query.pageQuery().page(), query.pageQuery().size(), IncomeSort.from(query.sort())));
         return new PageResponse<>(
@@ -69,14 +88,30 @@ public class JpaIncomeRepositoryAdapter implements IncomeRepositoryPort {
                 predicate = builder.and(predicate, builder.lessThanOrEqualTo(root.get("incomeDate"), query.to()));
             }
             if (query.year() != null) {
-                if (query.month() == null) {
-                    YearMonth yearMonth = YearMonth.of(query.year(), 1);
-                    predicate = builder.and(predicate, builder.greaterThanOrEqualTo(root.get("incomeDate"), yearMonth.atDay(1)));
-                    predicate = builder.and(predicate, builder.lessThanOrEqualTo(root.get("incomeDate"), YearMonth.of(query.year(), 12).atEndOfMonth()));
+                // the date range of the period: the resolved window (cycle modes) or the legacy calendar month / year
+                java.time.LocalDate rangeFrom;
+                java.time.LocalDate rangeTo;
+                if (query.windowFrom() != null && query.windowTo() != null) {
+                    rangeFrom = query.windowFrom();
+                    rangeTo = query.windowTo();
+                } else if (query.month() == null) {
+                    rangeFrom = YearMonth.of(query.year(), 1).atDay(1);
+                    rangeTo = YearMonth.of(query.year(), 12).atEndOfMonth();
                 } else {
                     YearMonth yearMonth = YearMonth.of(query.year(), query.month());
-                    predicate = builder.and(predicate, builder.greaterThanOrEqualTo(root.get("incomeDate"), yearMonth.atDay(1)));
-                    predicate = builder.and(predicate, builder.lessThanOrEqualTo(root.get("incomeDate"), yearMonth.atEndOfMonth()));
+                    rangeFrom = yearMonth.atDay(1);
+                    rangeTo = yearMonth.atEndOfMonth();
+                }
+                var byDate = builder.and(builder.greaterThanOrEqualTo(root.get("incomeDate"), rangeFrom), builder.lessThanOrEqualTo(root.get("incomeDate"), rangeTo));
+                if (query.basis() == IncomeBasis.ASSIGNED) {
+                    // CICLOS-01 F1: an income is in the period it was explicitly assigned to; otherwise (automatic) the one its date falls in. Never both.
+                    var explicit = builder.equal(root.get("assignedPeriodYear"), query.year().shortValue());
+                    if (query.month() != null) {
+                        explicit = builder.and(explicit, builder.equal(root.get("assignedPeriodMonth"), query.month().shortValue()));
+                    }
+                    predicate = builder.and(predicate, builder.or(explicit, builder.and(builder.isNull(root.get("assignedPeriodYear")), byDate)));
+                } else {
+                    predicate = builder.and(predicate, byDate);
                 }
             }
             if (query.categoryIds() != null) {

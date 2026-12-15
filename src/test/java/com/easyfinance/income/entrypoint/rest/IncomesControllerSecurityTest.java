@@ -90,6 +90,7 @@ class IncomesControllerSecurityTest {
         @Bean UpdateIncomePort updateIncomePort() { return mock(UpdateIncomePort.class); }
         @Bean CancelIncomePort cancelIncomePort() { return mock(CancelIncomePort.class); }
         @Bean DuplicateIncomePort duplicateIncomePort() { return mock(DuplicateIncomePort.class); }
+        @Bean com.easyfinance.income.application.port.in.AssignIncomePeriodPort assignIncomePeriodPort() { return mock(com.easyfinance.income.application.port.in.AssignIncomePeriodPort.class); }
         @Bean JwtTokenService jwtTokenService() { return mock(JwtTokenService.class); }
         @Bean ObjectMapper objectMapper() { return new ObjectMapper().findAndRegisterModules(); }
     }

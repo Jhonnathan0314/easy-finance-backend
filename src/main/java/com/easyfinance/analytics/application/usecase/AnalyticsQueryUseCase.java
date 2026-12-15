@@ -91,7 +91,8 @@ public class AnalyticsQueryUseCase implements
         ResolvedPeriod period = periodResolution.resolve(query.accountId(), query.effectivePeriodType(), query.cycleStartDay(), YearMonth.of(query.year(), query.month()));
         return analyticsQueryPort.getMonthlySummary(query.accountId(), query.year(), query.month(), period.start(), period.end())
                 .withPeriod(query.effectivePeriodType().name(), period.start(), period.end(),
-                        query.effectivePeriodType() == PeriodType.RETROSPECTIVE_CYCLE ? query.cycleStartDay() : null);
+                        query.effectivePeriodType() == PeriodType.RETROSPECTIVE_CYCLE ? query.cycleStartDay() : null)
+                .withIncomeBasis(query.received());
     }
 
     @Override

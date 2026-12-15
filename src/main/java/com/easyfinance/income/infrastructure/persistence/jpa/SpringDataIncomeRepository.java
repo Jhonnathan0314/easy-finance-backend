@@ -7,4 +7,6 @@ import java.util.Optional;
 
 public interface SpringDataIncomeRepository extends JpaRepository<IncomeJpaEntity, Long>, JpaSpecificationExecutor<IncomeJpaEntity> {
     Optional<IncomeJpaEntity> findByAccountIdAndId(Long accountId, Long id);
+
+    java.util.List<IncomeJpaEntity> findAllByAccountIdAndIdIn(Long accountId, java.util.Collection<Long> ids);
 }

@@ -166,9 +166,10 @@ public class AnalyticsController {
             @RequestParam Integer year,
             @RequestParam Integer month,
             @RequestParam(required = false) PeriodType periodType,
-            @RequestParam(required = false) Integer cycleStartDay
+            @RequestParam(required = false) Integer cycleStartDay,
+            @RequestParam(required = false) com.easyfinance.income.application.query.IncomeBasis incomeBasis
     ) {
-        return AnalyticsRestMapper.toDto(getMonthlySummaryPort.getMonthlySummary(new MonthlyAnalyticsQuery(accountId, year, month, periodType, cycleStartDay)));
+        return AnalyticsRestMapper.toDto(getMonthlySummaryPort.getMonthlySummary(new MonthlyAnalyticsQuery(accountId, year, month, periodType, cycleStartDay, incomeBasis)));
     }
 
     @GetMapping("/expenses-by-category")
