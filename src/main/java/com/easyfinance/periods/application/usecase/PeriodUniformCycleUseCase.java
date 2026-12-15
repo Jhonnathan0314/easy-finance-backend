@@ -43,6 +43,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
@@ -73,10 +74,11 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
     private final BusinessClock clock;
     private final AuditEventPort audit;
     private final IdempotencyService idempotency;
+    private final com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort executionQuery;
 
     public PeriodUniformCycleUseCase(CurrentUserProvider currentUserProvider, AccountAuthorizationService authorization, UniformCycleRepositoryPort repository,
                                      PeriodConfigRepositoryPort configRepository, PeriodConfigPort configPort, BusinessClock clock, AuditEventPort audit,
-                                     IdempotencyService idempotency) {
+                                     IdempotencyService idempotency, com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort executionQuery) {
         this.currentUserProvider = currentUserProvider;
         this.authorization = authorization;
         this.repository = repository;
@@ -85,6 +87,7 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         this.clock = clock;
         this.audit = audit;
         this.idempotency = idempotency;
+        this.executionQuery = executionQuery;
     }
 
     /** Everything a plan was computed from; its hash is the {@code previewHash}. */
@@ -158,7 +161,7 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
             throw new IllegalStateException("PERIOD_UNIFORM_POSTCONDITION_FAILED: cycle-dependent data differs from the preview");
         }
         // (7) audit in the same transaction
-        audit.record(new AuditEvent(APPLIED, AGGREGATE, configId, accountId, actor, user.participantId(), metadata(day, snapshot, budgetIds, regenerated),
+        audit.record(new AuditEvent(APPLIED, AGGREGATE, configId, accountId, actor, user.participantId(), metadata(day, snapshot, budgetIds, regenerated, repository.rowCounts(accountId)),
                 previousState(snapshot), newState(configId, day)));
         idempotency.complete(claim, ResourceType.PERIOD_CONFIG, configId);
         return configPort.get(accountId);
@@ -176,7 +179,7 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         Map<String, String> extras = new LinkedHashMap<>(repository.originFingerprint(accountId));
         extras.put("derivedPlacement", repository.derivedPlacementFingerprint(accountId));
         UniformCycleRepositoryPort.CycleDependentData cycleData = repository.cycleDependentData(accountId, clock.today(), plan.budgetChanges().stream().map(c -> c.before().id()).toList());
-        extras.put("cycleData", cycleData.occurrences() + "/" + cycleData.staleBudgetAlerts());
+        extras.put("cycleData", cycleData.occurrences() + "/" + cycleData.staleBudgetAlerts() + "/" + cycleData.fingerprint());
         String hash = UniformCyclePlanner.hash(day, budgets, impacts, PeriodResolutionService.toConfigs(stored), extras);
         return new Snapshot(budgets, impacts, stored, plan, hash, cycleData);
     }
@@ -191,11 +194,12 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         });
         List<BudgetWindowChange> budgetChanges = new ArrayList<>();
         List<ExecutionByLabel> execution = new ArrayList<>();
+        Map<Long, List<Long>> categories = repository.manualPlanCategories(accountId);
         for (BudgetChange c : plan.budgetChanges().stream().sorted(java.util.Comparator.comparing(x -> x.before().label())).toList()) {
             BudgetRow b = c.before();
             ResolvedPeriod t = c.target();
             budgetChanges.add(new BudgetWindowChange(b.id(), b.year(), b.month(), b.periodType(), b.start(), b.end(), t.type().name(), t.start(), t.end()));
-            execution.add(new ExecutionByLabel(b.year(), b.month(), repository.activeExpensesTotal(accountId, b.start(), b.end()), repository.activeExpensesTotal(accountId, t.start(), t.end())));
+            execution.add(new ExecutionByLabel(b.year(), b.month(), manualExecution(accountId, categories.get(b.id()), b.start(), b.end()), manualExecution(accountId, categories.get(b.id()), t.start(), t.end())));
         }
         int normalized = 0;
         List<ImpactMoveView> moves = new ArrayList<>();
@@ -285,7 +289,7 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         }
     }
 
-    private Map<String, Object> metadata(int day, Snapshot snapshot, Map<YearMonth, Long> budgetIds, UniformCycleRepositoryPort.CycleDependentData regenerated) {
+    private Map<String, Object> metadata(int day, Snapshot snapshot, Map<YearMonth, Long> budgetIds, UniformCycleRepositoryPort.CycleDependentData regenerated, Map<String, Long> postCounts) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("previousCycleStartDay", previousDay(snapshot.stored()));
         map.put("cycleStartDay", day);
@@ -293,6 +297,7 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         map.put("budgetsUpdated", snapshot.plan().budgetChanges().size());
         map.put("budgetsCreated", snapshot.plan().budgetsToCreate().size());
         map.put("cycleOccurrencesRemoved", regenerated.occurrences());
+        map.put("postCounts", postCounts);
         map.put("staleBudgetAlertsRemoved", regenerated.staleBudgetAlerts());
         map.put("impactsMoved", snapshot.plan().impactMoves().size());
         List<Map<String, Object>> budgets = new ArrayList<>();
@@ -361,5 +366,13 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
     private CurrentUser user() {
         return currentUserProvider.currentUser().filter(CurrentUser::authenticated)
                 .orElseThrow(() -> new UnauthorizedOperationException("UNAUTHENTICATED", "Authentication is required."));
+    }
+
+    /** Manual execution of a window with the SAME rule the budget module uses (SIMPLE manual/import expenses, active, by the categories of the budget's manual plans). */
+    private BigDecimal manualExecution(Long accountId, List<Long> categoryIds, LocalDate from, LocalDate to) {
+        if (categoryIds == null || categoryIds.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        return executionQuery.sumManualExecutionByCategory(accountId, from, to, categoryIds).values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 }

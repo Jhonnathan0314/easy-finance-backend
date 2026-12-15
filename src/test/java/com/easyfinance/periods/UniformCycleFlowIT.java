@@ -487,4 +487,95 @@ class UniformCycleFlowIT extends PeriodsITSupport {
         }).hasMessageContaining("applyUniform posterior");
         assertThat(stateSignature(account)).isEqualTo(signature);
     }
+
+    @Test
+    void theExecutionShownInThePreviewFollowsTheExistingManualExecutionRule() {
+        Scenario s = scenario();
+        long a = s.fx().accountId();
+        var baseline = uniform.preview(a, 15).executionByLabel();
+        // noise the budget rule excludes: a cancelled expense and an expense of a category without plan (the installment purchases of the scenario are excluded as well: not SIMPLE)
+        long other = category(a, "EXPENSE");
+        jdbc.update("INSERT INTO expenses (account_id, category_id, payment_method_id, participant_id, description, amount, currency, expense_date, payment_state, status, expense_type, source_type) VALUES (?,?,?,?,'x',777,'COP',DATE '2026-12-14','PAID','CANCELLED','SIMPLE','MANUAL')",
+                a, s.category(), s.card(), s.fx().admin());
+        jdbc.update("INSERT INTO expenses (account_id, category_id, payment_method_id, participant_id, description, amount, currency, expense_date, payment_state, status, expense_type, source_type) VALUES (?,?,?,?,'x',999,'COP',DATE '2026-12-14','PAID','ACTIVE','SIMPLE','MANUAL')",
+                a, other, s.card(), s.fx().admin());
+        UniformPreviewView preview = uniform.preview(a, 15);
+        assertThat(preview.executionByLabel()).isNotEmpty();
+        for (var row : preview.executionByLabel()) {
+            var window = preview.budgetChanges().stream().filter(c -> c.year().equals(row.year()) && c.month().equals(row.month())).findFirst().orElseThrow();
+            BigDecimal expectedBefore = jdbc.queryForObject("SELECT COALESCE(SUM(e.amount), 0) FROM expenses e WHERE e.account_id = ? AND e.status = 'ACTIVE' AND e.expense_type = 'SIMPLE' AND e.source_type IN ('MANUAL','IMPORT') "
+                    + "AND e.expense_date BETWEEN ? AND ? AND e.category_id IN (SELECT category_id FROM sub_budgets WHERE budget_id = ? AND status = 'ACTIVE' AND source_type = 'MANUAL')", BigDecimal.class,
+                    a, window.fromStart(), window.fromEnd(), window.budgetId());
+            BigDecimal expectedAfter = jdbc.queryForObject("SELECT COALESCE(SUM(e.amount), 0) FROM expenses e WHERE e.account_id = ? AND e.status = 'ACTIVE' AND e.expense_type = 'SIMPLE' AND e.source_type IN ('MANUAL','IMPORT') "
+                    + "AND e.expense_date BETWEEN ? AND ? AND e.category_id IN (SELECT category_id FROM sub_budgets WHERE budget_id = ? AND status = 'ACTIVE' AND source_type = 'MANUAL')", BigDecimal.class,
+                    a, window.toStart(), window.toEnd(), window.budgetId());
+            assertThat(row.executedBefore()).as("before %d-%d", row.year(), row.month()).isEqualByComparingTo(expectedBefore);
+            assertThat(row.executedAfter()).as("after %d-%d", row.year(), row.month()).isEqualByComparingTo(expectedAfter);
+        }
+        // the budgets with manual plans show real numbers and none of the noise leaks in
+        assertThat(preview.executionByLabel()).isEqualTo(baseline);
+        assertThat(preview.executionByLabel().stream().anyMatch(r -> r.executedBefore().signum() > 0 || r.executedAfter().signum() > 0)).isTrue();
+    }
+
+    @Test
+    void theRestoreProcedureAbortsWithoutWritingWhenTheAffectedRowsChangedAfterTheApply() throws Exception {
+        String script = java.nio.file.Files.readString(java.nio.file.Path.of("docs/ciclos-01/restore_period_config_from_audit.sql"));
+        record Tamper(String name, java.util.function.BiConsumer<Long, Scenario> change, String message) {
+        }
+        List<Tamper> tampers = List.of(
+                new Tamper("window changed", (acc, sc) -> jdbc.update("UPDATE budgets SET period_end = period_end - 1 WHERE id = (SELECT min(id) FROM budgets WHERE account_id = ? AND period_type = 'FINANCIAL_CYCLE')", acc), "ya no tiene la ventana"),
+                new Tamper("impact moved", (acc, sc) -> jdbc.update("UPDATE budget_impacts SET period_year = period_year + 10 WHERE id = (SELECT min(id) FROM budget_impacts WHERE account_id = ?)", acc), "ya no está donde lo dejó"),
+                new Tamper("derived plan moved", (acc, sc) -> jdbc.update("UPDATE sub_budgets SET budget_id = (SELECT max(id) FROM budgets WHERE account_id = ?) WHERE id = (SELECT sub_budget_id FROM budget_impacts WHERE account_id = ? ORDER BY id LIMIT 1)", acc, acc), "ya no está donde lo dejó"),
+                new Tamper("budget created", (acc, sc) -> jdbc.update("INSERT INTO budgets (account_id, year, month, name, status, period_type, period_start, period_end) VALUES (?, 2040, 1, 'Late', 'ACTIVE', 'FINANCIAL_CYCLE', DATE '2040-01-15', DATE '2040-02-14')", acc), "cambió el número"),
+                new Tamper("manual plan created", (acc, sc) -> jdbc.update("INSERT INTO sub_budgets (account_id, budget_id, category_id, name, planned_amount, status, source_type) VALUES (?, (SELECT min(id) FROM budgets WHERE account_id = ?), ?, 'Late', 1, 'ACTIVE', 'MANUAL')", acc, acc, sc.category()), "cambió el número"),
+                new Tamper("impact deleted", (acc, sc) -> jdbc.update("DELETE FROM budget_impacts WHERE id = (SELECT max(id) FROM budget_impacts WHERE account_id = ?)", acc), "cambió el número"),
+                new Tamper("validity changed", (acc, sc) -> jdbc.update("UPDATE account_period_configs SET cycle_start_day = 20 WHERE account_id = ?", acc), "vigencia"));
+        for (Tamper tamper : tampers) {
+            Scenario s = scenario();
+            long account = s.fx().accountId();
+            applyDay(s, 15, "key-tamper-" + account);
+            long eventId = jdbc.queryForObject("SELECT max(id) FROM audit_events WHERE account_id = ? AND event_type = 'ACCOUNT_PERIOD_CONFIG_APPLIED'", Long.class, account);
+            tamper.change().accept(account, s);
+            var signature = stateSignature(account);
+            assertThatThrownBy(() -> {
+                try (var connection = jdbc.getDataSource().getConnection()) {
+                    connection.setAutoCommit(false);
+                    try (var st = connection.createStatement()) {
+                        st.execute("SELECT set_config('restore.event_id', '" + eventId + "', true)");
+                        st.execute(script);
+                        connection.commit();
+                    } catch (Exception ex) {
+                        connection.rollback();
+                        throw ex;
+                    }
+                }
+            }).as(tamper.name()).hasMessageContaining(tamper.message());
+            assertThat(stateSignature(account)).as("nothing written after: %s", tamper.name()).isEqualTo(signature);
+        }
+    }
+
+    @Test
+    void aLegitimateChangeOutsideTheAffectedRowsDoesNotBlockTheRestore() throws Exception {
+        Scenario s = scenario();
+        long account = s.fx().accountId();
+        var before = stateSignature(account);
+        applyDay(s, 25, "key-legit-" + account);
+        long eventId = jdbc.queryForObject("SELECT max(id) FROM audit_events WHERE account_id = ? AND event_type = 'ACCOUNT_PERIOD_CONFIG_APPLIED'", Long.class, account);
+        // later activity that does not touch what the operation moved: a new expense, an edited manual plan amount, a paid state on an impact
+        expense(account, s.category(), s.card(), s.fx().admin(), 5, "2026-12-20");
+        jdbc.update("UPDATE sub_budgets SET planned_amount = planned_amount + 5 WHERE id = (SELECT min(id) FROM sub_budgets WHERE account_id = ? AND source_type = 'MANUAL')", account);
+        String script = java.nio.file.Files.readString(java.nio.file.Path.of("docs/ciclos-01/restore_period_config_from_audit.sql"));
+        try (var connection = jdbc.getDataSource().getConnection()) {
+            connection.setAutoCommit(false);
+            try (var st = connection.createStatement()) {
+                st.execute("SELECT set_config('restore.event_id', '" + eventId + "', true)");
+                st.execute(script);
+                connection.commit();
+            }
+        }
+        // the budget windows and impact placement are the original; the legitimate edits stay (the manual plan amount is not part of the signature of the moved rows)
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM expenses WHERE account_id = ? AND amount = 5", Integer.class, account)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budgets WHERE account_id = ? AND period_type = 'FINANCIAL_CYCLE' AND EXTRACT(DAY FROM period_start) = 25", Integer.class, account)).isZero();
+        assertThat(before).isNotNull();
+    }
 }

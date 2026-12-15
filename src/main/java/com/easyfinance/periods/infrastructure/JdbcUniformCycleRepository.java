@@ -158,38 +158,73 @@ public class JdbcUniformCycleRepository implements UniformCycleRepositoryPort {
         return jdbc.queryForObject("SELECT COUNT(*) FROM incomes WHERE account_id = ? AND status = 'ACTIVE' AND assigned_period_year IS NOT NULL", Long.class, accountId);
     }
 
+    /** A recipient state a person set by hand: such an alert (and the occurrence it points to) is history and is never removed. */
+    private static final String HANDLED = "r.state IN ('SNOOZED', 'DISMISSED', 'RESOLVED')";
     private static final String CYCLE_OCCURRENCES = """
-            FROM recurrence_occurrences o JOIN recurrence_rules r ON r.account_id = o.account_id AND r.id = o.rule_id
-            WHERE o.account_id = ? AND r.frequency = 'CYCLE' AND o.state IN ('PLANNED', 'DUE') AND o.linked_record_id IS NULL AND o.scheduled_on >= ?""";
-    /** Budget-threshold alerts are keyed BUDGET:{subBudgetId}:{start}:{end}; one is stale when no current sub-budget/budget pair produces that key. */
-    private static final String STALE_BUDGET_ALERTS = """
-            FROM financial_alerts a WHERE a.account_id = ? AND a.dedup_key LIKE 'BUDGET:%' AND NOT EXISTS (
-                SELECT 1 FROM sub_budgets sb JOIN budgets b ON b.account_id = sb.account_id AND b.id = sb.budget_id
-                WHERE sb.account_id = a.account_id AND a.dedup_key = 'BUDGET:' || sb.id || ':' || b.period_start || ':' || b.period_end)""";
+            FROM recurrence_occurrences o JOIN recurrence_rules r0 ON r0.account_id = o.account_id AND r0.id = o.rule_id
+            WHERE o.account_id = ? AND r0.frequency = 'CYCLE' AND o.state IN ('PLANNED', 'DUE') AND o.linked_record_id IS NULL AND o.scheduled_on >= ?
+              AND NOT EXISTS (SELECT 1 FROM financial_alerts ha JOIN financial_alert_recipients r ON r.alert_id = ha.id
+                              WHERE ha.account_id = o.account_id AND ha.source_type = 'RECURRENCE' AND ha.source_id = o.id AND %s)""".formatted(HANDLED);
+    /**
+     * Budget-threshold alerts are keyed BUDGET:{subBudgetId}:{start}:{end}. Regenerable = the key embeds a window no budget has now, or the current window of a budget this operation rewrites,
+     * AND nobody snoozed/dismissed/resolved it (handled alerts keep their history).
+     */
+    private static final String REGENERABLE_BUDGET_ALERTS = """
+            FROM financial_alerts a WHERE a.account_id = ? AND a.dedup_key LIKE 'BUDGET:%%'
+              AND NOT EXISTS (SELECT 1 FROM financial_alert_recipients r WHERE r.alert_id = a.id AND %s)
+              AND (NOT EXISTS (SELECT 1 FROM sub_budgets sb JOIN budgets b ON b.account_id = sb.account_id AND b.id = sb.budget_id
+                               WHERE sb.account_id = a.account_id AND a.dedup_key = 'BUDGET:' || sb.id || ':' || b.period_start || ':' || b.period_end)
+                   OR EXISTS (SELECT 1 FROM sub_budgets sb JOIN budgets b ON b.account_id = sb.account_id AND b.id = sb.budget_id
+                              WHERE sb.account_id = a.account_id AND b.id = ANY (?) AND a.dedup_key = 'BUDGET:' || sb.id || ':' || b.period_start || ':' || b.period_end))""".formatted(HANDLED);
+    private static final String OCCURRENCE_ALERTS = """
+            FROM financial_alerts a WHERE a.account_id = ? AND a.source_type = 'RECURRENCE' AND a.source_id IN (SELECT o.id
+            """ + CYCLE_OCCURRENCES + ")";
+
+    private static Long[] ids(java.util.Collection<Long> ids) {
+        return ids.toArray(new Long[0]);
+    }
 
     @Override
     public CycleDependentData cycleDependentData(Long accountId, LocalDate today, java.util.Collection<Long> budgetsChangingWindow) {
         long occurrences = jdbc.queryForObject("SELECT COUNT(*) " + CYCLE_OCCURRENCES, Long.class, accountId, Date.valueOf(today));
-        // stale NOW, or keyed by the current window of a budget whose window is about to change (stale as soon as the operation rewrites it)
-        long alerts = jdbc.queryForObject("SELECT COUNT(*) " + STALE_BUDGET_ALERTS + " OR (a.account_id = ? AND a.dedup_key LIKE 'BUDGET:%' AND EXISTS (SELECT 1 FROM sub_budgets sb JOIN budgets b ON b.account_id = sb.account_id AND b.id = sb.budget_id "
-                + "WHERE sb.account_id = a.account_id AND b.id = ANY (?) AND a.dedup_key = 'BUDGET:' || sb.id || ':' || b.period_start || ':' || b.period_end))", Long.class,
-                accountId, accountId, budgetsChangingWindow.toArray(new Long[0]));
-        return new CycleDependentData(occurrences, alerts);
+        long alerts = jdbc.queryForObject("SELECT COUNT(*) " + REGENERABLE_BUDGET_ALERTS, Long.class, accountId, ids(budgetsChangingWindow));
+        // fingerprint of WHAT would be regenerated plus the inputs that decide it: a swap of rows with the same counts changes it
+        String rules = jdbc.queryForObject("SELECT COALESCE(md5(string_agg(t::text, '|' ORDER BY t.id)), 'empty') FROM (SELECT id, state, day_spec, start_on, end_on, version FROM recurrence_rules WHERE account_id = ? AND frequency = 'CYCLE') t", String.class, accountId);
+        String occ = jdbc.queryForObject("SELECT COALESCE(md5(string_agg(t::text, '|' ORDER BY t.id)), 'empty') FROM (SELECT o.id, o.rule_id, o.occurrence_key, o.scheduled_on, o.state, o.source_hash, o.updated_at " + CYCLE_OCCURRENCES + ") t", String.class, accountId, Date.valueOf(today));
+        String occAlerts = jdbc.queryForObject("SELECT COALESCE(md5(string_agg(t::text, '|' ORDER BY t.id)), 'empty') FROM (SELECT a.id, a.dedup_key, a.content_hash, "
+                + "(SELECT string_agg(r.participant_id || ':' || r.state, ',' ORDER BY r.participant_id) FROM financial_alert_recipients r WHERE r.alert_id = a.id) AS recipients " + OCCURRENCE_ALERTS + ") t", String.class, accountId, accountId, Date.valueOf(today));
+        String budgetAlerts = jdbc.queryForObject("SELECT COALESCE(md5(string_agg(t::text, '|' ORDER BY t.id)), 'empty') FROM (SELECT a.id, a.dedup_key, a.content_hash, "
+                + "(SELECT string_agg(r.participant_id || ':' || r.state, ',' ORDER BY r.participant_id) FROM financial_alert_recipients r WHERE r.alert_id = a.id) AS recipients " + REGENERABLE_BUDGET_ALERTS + ") t", String.class, accountId, ids(budgetsChangingWindow));
+        return new CycleDependentData(occurrences, alerts, rules + "/" + occ + "/" + occAlerts + "/" + budgetAlerts);
     }
 
     @Override
     public CycleDependentData regenerateCycleDependentData(Long accountId, LocalDate today) {
-        // alerts of the occurrences first (source_id has no FK); recipients cascade
-        jdbc.update("DELETE FROM financial_alerts a WHERE a.account_id = ? AND a.source_type = 'RECURRENCE' AND a.source_id IN (SELECT o.id " + CYCLE_OCCURRENCES + ")", accountId, accountId, Date.valueOf(today));
+        // alerts of the occurrences first (source_id has no FK; recipients cascade), then the occurrences, then the stale budget alerts. Handled alerts are never in these sets.
+        jdbc.update("DELETE FROM financial_alerts WHERE id IN (SELECT a.id " + OCCURRENCE_ALERTS + ")", accountId, accountId, Date.valueOf(today));
         long occurrences = jdbc.update("DELETE FROM recurrence_occurrences WHERE id IN (SELECT o.id " + CYCLE_OCCURRENCES + ")", accountId, Date.valueOf(today));
-        long alerts = jdbc.update("DELETE FROM financial_alerts WHERE id IN (SELECT a.id " + STALE_BUDGET_ALERTS + ")", accountId);
-        return new CycleDependentData(occurrences, alerts);
+        // the windows were rewritten by now: what is left to remove is every unhandled alert keyed by a window that no budget has
+        long alerts = jdbc.update("DELETE FROM financial_alerts WHERE id IN (SELECT a.id " + REGENERABLE_BUDGET_ALERTS + ")", accountId, new Long[0]);
+        return new CycleDependentData(occurrences, alerts, "");
     }
 
     @Override
-    public BigDecimal activeExpensesTotal(Long accountId, LocalDate from, LocalDate to) {
-        return jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE account_id = ? AND status = 'ACTIVE' AND expense_date BETWEEN ? AND ?",
-                BigDecimal.class, accountId, Date.valueOf(from), Date.valueOf(to));
+    public java.util.Map<String, Long> rowCounts(Long accountId) {
+        java.util.Map<String, Long> counts = new java.util.LinkedHashMap<>();
+        counts.put("budgets", jdbc.queryForObject("SELECT COUNT(*) FROM budgets WHERE account_id = ?", Long.class, accountId));
+        counts.put("impacts", jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ?", Long.class, accountId));
+        counts.put("subBudgets", jdbc.queryForObject("SELECT COUNT(*) FROM sub_budgets WHERE account_id = ?", Long.class, accountId));
+        return counts;
+    }
+
+    @Override
+    public java.util.Map<Long, java.util.List<Long>> manualPlanCategories(Long accountId) {
+        java.util.Map<Long, java.util.List<Long>> byBudget = new java.util.HashMap<>();
+        jdbc.query("SELECT DISTINCT budget_id, category_id FROM sub_budgets WHERE account_id = ? AND status = 'ACTIVE' AND source_type = 'MANUAL' AND category_id IS NOT NULL ORDER BY budget_id, category_id",
+                rs -> {
+                    byBudget.computeIfAbsent(rs.getLong(1), k -> new java.util.ArrayList<>()).add(rs.getLong(2));
+                }, accountId);
+        return byBudget;
     }
 
     /** The overlap trigger (23P01), unique violations of a stale plan, deadlocks and lock timeouts are retryable conflicts, never a 500. */

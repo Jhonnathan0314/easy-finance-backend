@@ -10,7 +10,7 @@ Procedimiento operativo para deshacer **exactamente** un `applyUniform` (estado 
 | Daño más amplio | Restaurar el respaldo (con exportación previa de las asignaciones de ingresos). |
 
 ## Qué contiene el evento (`metadata_json`, `previous_state_json`)
-`impacts[]` (`impactId`, `fromBudgetId`, `fromLabel`, `toBudgetId`, `toLabel`) **en el orden de aplicación**; `budgets[]` (`budgetId`, `fromType/fromStart/fromEnd`, `toType/toStart/toEnd`) en el orden de aplicación; `createdBudgetIds[]`; contadores (`cycleOccurrencesRemoved`, `staleBudgetAlertsRemoved`); `previewHash`; y en `previous_state_json.validities[]` las vigencias archivadas (`cycleStartDay`, `effectiveYear`, `effectiveMonth`).
+`postCounts` (nº de presupuestos, impactos y subplanes tras la operación); `impacts[]` (`impactId`, `fromBudgetId`, `fromLabel`, `toBudgetId`, `toLabel`) **en el orden de aplicación**; `budgets[]` (`budgetId`, `fromType/fromStart/fromEnd`, `toType/toStart/toEnd`) en el orden de aplicación; `createdBudgetIds[]`; contadores (`cycleOccurrencesRemoved`, `staleBudgetAlertsRemoved`); `previewHash`; y en `previous_state_json.validities[]` las vigencias archivadas (`cycleStartDay`, `effectiveYear`, `effectiveMonth`).
 
 ## Pasos
 1. **Ventana de mantenimiento** (sin escritores en la cuenta) y **respaldo** previo: `pg_dump -Fc` + SHA-256.
@@ -21,8 +21,15 @@ Procedimiento operativo para deshacer **exactamente** un `applyUniform` (estado 
 
 ## Garantías y límites
 - Orden de bloqueo idéntico al de la operación (cuenta `FOR NO KEY UPDATE`, presupuestos por id, advisory del trigger). Los pasos se deshacen en **orden inverso** al de aplicación; como el orden de ida satisfacía las restricciones no diferibles (solape de presupuestos, unicidad por deuda/etiqueta), cada paso intermedio de vuelta también.
-- El script aborta (y la transacción revierte) si: el evento no existe, hay un `applyUniform` posterior, o un presupuesto creado por la operación ya no está vacío.
-- **No restaura** lo regenerable: las ocurrencias futuras no confirmadas de recurrencias `CYCLE` y las alertas de presupuesto con ventana obsoleta que la operación eliminó (D-G). El refresco normal de alertas las genera de nuevo con las ventanas restauradas.
+- **Comprobaciones bajo bloqueo, antes de escribir** (si alguna falla, el script aborta y la transacción revierte sin cambios; nunca sobrescribe cambios posteriores):
+  1. el evento existe y no hay un `applyUniform` posterior en la cuenta;
+  2. el número de presupuestos, impactos y subplanes es el registrado en `postCounts` (nadie creó ni borró filas);
+  3. la vigencia actual es exactamente la que escribió la operación;
+  4. cada presupuesto movido conserva la ventana que dejó la operación;
+  5. cada impacto movido (y su subplan derivado) sigue en el presupuesto y la etiqueta que dejó la operación;
+  6. los presupuestos creados por la operación siguen vacíos.
+  Cambios legítimos posteriores que no tocan lo movido (nuevos gastos, importes de planes manuales, pagos) no bloquean ni se pisan: el script solo reubica lo que movió la operación. Ante cualquier aborto, revisar a mano qué cambió antes de decidir (p. ej. aplicar otro día con `PUT`).
+- **No restaura** lo regenerable: las ocurrencias futuras no confirmadas de recurrencias `CYCLE` y las alertas de presupuesto con ventana obsoleta que la operación eliminó (D-G). Las alertas que una persona pospuso, descartó o resolvió **no se eliminan nunca** (ni su ocurrencia), así que no hay nada que restaurar de ellas. El refresco normal de alertas las genera de nuevo con las ventanas restauradas.
 - Las asignaciones explícitas de ingresos nunca se tocan (ni en la operación ni aquí).
 
 ## Reproducibilidad

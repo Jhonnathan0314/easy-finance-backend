@@ -53,7 +53,7 @@ public interface UniformCycleRepositoryPort {
     /** Count of future, unconfirmed occurrences of CYCLE recurrences (their dates were computed with the previous windows) and of budget alerts keyed by a window that no longer exists or that is about to change. */
     CycleDependentData cycleDependentData(Long accountId, java.time.LocalDate today, java.util.Collection<Long> budgetsChangingWindow);
 
-    record CycleDependentData(long occurrences, long staleBudgetAlerts) {
+    record CycleDependentData(long occurrences, long staleBudgetAlerts, String fingerprint) {
     }
 
     /**
@@ -62,7 +62,11 @@ public interface UniformCycleRepositoryPort {
      */
     CycleDependentData regenerateCycleDependentData(Long accountId, java.time.LocalDate today);
 
-    BigDecimal activeExpensesTotal(Long accountId, LocalDate from, LocalDate to);
+    /** Categories of the ACTIVE manual plans of each budget: the scope of the existing manual-execution rule. */
+    java.util.Map<Long, java.util.List<Long>> manualPlanCategories(Long accountId);
+
+    /** Row counts of what the operation touches (budgets, impacts, sub-budgets): recorded after the apply so a restore can detect rows created or deleted since. */
+    java.util.Map<String, Long> rowCounts(Long accountId);
 
     void setLockTimeout(String timeout);
 }
