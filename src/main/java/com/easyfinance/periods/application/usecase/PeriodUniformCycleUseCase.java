@@ -75,10 +75,12 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
     private final AuditEventPort audit;
     private final IdempotencyService idempotency;
     private final com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort executionQuery;
+    private final com.easyfinance.periods.application.service.UniformApplyGate applyGate;
 
     public PeriodUniformCycleUseCase(CurrentUserProvider currentUserProvider, AccountAuthorizationService authorization, UniformCycleRepositoryPort repository,
                                      PeriodConfigRepositoryPort configRepository, PeriodConfigPort configPort, BusinessClock clock, AuditEventPort audit,
-                                     IdempotencyService idempotency, com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort executionQuery) {
+                                     IdempotencyService idempotency, com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort executionQuery,
+                                     com.easyfinance.periods.application.service.UniformApplyGate applyGate) {
         this.currentUserProvider = currentUserProvider;
         this.authorization = authorization;
         this.repository = repository;
@@ -88,6 +90,7 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         this.audit = audit;
         this.idempotency = idempotency;
         this.executionQuery = executionQuery;
+        this.applyGate = applyGate;
     }
 
     /** Everything a plan was computed from; its hash is the {@code previewHash}. */
@@ -110,6 +113,7 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         CurrentUser user = user();
         Long accountId = command.accountId();
         authorization.requireActiveAdminForActiveAccount(accountId, user.participantId());
+        applyGate.requireEnabled(); // R1: before the day check, any lock, the idempotency claim or any write
         int day = requireDay(command.cycleStartDay());
         if (command.previewHash() == null || command.previewHash().isBlank()) {
             throw new BusinessRuleViolationException("PERIOD_PREVIEW_HASH_REQUIRED", "previewHash is required: request the preview of the day first.");
@@ -219,7 +223,7 @@ public class PeriodUniformCycleUseCase implements UniformCyclePort {
         List<UniformBlocker> blockers = plan.blockers().stream().map(b -> new UniformBlocker(b.code(), b.message())).toList();
         return new UniformPreviewView(accountId, currentDay, uniform, day, plan.isEmpty() && isUniformAt(snapshot.stored(), day), budgetChanges, moves, normalized,
                 plan.budgetsToCreate().stream().map(c -> c.target().label().toString()).toList(), execution, repository.explicitIncomeAssignments(accountId), snapshot.cycleData().occurrences(),
-                snapshot.cycleData().staleBudgetAlerts(), blockers, snapshot.hash());
+                snapshot.cycleData().staleBudgetAlerts(), blockers, snapshot.hash(), applyGate.enabled());
     }
 
     private static boolean isUniform(List<StoredConfig> stored) {
