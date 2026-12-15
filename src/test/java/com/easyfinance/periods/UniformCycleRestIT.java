@@ -125,4 +125,11 @@ class UniformCycleRestIT extends PeriodsJwtITSupport {
         assertThat(resolved.body().get("end").asText()).isEqualTo("2026-10-14");
         assertThat(resolved.body().get("transition").asBoolean()).isFalse();
     }
+
+    @Test
+    void whenTheApplyIsEnabledByConfigurationThePreviewSaysSo() throws Exception {
+        Fx fx = accountWithBudgets();
+        // this suite runs with uniform-apply-enabled=true (test profile); UniformApplyDisabledIT covers the production default
+        assertThat(doGet(fx.admin(), url(fx.accountId()) + "/preview?day=15").body().path("applyEnabled").asBoolean(false)).isTrue();
+    }
 }
