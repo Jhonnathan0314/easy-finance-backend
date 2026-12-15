@@ -10,6 +10,8 @@ import com.easyfinance.analytics.application.response.CashflowResponse;
 import com.easyfinance.analytics.application.response.CashflowSummaryResponse;
 import com.easyfinance.analytics.application.response.CategoryAmountItem;
 import com.easyfinance.analytics.application.response.CategoryBreakdownResponse;
+import com.easyfinance.analytics.application.response.IncomeBridge;
+import com.easyfinance.analytics.entrypoint.rest.dto.IncomeBridgeDto;
 import com.easyfinance.analytics.application.response.DebtSummaryResponse;
 import com.easyfinance.analytics.application.response.DebtAnalyticsResponse;
 import com.easyfinance.analytics.application.response.ExpenseSummaryResponse;
@@ -64,7 +66,8 @@ public final class AnalyticsRestMapper {
                 response.cycleStartDay(),
                 response.receivedIncome(),
                 response.assignedIncome(),
-                response.incomeBasis()
+                response.incomeBasis(),
+                toDto(response.incomeBridge())
         );
     }
 
@@ -73,8 +76,14 @@ public final class AnalyticsRestMapper {
                 response.accountId(),
                 response.from(),
                 response.to(),
-                response.items().stream().map(AnalyticsRestMapper::toDto).toList()
+                response.items().stream().map(AnalyticsRestMapper::toDto).toList(),
+                response.incomeBasis(),
+                toDto(response.incomeBridge())
         );
+    }
+
+    public static IncomeBridgeDto toDto(IncomeBridge bridge) {
+        return bridge == null ? null : new IncomeBridgeDto(bridge.received(), bridge.assigned(), bridge.difference());
     }
 
     public static DebtSummaryResponseDto toDto(DebtSummaryResponse response) {
@@ -146,7 +155,9 @@ public final class AnalyticsRestMapper {
                 response.netCashflow(),
                 response.totalDebtPaymentAlreadyWithheld(),
                 toDto(response.reconciliation()),
-                response.generatedAt()
+                response.generatedAt(),
+                "RECEIVED",
+                toDto(response.incomeBridge())
         );
     }
 

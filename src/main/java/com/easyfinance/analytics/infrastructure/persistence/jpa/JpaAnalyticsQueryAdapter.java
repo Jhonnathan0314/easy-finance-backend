@@ -14,6 +14,7 @@ import com.easyfinance.analytics.application.response.CashflowItem;
 import com.easyfinance.analytics.application.response.CashflowSummaryResponse;
 import com.easyfinance.analytics.application.response.CategoryAmountItem;
 import com.easyfinance.analytics.application.response.DebtSummaryResponse;
+import com.easyfinance.analytics.application.response.IncomeBridge;
 import com.easyfinance.analytics.application.response.DebtAnalyticsResponse;
 import com.easyfinance.analytics.application.response.DebtAnalyticsSummary;
 import com.easyfinance.analytics.application.response.DebtAnalyticsPeriod;
@@ -316,6 +317,71 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 """.formatted(categoryIdExpression("c", query.aggregationLevel()), categoryNameExpression("c", query.aggregationLevel()), query.aggregationLevel().name(), categoryParentJoin(query.aggregationLevel()), incomeFilter("i", query.status(), true, query.categoryId(), query.participantId()), categoryIdExpression("c", query.aggregationLevel()), categoryNameExpression("c", query.aggregationLevel()));
 
         return namedJdbcTemplate.query(sql, params, (rs, rowNum) -> categoryItem(rs));
+    }
+
+    @Override
+    public List<YearMonth> assignedIncomeLabels(Long accountId) {
+        return jdbcTemplate.query(
+                "SELECT DISTINCT assigned_period_year, assigned_period_month FROM incomes WHERE account_id = ? AND assigned_period_year IS NOT NULL",
+                (rs, rowNum) -> YearMonth.of(rs.getInt(1), rs.getInt(2)),
+                accountId);
+    }
+
+    @Override
+    public List<CategoryAmountItem> getAssignedIncomesByCategory(IncomeBreakdownQuery query, Map<YearMonth, LocalDate> labelStarts) {
+        MapSqlParameterSource params = rangeParams(query.accountId(), query.from(), query.to())
+                .addValue("categoryId", query.categoryId())
+                .addValue("participantId", query.participantId())
+                .addValue("status", enumName(query.status()));
+
+        String sql = """
+                SELECT %s AS category_id, %s AS category_name, COALESCE(SUM(i.amount), 0) AS amount, COUNT(i.id) AS movement_count, '%s' AS aggregation_level
+                FROM %s i
+                JOIN categories c ON c.account_id = i.account_id AND c.id = i.category_id
+                %s
+                GROUP BY %s, %s
+                ORDER BY amount DESC, category_name ASC
+                """.formatted(categoryIdExpression("c", query.aggregationLevel()), categoryNameExpression("c", query.aggregationLevel()), query.aggregationLevel().name(),
+                assignedIncomeSource(labelStarts, query.status(), query.categoryId(), query.participantId()), categoryParentJoin(query.aggregationLevel()),
+                categoryIdExpression("c", query.aggregationLevel()), categoryNameExpression("c", query.aggregationLevel()));
+
+        return namedJdbcTemplate.query(sql, params, (rs, rowNum) -> categoryItem(rs));
+    }
+
+    @Override
+    public IncomeBridge getIncomeBridge(Long accountId, LocalDate from, LocalDate to, Long categoryId, Long participantId,
+                                        com.easyfinance.income.domain.model.IncomeStatus status, Map<YearMonth, LocalDate> labelStarts) {
+        MapSqlParameterSource params = rangeParams(accountId, from, to)
+                .addValue("categoryId", categoryId)
+                .addValue("participantId", participantId)
+                .addValue("status", enumName(status));
+        BigDecimal received = namedJdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(i.amount), 0) FROM incomes i WHERE " + incomeFilter("i", status, true, categoryId, participantId), params, BigDecimal.class);
+        BigDecimal assigned = namedJdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(i.amount), 0) FROM " + assignedIncomeSource(labelStarts, status, categoryId, participantId) + " i", params, BigDecimal.class);
+        return IncomeBridge.of(received, assigned);
+    }
+
+    /**
+     * Incomes on the ASSIGNED basis as a derived table (id, account_id, category_id, participant_id, amount): automatic incomes by received date
+     * plus explicit incomes at the start of their assigned period's window. Both branches keep their own index access (account/date and the
+     * partial assigned-period index). {@code labelStarts} comes from the domain resolver; only integers and ISO dates are rendered.
+     */
+    private static String assignedIncomeSource(Map<YearMonth, LocalDate> labelStarts, Enum<?> status, Long categoryId, Long participantId) {
+        String attributes = incomeAttributeFilter("i", status, true, categoryId, participantId);
+        String columns = "i.id, i.account_id, i.category_id, i.participant_id, i.amount";
+        String automatic = "SELECT " + columns + " FROM incomes i WHERE i.account_id = :accountId AND i.assigned_period_year IS NULL"
+                + " AND i.income_date BETWEEN :from AND :to" + attributes;
+        if (labelStarts == null || labelStarts.isEmpty()) {
+            return "(" + automatic + ")";
+        }
+        String values = labelStarts.entrySet().stream()
+                .map(entry -> "(%d, %d, DATE '%s')".formatted(entry.getKey().getYear(), entry.getKey().getMonthValue(), entry.getValue()))
+                .collect(java.util.stream.Collectors.joining(", "));
+        String explicit = "SELECT " + columns + " FROM incomes i JOIN (VALUES " + values + ") ws(y, m, start_date)"
+                + " ON ws.y = i.assigned_period_year AND ws.m = i.assigned_period_month"
+                + " WHERE i.account_id = :accountId AND ws.start_date BETWEEN :from AND :to" + attributes;
+        return "(" + automatic + " UNION ALL " + explicit + ")";
     }
 
     @Override
@@ -677,10 +743,12 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
     }
 
     private static String incomeFilter(String alias, Enum<?> status, boolean defaultActive, Long categoryId, Long participantId) {
-        StringBuilder filter = new StringBuilder(alias)
-                .append(".account_id = :accountId AND ")
-                .append(alias)
-                .append(".income_date BETWEEN :from AND :to");
+        return alias + ".account_id = :accountId AND " + alias + ".income_date BETWEEN :from AND :to"
+                + incomeAttributeFilter(alias, status, defaultActive, categoryId, participantId);
+    }
+
+    private static String incomeAttributeFilter(String alias, Enum<?> status, boolean defaultActive, Long categoryId, Long participantId) {
+        StringBuilder filter = new StringBuilder();
         if (status != null) {
             filter.append(" AND ").append(alias).append(".status = :status");
         } else if (defaultActive) {

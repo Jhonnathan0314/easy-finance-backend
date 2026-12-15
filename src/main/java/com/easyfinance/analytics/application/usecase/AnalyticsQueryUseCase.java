@@ -33,10 +33,14 @@ import com.easyfinance.analytics.application.response.MonthlySummaryResponse;
 import com.easyfinance.analytics.application.response.PaymentMethodBreakdownResponse;
 import com.easyfinance.analytics.application.response.PaymentMethodTypeBreakdownResponse;
 import com.easyfinance.analytics.application.query.CashflowGroupBy;
+import com.easyfinance.income.application.query.IncomeBasis;
+import com.easyfinance.periods.domain.PeriodResolver;
+import java.time.LocalDate;
+import java.util.Map;
+import java.util.TreeMap;
 import com.easyfinance.analytics.application.response.BudgetPeriodSnapshot;
 import com.easyfinance.analytics.application.response.CashflowItem;
 import com.easyfinance.periods.application.service.PeriodResolutionService;
-import com.easyfinance.periods.domain.PeriodResolver;
 import com.easyfinance.periods.domain.PeriodType;
 import com.easyfinance.periods.domain.ResolvedPeriod;
 import com.easyfinance.shared.application.CurrentUser;
@@ -47,7 +51,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.YearMonth;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -99,7 +102,9 @@ public class AnalyticsQueryUseCase implements
     @Transactional(readOnly = true)
     public CashflowSummaryResponse getCashflowSummary(CashflowSummaryQuery query) {
         requireActiveMember(query.accountId());
-        return analyticsQueryPort.getCashflowSummary(query);
+        // Real cash: totalIncome stays by received date. The bridge only informs what the same incomes are by financial period.
+        return analyticsQueryPort.getCashflowSummary(query).withIncomeBridge(analyticsQueryPort.getIncomeBridge(
+                query.accountId(), query.from(), query.to(), query.categoryId(), query.participantId(), null, assignedWindowStarts(query.accountId())));
     }
 
     @Override
@@ -173,12 +178,30 @@ public class AnalyticsQueryUseCase implements
     @Transactional(readOnly = true)
     public CategoryBreakdownResponse getIncomesByCategory(IncomeBreakdownQuery query) {
         requireActiveMember(query.accountId());
+        Map<YearMonth, LocalDate> starts = assignedWindowStarts(query.accountId());
+        boolean assigned = query.incomeBasis() != IncomeBasis.RECEIVED;
         return new CategoryBreakdownResponse(
                 query.accountId(),
                 query.from(),
                 query.to(),
-                analyticsQueryPort.getIncomesByCategory(query)
+                assigned ? analyticsQueryPort.getAssignedIncomesByCategory(query, starts) : analyticsQueryPort.getIncomesByCategory(query),
+                assigned ? "ASSIGNED" : "RECEIVED",
+                analyticsQueryPort.getIncomeBridge(query.accountId(), query.from(), query.to(), query.categoryId(), query.participantId(), query.status(), starts)
         );
+    }
+
+    /** Start of the window of every period that has explicitly assigned incomes, read with the account's operative configuration. */
+    private Map<YearMonth, LocalDate> assignedWindowStarts(Long accountId) {
+        List<YearMonth> labels = analyticsQueryPort.assignedIncomeLabels(accountId);
+
+        if (labels == null || labels.isEmpty()) {
+            return Map.of();
+        }
+
+        PeriodResolver resolver = periodResolution.operative(accountId);
+        Map<YearMonth, LocalDate> starts = new TreeMap<>();
+        labels.forEach(label -> starts.put(label, resolver.resolve(label).start()));
+        return starts;
     }
 
     @Override

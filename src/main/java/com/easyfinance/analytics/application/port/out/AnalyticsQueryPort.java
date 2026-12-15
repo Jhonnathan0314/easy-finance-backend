@@ -41,6 +41,20 @@ public interface AnalyticsQueryPort {
 
     List<CategoryAmountItem> getIncomesByCategory(IncomeBreakdownQuery query);
 
+    /** CICLOS-01 F4: financial periods that have at least one explicitly assigned income (any status). */
+    List<java.time.YearMonth> assignedIncomeLabels(Long accountId);
+
+    /**
+     * Incomes by category on the ASSIGNED basis: an income counts at its effective date, which is the received date when it is automatic
+     * and the start of its assigned period's window ({@code labelStarts}) when it is explicit. Each income counts exactly once.
+     */
+    List<CategoryAmountItem> getAssignedIncomesByCategory(IncomeBreakdownQuery query, java.util.Map<java.time.YearMonth, LocalDate> labelStarts);
+
+    /** The same incomes (same filters) by received date and by effective date. {@code status == null} means ACTIVE. */
+    com.easyfinance.analytics.application.response.IncomeBridge getIncomeBridge(
+            Long accountId, LocalDate from, LocalDate to, Long categoryId, Long participantId,
+            com.easyfinance.income.domain.model.IncomeStatus status, java.util.Map<java.time.YearMonth, LocalDate> labelStarts);
+
     List<PaymentMethodAmountItem> getExpensesByPaymentMethod(ExpenseBreakdownQuery query);
 
     List<PaymentMethodTypeAmountItem> getExpensesByPaymentMethodType(ExpenseBreakdownQuery query);
