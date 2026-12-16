@@ -76,9 +76,7 @@ public class JpaSubBudgetRepositoryAdapter implements SubBudgetRepositoryPort {
 
     @Override
     public Optional<SubBudget> findManualActiveByAccountIdAndBudgetIdAndCategoryIdAndParticipantIdAndName(Long accountId, Long budgetId, Long categoryId, Long participantId, String name) {
-        return repository.findByAccountIdAndBudgetIdAndSourceTypeAndStatusAndCategoryIdAndParticipantIdAndName(
-                accountId, budgetId, SubBudgetSourceTypeJpa.MANUAL, SubBudgetStatusJpa.ACTIVE, categoryId, participantId, name
-        ).map(mapper::toDomain);
+        return repository.findManualActiveNormalized(accountId, budgetId, categoryId, participantId, name).map(mapper::toDomain);
     }
 
     @Override
