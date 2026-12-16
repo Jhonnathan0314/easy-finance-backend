@@ -12,6 +12,10 @@ import com.easyfinance.cards.application.response.CardViews.StatementComparisonV
 import com.easyfinance.cards.application.response.CardViews.StatementView;
 import com.easyfinance.cards.application.response.CardViews.TermsListView;
 import com.easyfinance.cards.application.response.CardViews.TermsView;
+import com.easyfinance.cards.application.response.SimpleCardViews.Configuration;
+import com.easyfinance.cards.application.response.SimpleCardViews.Overview;
+import com.easyfinance.cards.application.usecase.SimpleCardQueryUseCase;
+import com.easyfinance.cards.entrypoint.rest.dto.SimpleCardRequests.ConfigurationRequest;
 import com.easyfinance.cards.application.usecase.CardMovementUseCase;
 import com.easyfinance.cards.application.usecase.CardMovementUseCase.CreateMovement;
 import com.easyfinance.cards.application.usecase.CardOpeningCompositionUseCase;
@@ -63,15 +67,29 @@ public class CardsController {
     private final CardMovementUseCase movements;
     private final CardReconciliationUseCase reconciliations;
     private final CardQueryUseCase queries;
+    private final SimpleCardQueryUseCase simpleQueries;
 
     public CardsController(CardTermsUseCase terms, CardOpeningCompositionUseCase composition, CardStatementUseCase statements, CardMovementUseCase movements, CardReconciliationUseCase reconciliations,
-                           CardQueryUseCase queries) {
+                           CardQueryUseCase queries, SimpleCardQueryUseCase simpleQueries) {
         this.terms = terms;
         this.composition = composition;
         this.statements = statements;
         this.movements = movements;
         this.reconciliations = reconciliations;
         this.queries = queries;
+        this.simpleQueries = simpleQueries;
+    }
+
+    @GetMapping("/cards/simple")
+    @Operation(summary = "Consulta simplificada de tarjetas a partir de gastos, deudas y medios de pago")
+    public Overview simpleOverview(@PathVariable Long accountId, @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf) {
+        return simpleQueries.overview(accountId, asOf);
+    }
+
+    @PutMapping("/cards/{paymentMethodId}/configuration")
+    @Operation(summary = "Configurar cupo, día de corte y día de pago de un medio de pago tarjeta")
+    public Configuration configureSimple(@PathVariable Long accountId, @PathVariable Long paymentMethodId, @RequestBody ConfigurationRequest request) {
+        return simpleQueries.configure(accountId, paymentMethodId, request.creditLimit(), request.cutDay(), request.paymentDay());
     }
 
     private static <T> ResponseEntity<T> created(T body, boolean replayed) {
