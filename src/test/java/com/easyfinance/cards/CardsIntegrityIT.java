@@ -143,6 +143,18 @@ class CardsIntegrityIT extends FundsITSupport {
     }
 
     @Test
+    void availabilityUsesTheSamePeriodEndAndParticipantAsLiquidity() throws Exception {
+        Fx fx = fixture();
+        setupEf08(fx);
+        String period = "periodType=FINANCIAL_CYCLE&year=2026&month=12";
+        JsonNode liquidity = httpGet(fx.admin(), api(fx.accountId()) + "/liquidity?view=INDIVIDUAL&participantId=" + fx.admin().participantId() + "&" + period).body();
+        JsonNode availability = httpGet(fx.admin(), funds(fx.accountId()) + "/availability?participantId=" + fx.admin().participantId() + "&" + period).body();
+        assertThat(availability.get("asOf").asText()).isEqualTo(liquidity.get("asOf").asText());
+        assertThat(availability.get("participantId").asLong()).isEqualTo(fx.admin().participantId());
+        assertThat(availability.get("scope").asText()).isEqualTo("INDIVIDUAL");
+    }
+
+    @Test
     void linkedFundShowsThePaymentReserveAndReferencedWithdrawalsReduceIt() throws Exception {
         Fx fx = fixture();
         Ef08 e = setupEf08(fx);

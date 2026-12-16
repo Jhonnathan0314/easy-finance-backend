@@ -123,7 +123,9 @@ public class SimpleCardQueryUseCase {
             out.add(new ConsumptionView(r.id,r.description,r.amount,r.state,installment,r.capital,r.nextInstallment,r.date));
         }
         LocalDate nextPaymentDate = next == null || next.signum() == 0 ? null : cycle.previousPaymentDate;
-        return new CardView(c.paymentMethodId,c.financialAccountId,c.name,c.ownerParticipantId,c.ownerName,c.limit,debt,reserved,pending,next,nextPaymentDate,openCycle,cycle.nextCut,cycle.paymentDate,cycle.start,cycle.nextCut == null ? null : cycle.nextCut.minusDays(1),c.cutDay,c.dueDay,c.cutDay!=null&&c.dueDay!=null,out);
+        boolean historicalExact = asOf.equals(LocalDate.now(BOGOTA));
+        List<String> limitations = historicalExact ? List.of() : List.of("La deuda operativa usa el estado actual de las deudas; no existe reconstrucción histórica exacta para la fecha consultada.");
+        return new CardView(c.paymentMethodId,c.financialAccountId,c.name,c.ownerParticipantId,c.ownerName,c.limit,debt,reserved,pending,next,nextPaymentDate,openCycle,cycle.nextCut,cycle.paymentDate,cycle.start,cycle.nextCut == null ? null : cycle.nextCut.minusDays(1),c.cutDay,c.dueDay,c.cutDay!=null&&c.dueDay!=null,out,historicalExact,limitations);
     }
 
     private Obligation obligationFor(ExpenseRow r, LocalDate asOf, Cycle cycle, List<PaymentRow> payments) {
