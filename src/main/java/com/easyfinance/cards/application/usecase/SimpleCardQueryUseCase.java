@@ -89,45 +89,53 @@ public class SimpleCardQueryUseCase {
     private CardView view(long accountId, CardRow c, LocalDate asOf) {
         List<ExpenseRow> rows = jdbc.query("""
                 SELECT e.id,e.description,e.amount,e.payment_state,e.expense_type,e.expense_date,
-                       COALESCE(d.remaining_amount,0) capital_pending, COALESCE(d.installment_amount,0) next_installment,
+                       d.id debt_id, d.installment_count, COALESCE(d.remaining_amount,0) capital_pending, COALESCE(d.installment_amount,0) next_installment,
                        d.state debt_state, d.start_date debt_start, d.end_date debt_end,
                        COALESCE((SELECT SUM(dp.capital_amount) FROM debt_payments dp WHERE dp.account_id=d.account_id AND dp.debt_id=d.id AND dp.status='ACTIVE'),0) capital_paid
                 FROM expenses e LEFT JOIN debts d ON d.account_id=e.account_id AND d.origin_expense_id=e.id
                 WHERE e.account_id=? AND e.payment_method_id=?
                   AND (e.status='ACTIVE' OR (d.id IS NOT NULL AND d.state NOT IN ('PAID','CANCELLED')))
-                ORDER BY e.expense_date,e.id""", (rs,n) -> new ExpenseRow(rs.getLong(1),rs.getString(2),rs.getBigDecimal(3),rs.getString(4),rs.getString(5),rs.getDate(6).toLocalDate(),rs.getBigDecimal(7),rs.getBigDecimal(8),rs.getString(9),rs.getDate(10)==null?null:rs.getDate(10).toLocalDate(),rs.getDate(11)==null?null:rs.getDate(11).toLocalDate(),rs.getBigDecimal(12)), accountId,c.paymentMethodId);
+                ORDER BY e.expense_date,e.id""", (rs,n) -> new ExpenseRow(rs.getLong("id"),rs.getString("description"),rs.getBigDecimal("amount"),rs.getString("payment_state"),rs.getString("expense_type"),rs.getObject("expense_date", LocalDate.class),nullable(rs,"debt_id"),rs.getObject("installment_count",Integer.class),rs.getBigDecimal("capital_pending"),rs.getBigDecimal("next_installment"),rs.getString("debt_state"),rs.getObject("debt_start",LocalDate.class),rs.getObject("debt_end",LocalDate.class),rs.getBigDecimal("capital_paid")), accountId,c.paymentMethodId);
         Cycle cycle = cycle(asOf, c.cutDay, c.dueDay);
-        BigDecimal debt = BigDecimal.ZERO, reserved = BigDecimal.ZERO, pending = BigDecimal.ZERO, next = BigDecimal.ZERO, openCycle = BigDecimal.ZERO;
+        List<Long> debtIds = rows.stream().map(ExpenseRow::debtId).filter(java.util.Objects::nonNull).distinct().toList();
+        java.util.Map<Long,List<PaymentRow>> payments = new java.util.HashMap<>();
+        for (Long debtId : debtIds) payments.put(debtId, jdbc.query("SELECT payment_date,payment_type,amount FROM debt_payments WHERE account_id=? AND debt_id=? AND status='ACTIVE' ORDER BY payment_date,id", (rs,n) -> new PaymentRow(rs.getObject("payment_date", LocalDate.class), rs.getString("payment_type"), rs.getBigDecimal("amount")), accountId, debtId));
+        BigDecimal debt = BigDecimal.ZERO, reserved = BigDecimal.ZERO, pending = BigDecimal.ZERO, next = cycle.paymentDate == null ? null : BigDecimal.ZERO, openCycle = cycle.paymentDate == null ? null : BigDecimal.ZERO;
         List<ConsumptionView> out = new ArrayList<>();
         for (ExpenseRow r : rows) {
             boolean installment = "INSTALLMENT".equals(r.type);
             BigDecimal amount = installment ? ("PAID".equals(r.debtState) || "CANCELLED".equals(r.debtState) ? BigDecimal.ZERO : r.capital.max(BigDecimal.ZERO)) : ("PAID".equals(r.state) ? BigDecimal.ZERO : r.amount);
             if (amount.signum() == 0) continue;
             debt = debt.add(amount);
-            if ("IN_POCKET".equals(r.state) || "IN_BOLSILLO".equals(r.state)) reserved = reserved.add(amount); else pending = pending.add(amount);
             if (installment) {
-                BigDecimal obligation = obligationFor(r, asOf, cycle);
-                next = next.add(obligation);
-                if (cycle.start != null && r.debtStart != null && !r.debtStart.isBefore(cycle.start) && r.debtStart.isBefore(cycle.nextCut)) openCycle = openCycle.add(obligation);
+                Obligation obligation = obligationFor(r, asOf, cycle, payments.getOrDefault(r.debtId, List.of()));
+                if ("IN_POCKET".equals(r.state) || "IN_BOLSILLO".equals(r.state)) reserved = reserved.add(obligation.reservation()); else pending = pending.add(obligation.reservation());
+                if (next != null) next = next.add(obligation.exigible());
+                if (openCycle != null) openCycle = openCycle.add(obligation.openCycle());
+            } else {
+                if ("IN_POCKET".equals(r.state) || "IN_BOLSILLO".equals(r.state)) reserved = reserved.add(r.amount); else pending = pending.add(r.amount);
+                if (next != null && !r.date.isAfter(cycle.paymentDate) && !"PAID".equals(r.state)) next = next.add(r.amount);
+                if (openCycle != null && !r.date.isBefore(cycle.start) && r.date.isBefore(cycle.nextCut) && !"PAID".equals(r.state)) openCycle = openCycle.add(r.amount);
             }
             out.add(new ConsumptionView(r.id,r.description,r.amount,r.state,installment,r.capital,r.nextInstallment,r.date));
         }
-        if (cycle.start != null) for (ExpenseRow r : rows) if (!r.date.isBefore(cycle.start) && r.date.isBefore(cycle.nextCut) && !"INSTALLMENT".equals(r.type) && !"PAID".equals(r.state)) { next = next.add(r.amount); openCycle = openCycle.add(r.amount); }
         return new CardView(c.paymentMethodId,c.financialAccountId,c.name,c.ownerParticipantId,c.ownerName,c.limit,debt,reserved,pending,next,openCycle,cycle.nextCut,cycle.paymentDate,cycle.start,cycle.nextCut == null ? null : cycle.nextCut.minusDays(1),c.cutDay,c.dueDay,c.cutDay!=null&&c.dueDay!=null,out);
     }
 
-    private BigDecimal obligationFor(ExpenseRow r, LocalDate asOf, Cycle cycle) {
-        if (r.debtStart == null || r.nextInstallment.signum() <= 0 || cycle.nextCut == null) return BigDecimal.ZERO;
-        return installmentObligation(r.debtStart, asOf, r.nextInstallment, r.capitalPaid, r.capital);
-    }
-
-    static BigDecimal installmentObligation(LocalDate debtStart, LocalDate asOf, BigDecimal installment,
-                                            BigDecimal capitalPaid, BigDecimal capitalPending) {
-        if (debtStart == null || installment == null || installment.signum() <= 0 || capitalPending == null) return BigDecimal.ZERO;
-        long elapsed = java.time.temporal.ChronoUnit.MONTHS.between(YearMonth.from(debtStart), YearMonth.from(asOf)) + 1;
-        long paid = capitalPaid == null ? 0 : capitalPaid.divide(installment, 0, java.math.RoundingMode.DOWN).longValue();
-        long due = Math.max(0, elapsed - paid);
-        return installment.multiply(BigDecimal.valueOf(due)).min(capitalPending.max(BigDecimal.ZERO));
+    private Obligation obligationFor(ExpenseRow r, LocalDate asOf, Cycle cycle, List<PaymentRow> payments) {
+        if (r.debtStart == null || r.nextInstallment.signum() <= 0 || cycle.paymentDate == null || r.installmentCount == null) return Obligation.ZERO;
+        BigDecimal exigible = BigDecimal.ZERO, open = BigDecimal.ZERO, reservation = BigDecimal.ZERO;
+        for (int i = 0; i < r.installmentCount; i++) {
+            LocalDate due = r.debtStart.plusMonths(i);
+            if (due.isAfter(cycle.paymentDate)) break;
+            BigDecimal paid = payments.stream().filter(p -> "INSTALLMENT".equals(p.type) && due.equals(p.date)).map(PaymentRow::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal outstanding = r.nextInstallment.subtract(paid).max(BigDecimal.ZERO);
+            if (outstanding.signum() == 0) continue;
+            exigible = exigible.add(outstanding);
+            if (cycle.start != null && !due.isBefore(cycle.start) && due.isBefore(cycle.nextCut)) open = open.add(outstanding);
+            if (reservation.signum() == 0) reservation = outstanding;
+        }
+        return new Obligation(exigible.min(r.capital.max(BigDecimal.ZERO)), open.min(r.capital.max(BigDecimal.ZERO)), reservation.min(r.capital.max(BigDecimal.ZERO)));
     }
 
     static Cycle cycle(LocalDate asOf, Integer cutDay, Integer paymentDay) {
@@ -145,6 +153,8 @@ public class SimpleCardQueryUseCase {
     private static Long nullable(java.sql.ResultSet rs, String col) throws java.sql.SQLException { long x=rs.getLong(col); return rs.wasNull()?null:x; }
     record CardRow(long paymentMethodId,String name,Long financialAccountId,Long ownerParticipantId,String ownerName,BigDecimal limit,Integer cutDay,Integer dueDay) {}
     record ExistingTerms(long id,LocalDate effectiveFrom,BigDecimal limit,int cutDay,int dueDay) {}
-    record ExpenseRow(long id,String description,BigDecimal amount,String state,String type,LocalDate date,BigDecimal capital,BigDecimal nextInstallment,String debtState,LocalDate debtStart,LocalDate debtEnd,BigDecimal capitalPaid) {}
+    record ExpenseRow(long id,String description,BigDecimal amount,String state,String type,LocalDate date,Long debtId,Integer installmentCount,BigDecimal capital,BigDecimal nextInstallment,String debtState,LocalDate debtStart,LocalDate debtEnd,BigDecimal capitalPaid) {}
+    record PaymentRow(LocalDate date,String type,BigDecimal amount) {}
+    record Obligation(BigDecimal exigible,BigDecimal openCycle,BigDecimal reservation) { static final Obligation ZERO = new Obligation(BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO); }
     record Cycle(LocalDate start,LocalDate nextCut,LocalDate paymentDate) {}
 }
