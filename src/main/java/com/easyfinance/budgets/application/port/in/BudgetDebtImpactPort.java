@@ -2,10 +2,20 @@ package com.easyfinance.budgets.application.port.in;
 
 import com.easyfinance.budgets.application.command.ApplyDebtPaymentImpactCommand;
 import com.easyfinance.budgets.application.command.CreateDebtBudgetImpactsCommand;
+import com.easyfinance.budgets.application.command.CreateManualDebtBudgetPlanCommand;
+import com.easyfinance.budgets.application.command.CreateInterestOnlyBudgetPlanCommand;
 import com.easyfinance.shared.domain.Money;
 
 public interface BudgetDebtImpactPort {
     void createImpactsForInstallmentDebt(CreateDebtBudgetImpactsCommand command);
+
+    default void createImpactsForManualDebt(CreateManualDebtBudgetPlanCommand command) {
+        // Backward-compatible default for isolated test adapters; production uses BudgetManagementUseCase.
+    }
+
+    default void createInterestOnlyBudgetPlan(CreateInterestOnlyBudgetPlanCommand command) {
+        // Backward-compatible default for isolated test adapters.
+    }
 
     void applyDebtPaymentToImpacts(ApplyDebtPaymentImpactCommand command);
 

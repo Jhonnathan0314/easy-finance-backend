@@ -96,6 +96,7 @@ public class DebtResponseAssembler {
                 debt.periodicInterestRate(),
                 debt.interestPeriod() == null ? null : debt.interestPeriod().name(),
                 debt.originatedOn(),
+                debt.includeInBudget(),
                 interest,
                 capital
         );

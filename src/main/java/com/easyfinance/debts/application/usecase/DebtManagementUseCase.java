@@ -5,6 +5,8 @@ import com.easyfinance.accounts.application.service.AccountAuthorizationService;
 import com.easyfinance.accounts.application.service.AssignedParticipantValidator;
 import com.easyfinance.accounts.domain.model.AccountParticipantRole;
 import com.easyfinance.budgets.application.command.CreateDebtBudgetImpactsCommand;
+import com.easyfinance.budgets.application.command.CreateManualDebtBudgetPlanCommand;
+import com.easyfinance.budgets.application.command.CreateInterestOnlyBudgetPlanCommand;
 import com.easyfinance.budgets.application.port.in.BudgetDebtImpactPort;
 import com.easyfinance.debts.application.command.CreateInstallmentExpenseDebtCommand;
 import com.easyfinance.debts.application.command.CreateManualDebtCommand;
@@ -23,6 +25,7 @@ import com.easyfinance.debts.domain.model.Debt;
 import com.easyfinance.debts.domain.model.DebtSourceType;
 import com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort;
 import com.easyfinance.shared.application.CurrentUser;
+import com.easyfinance.shared.application.BusinessClock;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.ForbiddenOperationException;
@@ -36,10 +39,12 @@ import com.easyfinance.debts.domain.model.DebtRepaymentMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Map;
 import com.easyfinance.shared.application.audit.AuditEvent;
 import com.easyfinance.shared.application.audit.AuditEventPort;
 import org.springframework.transaction.annotation.Transactional;
+import com.easyfinance.shared.domain.Money;
 
 @Service
 public class DebtManagementUseCase implements
@@ -131,9 +136,20 @@ public class DebtManagementUseCase implements
                 command.initialRemainingBalance(),
                 command.periodicInterestRate(),
                 command.interestPeriod(),
-                command.originatedOn()
+                command.originatedOn(),
+                command.includeInBudget()
         );
         Debt saved = debtRepository.save(debt);
+        if (saved.includeInBudget()) {
+            if (saved.isInterestOnly()) {
+                budgetDebtImpactPort.createInterestOnlyBudgetPlan(new CreateInterestOnlyBudgetPlanCommand(
+                        saved.accountId(), saved.id(), saved.participantId(), saved.name(), Money.cop(saved.expectedInterest()),
+                        LocalDate.now(BusinessClock.ZONE)));
+            }
+            budgetDebtImpactPort.createImpactsForManualDebt(new CreateManualDebtBudgetPlanCommand(
+                    saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.installmentCount(),
+                    saved.installmentAmount(), saved.startDate()));
+        }
         recordAudit("DEBT_CREATED", saved, null, saved, currentUser);
         return toResponse(saved);
     }
@@ -146,7 +162,7 @@ public class DebtManagementUseCase implements
         Debt debt = Debt.createInterestOnly(
                 command.accountId(), assignedParticipantId, command.name(), command.description(), command.totalAmount(),
                 command.startDate(), command.dueDate(), command.notes(), command.periodicInterestRate(),
-                command.interestPeriod(), command.originatedOn(), command.installmentCount(), command.installmentAmount()
+                command.interestPeriod(), command.originatedOn(), command.installmentCount(), command.installmentAmount(), command.includeInBudget()
         );
         Debt saved = debtRepository.save(debt);
         capitalMovementRecorder.register(

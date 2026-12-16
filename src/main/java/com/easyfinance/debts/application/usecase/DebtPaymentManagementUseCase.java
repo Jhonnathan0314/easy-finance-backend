@@ -163,7 +163,7 @@ public class DebtPaymentManagementUseCase implements
         Debt updatedDebt = debt.applyPayment(payment.capitalAmount());
         DebtPayment savedPayment = paymentRepository.save(payment);
         Debt savedDebt = debtRepository.save(updatedDebt);
-        if (savedDebt.originExpenseId() != null) {
+        if (savedDebt.originExpenseId() != null || savedDebt.includeInBudget()) {
             budgetDebtImpactPort.applyDebtPaymentToImpacts(new ApplyDebtPaymentImpactCommand(
                     savedDebt.accountId(),
                     savedDebt.id(),

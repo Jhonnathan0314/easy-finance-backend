@@ -35,6 +35,8 @@ public record DebtResponseDto(
         String interestPeriod,
         @Schema(description = "Optional original date of the loan, may be unknown.", nullable = true)
         LocalDate originatedOn,
+        @Schema(description = "Whether future manual debt planning is included in budgets.")
+        boolean includeInBudget,
         @Schema(description = "Null for STANDARD.", nullable = true)
         DebtInterestDto interest,
         @Schema(description = "Null for STANDARD.", nullable = true)
@@ -49,6 +51,6 @@ public record DebtResponseDto(
     ) {
         this(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount,
                 totalCurrency, remainingAmount, remainingCurrency, installmentCount, installmentAmount, installmentCurrency,
-                startDate, endDate, state, notes, createdAt, updatedAt, "STANDARD", null, null, null, null, null);
+                startDate, endDate, state, notes, createdAt, updatedAt, "STANDARD", null, null, null, false, null, null);
     }
 }

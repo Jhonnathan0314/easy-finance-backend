@@ -23,6 +23,19 @@ public interface SpringDataSubBudgetRepository extends JpaRepository<SubBudgetJp
 
     List<SubBudgetJpaEntity> findByAccountIdAndBudgetIdOrderByIdAsc(Long accountId, Long budgetId);
 
+    @Query(value = """
+            select sb.* from sub_budgets sb
+            join budgets b on b.account_id = sb.account_id and b.id = sb.budget_id
+            where sb.account_id = :accountId and sb.budget_id = :budgetId
+              and (sb.source_type <> 'DEBT_DERIVED' or exists (
+                    select 1 from debts d
+                    where d.account_id = sb.account_id and d.id = sb.debt_id
+                      and (d.state <> 'PAID' or coalesce((select max(dp.payment_date) from debt_payments dp where dp.account_id=d.account_id and dp.debt_id=d.id and dp.status='ACTIVE'), date '9999-12-31') >= b.period_start)
+              ))
+            order by sb.id
+            """, nativeQuery = true)
+    List<SubBudgetJpaEntity> findEffectiveByAccountIdAndBudgetId(@Param("accountId") Long accountId, @Param("budgetId") Long budgetId);
+
     Optional<SubBudgetJpaEntity> findByAccountIdAndBudgetIdAndRecurringGroupIdAndStatus(
             Long accountId,
             Long budgetId,

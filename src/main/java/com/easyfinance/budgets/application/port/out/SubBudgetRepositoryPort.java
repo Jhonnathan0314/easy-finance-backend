@@ -18,6 +18,10 @@ public interface SubBudgetRepositoryPort {
 
     List<SubBudget> findByAccountIdAndBudgetId(Long accountId, Long budgetId);
 
+    default List<SubBudget> findEffectiveByAccountIdAndBudgetId(Long accountId, Long budgetId) {
+        return findByAccountIdAndBudgetId(accountId, budgetId);
+    }
+
     Optional<SubBudget> findActiveByAccountIdAndBudgetIdAndRecurringGroupId(Long accountId, Long budgetId, UUID recurringGroupId);
 
     Optional<SubBudget> findManualActiveByAccountIdAndBudgetIdAndCategoryIdAndParticipantIdAndName(Long accountId, Long budgetId, Long categoryId, Long participantId, String name);

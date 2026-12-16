@@ -14,6 +14,7 @@ import com.easyfinance.budgets.application.command.ApplySubBudgetForwardCommand;
 import com.easyfinance.budgets.application.command.CreateAnnualBudgetCommand;
 import com.easyfinance.budgets.application.command.CreateAnnualSubBudgetBaseCommand;
 import com.easyfinance.budgets.application.command.CreateDebtBudgetImpactsCommand;
+import com.easyfinance.budgets.application.command.CreateManualDebtBudgetPlanCommand;
 import com.easyfinance.budgets.application.command.CreateSubBudgetCommand;
 import com.easyfinance.budgets.application.command.DuplicateBudgetCommand;
 import com.easyfinance.budgets.application.command.PreviewSubBudgetForwardCommand;
@@ -53,6 +54,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -591,8 +593,14 @@ class BudgetManagementUseCaseTest {
         when(budgetRepository.getOrCreate(any(Budget.class))).thenAnswer(invocation -> persistedBudget(invocation.getArgument(0), 100L));
         when(subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(any(), any(), any())).thenReturn(Optional.empty());
         when(subBudgetRepository.save(any(SubBudget.class))).thenAnswer(invocation -> persistedSubBudget(invocation.getArgument(0), 200L));
-        when(impactRepository.findByAccountIdAndDebtIdAndPeriod(any(), any(), any(), any())).thenReturn(Optional.empty());
-        when(impactRepository.save(any(BudgetImpact.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        Map<String, BudgetImpact> stored = new HashMap<>();
+        when(impactRepository.findByAccountIdAndDebtIdAndPeriod(any(), any(), any(), any()))
+                .thenAnswer(invocation -> Optional.ofNullable(stored.get(invocation.getArgument(1) + ":" + invocation.getArgument(2) + ":" + invocation.getArgument(3))));
+        when(impactRepository.save(any(BudgetImpact.class))).thenAnswer(invocation -> {
+            BudgetImpact impact = invocation.getArgument(0);
+            stored.put(impact.debtId() + ":" + impact.periodYear() + ":" + impact.periodMonth(), impact);
+            return impact;
+        });
 
         useCase.createImpactsForInstallmentDebt(new CreateDebtBudgetImpactsCommand(1L, 5L, 9L, 7L, 10L, "Laptop", Money.cop(new BigDecimal("300000")), 3, Money.cop(new BigDecimal("100000")), LocalDate.of(2026, 1, 31)));
 
@@ -601,6 +609,22 @@ class BudgetManagementUseCaseTest {
         verify(impactRepository).findByAccountIdAndDebtIdAndPeriod(1L, 5L, 2026, 3);
         verify(subBudgetRepository, times(3)).save(org.mockito.ArgumentMatchers.argThat(subBudget ->
                 subBudget.sourceType() == SubBudgetSourceType.DEBT_DERIVED && subBudget.participantId().equals(10L)));
+    }
+
+    @Test
+    void createsManualDebtPlanAcrossMissingBudgets() {
+        when(budgetRepository.getOrCreate(any(Budget.class))).thenAnswer(invocation -> persistedBudget(invocation.getArgument(0), 300L));
+        when(subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(any(), any(), any())).thenReturn(Optional.empty());
+        when(subBudgetRepository.save(any(SubBudget.class))).thenAnswer(invocation -> persistedSubBudget(invocation.getArgument(0), 400L));
+        when(impactRepository.findByAccountIdAndDebtIdAndPeriod(any(), any(), any(), any())).thenReturn(Optional.empty());
+        when(impactRepository.save(any(BudgetImpact.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var command = new CreateManualDebtBudgetPlanCommand(1L, 77L, 10L, "Hipoteca", 2,
+                Money.cop(new BigDecimal("1000")), LocalDate.of(2027, 1, 15));
+        useCase.createImpactsForManualDebt(command);
+
+        verify(impactRepository, times(2)).findByAccountIdAndDebtIdAndPeriod(any(), any(), any(), any());
+        verify(impactRepository, times(2)).save(any(BudgetImpact.class));
     }
 
     @Test
