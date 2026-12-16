@@ -21,6 +21,8 @@ public interface BudgetDebtImpactPort {
 
     void revertDebtPaymentFromImpacts(Long accountId, Long debtId, Money amount);
 
+    default void cancelFutureImpactsForDebt(Long accountId, Long debtId, java.time.LocalDate effectiveDate) { }
+
     void cancelActiveImpactsForDebt(Long accountId, Long debtId);
 
     /** True when the debt has (or had) budget impacts in any status. EF-03 does not reconcile such debts. */

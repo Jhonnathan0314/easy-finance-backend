@@ -138,9 +138,10 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
             budgetDebtImpactPort.applyDebtPaymentToImpacts(new ApplyDebtPaymentImpactCommand(
                     savedDebt.accountId(),
                     savedDebt.id(),
-                    savedPayment.amount(),
+                    savedDebt.isInterestOnly() ? savedPayment.interestAmount() : savedPayment.amount(),
                     savedDebt.state() == DebtState.PAID,
-                    savedPayment.paymentDate()
+                    savedPayment.paymentDate(),
+                    savedDebt.isInterestOnly()
             ));
         }
         if (audit != null) audit.record(new AuditEvent("DEBT_PAYMENT_UPDATED", "DEBT_PAYMENT", savedPayment.id(), savedPayment.accountId(),
@@ -209,7 +210,7 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     private Debt revert(Debt debt, DebtPayment payment) {
         Debt reverted = debt.revertPayment(payment.capitalAmount());
         if (debt.originExpenseId() != null) {
-            budgetDebtImpactPort.revertDebtPaymentFromImpacts(debt.accountId(), debt.id(), payment.amount());
+            budgetDebtImpactPort.revertDebtPaymentFromImpacts(debt.accountId(), debt.id(), debt.isInterestOnly() ? payment.interestAmount() : payment.amount());
         }
         return reverted;
     }

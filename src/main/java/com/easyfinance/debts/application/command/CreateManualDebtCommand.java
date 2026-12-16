@@ -30,7 +30,8 @@ public record CreateManualDebtCommand(
         LocalDate originatedOn,
         LocalDate initialPrincipalDate,
         CapitalMovementDatePrecision initialPrincipalDatePrecision,
-        boolean includeInBudget
+        boolean includeInBudget,
+        Long budgetCategoryId
 ) {
     public CreateManualDebtCommand(
             Long accountId, Long participantId, String name, String description, Money totalAmount,
@@ -41,7 +42,7 @@ public record CreateManualDebtCommand(
     ) {
         this(accountId, participantId, name, description, totalAmount, installmentCount, installmentAmount, startDate,
                 dueDate, notes, initialRemainingBalance, repaymentMode, periodicInterestRate, interestPeriod,
-                originatedOn, initialPrincipalDate, initialPrincipalDatePrecision, false);
+                originatedOn, initialPrincipalDate, initialPrincipalDatePrecision, false, null);
     }
 
     public CreateManualDebtCommand(
@@ -58,7 +59,7 @@ public record CreateManualDebtCommand(
             Money initialRemainingBalance
     ) {
         this(accountId, participantId, name, description, totalAmount, installmentCount, installmentAmount, startDate, dueDate, notes,
-                initialRemainingBalance, DebtRepaymentMode.STANDARD, null, null, null, null, null, false);
+                initialRemainingBalance, DebtRepaymentMode.STANDARD, null, null, null, null, null, false, null);
     }
 
     public CreateManualDebtCommand(

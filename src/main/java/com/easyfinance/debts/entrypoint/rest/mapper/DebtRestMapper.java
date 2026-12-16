@@ -52,7 +52,8 @@ public final class DebtRestMapper {
                 request.originatedOn(),
                 request.initialPrincipalDate(),
                 parse(CapitalMovementDatePrecision.class, request.initialPrincipalDatePrecision(), "CAPITAL_MOVEMENT_DATE_PRECISION_INVALID", CapitalMovementDatePrecision.UNKNOWN),
-                Boolean.TRUE.equals(request.includeInBudget())
+                Boolean.TRUE.equals(request.includeInBudget()),
+                request.budgetCategoryId()
         );
     }
 
@@ -135,6 +136,7 @@ public final class DebtRestMapper {
                 response.interestPeriod(),
                 response.originatedOn(),
                 response.includeInBudget(),
+                response.budgetCategoryId(),
                 response.interest() == null ? null : new DebtInterestDto(
                         response.interest().expectedInterestPerPeriod(),
                         response.interest().nominalAnnualRate(),

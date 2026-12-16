@@ -167,9 +167,10 @@ public class DebtPaymentManagementUseCase implements
             budgetDebtImpactPort.applyDebtPaymentToImpacts(new ApplyDebtPaymentImpactCommand(
                     savedDebt.accountId(),
                     savedDebt.id(),
-                    savedPayment.amount(),
+                    savedDebt.isInterestOnly() ? savedPayment.interestAmount() : savedPayment.amount(),
                     savedDebt.state() == DebtState.PAID,
-                    savedPayment.paymentDate()
+                    savedPayment.paymentDate(),
+                    savedDebt.isInterestOnly()
             ));
         }
         Long createdExpenseId = null;

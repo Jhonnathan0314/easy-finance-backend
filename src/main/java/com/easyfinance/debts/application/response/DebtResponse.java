@@ -31,6 +31,7 @@ public record DebtResponse(
         String interestPeriod,
         LocalDate originatedOn,
         boolean includeInBudget,
+        Long budgetCategoryId,
         DebtInterestResponse interest,
         DebtCapitalResponse capital
 ) {
@@ -44,7 +45,7 @@ public record DebtResponse(
     ) {
         this(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount,
                 totalCurrency, remainingAmount, remainingCurrency, installmentCount, installmentAmount, installmentCurrency,
-                startDate, endDate, state, notes, createdAt, updatedAt, "STANDARD", null, null, null, false, null, null);
+                startDate, endDate, state, notes, createdAt, updatedAt, "STANDARD", null, null, null, false, null, null, null);
     }
 
     public DebtResponse(
@@ -58,6 +59,6 @@ public record DebtResponse(
         this(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount,
                 totalCurrency, remainingAmount, remainingCurrency, installmentCount, installmentAmount, installmentCurrency,
                 startDate, endDate, state, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate,
-                interestPeriod, originatedOn, false, interest, capital);
+                interestPeriod, originatedOn, false, null, interest, capital);
     }
 }

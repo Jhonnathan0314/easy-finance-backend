@@ -33,13 +33,14 @@ public record CreateManualDebtRequest(
         @Schema(allowableValues = {"EXACT", "APPROXIMATE", "UNKNOWN"}, description = "Precision of initialPrincipalDate. Defaults to UNKNOWN.")
         String initialPrincipalDatePrecision,
         @Schema(description = "Whether future scheduled instalments or periodic interest should appear in budgets.")
-        Boolean includeInBudget
+        Boolean includeInBudget,
+        Long budgetCategoryId
 ) {
     public CreateManualDebtRequest(
             String name, Long participantId, String description, BigDecimal totalAmount, Integer installmentCount,
             BigDecimal installmentAmount, LocalDate startDate, LocalDate dueDate, String notes
     ) {
         this(name, participantId, description, totalAmount, installmentCount, installmentAmount, startDate, dueDate, notes,
-                null, null, null, null, null, null, false);
+                null, null, null, null, null, null, false, null);
     }
 }

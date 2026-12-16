@@ -9,7 +9,12 @@ public record CreateInterestOnlyBudgetPlanCommand(
         Long debtId,
         Long participantId,
         String debtName,
+        Long categoryId,
         Money expectedInterest,
         LocalDate effectiveDate
 ) {
+    public CreateInterestOnlyBudgetPlanCommand(Long accountId, Long debtId, Long participantId, String debtName,
+                                               Money expectedInterest, LocalDate effectiveDate) {
+        this(accountId, debtId, participantId, debtName, null, expectedInterest, effectiveDate);
+    }
 }

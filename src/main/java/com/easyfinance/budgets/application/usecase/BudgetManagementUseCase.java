@@ -109,8 +109,6 @@ public class BudgetManagementUseCase implements
     private final BudgetExpenseExecutionQueryPort expenseExecutionQueryPort;
     private final PeriodResolutionService periodResolution;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private JdbcTemplate jdbcTemplate;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AuditEventPort audit;
 
     public BudgetManagementUseCase(
@@ -222,38 +220,13 @@ public class BudgetManagementUseCase implements
     }
 
     @Override
-    @Transactional
+    @Transactional(readOnly = true)
     public BudgetDetailResponse getBudget(Long accountId, Integer year, Integer month, PeriodType periodType) {
         accountAuthorizationService.requireActiveMember(accountId, currentParticipantId());
         Budget budget = budgetRepository.findByAccountIdAndYearAndMonth(accountId, year, month)
                 .filter(found -> periodType == null || found.periodType() == periodType)
                 .orElseThrow(() -> new NotFoundException("BUDGET_NOT_FOUND", "Budget was not found."));
-        ensureCurrentAndFutureInterestOnlyPlan(accountId, budget);
         return detailResponse(budget);
-    }
-
-    /** Materialises only current/future interest planning; historical budgets never use today's balance or rate. */
-    private void ensureCurrentAndFutureInterestOnlyPlan(Long accountId, Budget budget) {
-        if (jdbcTemplate == null || budget.periodEnd().isBefore(LocalDate.now(com.easyfinance.shared.application.BusinessClock.ZONE))) {
-            return;
-        }
-        List<Map<String, Object>> debts = jdbcTemplate.queryForList("""
-                SELECT id, participant_id, name, remaining_amount, periodic_interest_rate
-                FROM debts
-                WHERE account_id = ? AND state = 'ACTIVE' AND repayment_mode = 'INTEREST_ONLY'
-                  AND include_in_budget = TRUE AND start_date <= ?
-                """, accountId, budget.periodEnd());
-        for (Map<String, Object> row : debts) {
-            Long debtId = ((Number) row.get("id")).longValue();
-            BigDecimal rate = (BigDecimal) row.get("periodic_interest_rate");
-            BigDecimal balance = (BigDecimal) row.get("remaining_amount");
-            Money expected = Money.cop(balance.multiply(rate).setScale(2, RoundingMode.HALF_UP));
-            SubBudget subBudget = subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(accountId, budget.id(), debtId)
-                    .orElseGet(() -> subBudgetRepository.save(SubBudget.createDebtDerived(accountId, budget.id(), null, ((Number) row.get("participant_id")).longValue(), debtId, "Interest: " + row.get("name"), expected)));
-            if (impactRepository.findByAccountIdAndDebtIdAndPeriod(accountId, debtId, budget.year(), budget.month()).isEmpty()) {
-                impactRepository.save(BudgetImpact.createDebtInstallment(accountId, budget.id(), subBudget.id(), debtId, null, budget.year(), budget.month(), expected));
-            }
-        }
     }
 
     @Override
@@ -573,7 +546,7 @@ public class BudgetManagementUseCase implements
             String subBudgetName = "Debt: " + command.debtName();
             SubBudget subBudget = subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(command.accountId(), budget.id(), command.debtId())
                     .orElseGet(() -> subBudgetRepository.save(SubBudget.createDebtDerived(command.accountId(), budget.id(), command.categoryId(), command.participantId(), command.debtId(), subBudgetName, command.installmentAmount())));
-            if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month()).isEmpty()) {
+            if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month()).filter(i -> i.status() != com.easyfinance.budgets.domain.model.BudgetImpactStatus.CANCELLED).isEmpty()) {
                 impactRepository.save(BudgetImpact.createDebtInstallment(
                         command.accountId(),
                         budget.id(),
@@ -604,7 +577,10 @@ public class BudgetManagementUseCase implements
                 throw new BusinessRuleViolationException("BUDGET_IMPACT_CREATION_FAILED", "Two installments fall in the same budget period (" + budget.label() + ").");
             }
             SubBudget subBudget = subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(command.accountId(), budget.id(), command.debtId())
-                    .orElseGet(() -> subBudgetRepository.save(SubBudget.createDebtDerived(command.accountId(), budget.id(), null, command.participantId(), command.debtId(), "Debt: " + command.debtName(), command.installmentAmount())));
+                    .orElseGet(() -> subBudgetRepository.save(SubBudget.createDebtDerived(command.accountId(), budget.id(), command.categoryId(), command.participantId(), command.debtId(), "Debt: " + command.debtName(), command.installmentAmount())));
+            if (subBudget.categoryId() == null ? command.categoryId() != null : !subBudget.categoryId().equals(command.categoryId())) {
+                subBudget = subBudgetRepository.save(subBudget.updateDebtDerived(command.categoryId(), subBudget.name(), subBudget.plannedAmount()));
+            }
             if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month()).isEmpty()) {
                 impactRepository.save(BudgetImpact.createDebtInstallment(command.accountId(), budget.id(), subBudget.id(), command.debtId(), null, budget.year(), budget.month(), command.installmentAmount()));
             }
@@ -617,8 +593,11 @@ public class BudgetManagementUseCase implements
         lockAccountShared(command.accountId());
         Budget budget = getOrCreateBudgetFor(command.accountId(), command.effectiveDate());
         SubBudget subBudget = subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(command.accountId(), budget.id(), command.debtId())
-                .orElseGet(() -> subBudgetRepository.save(SubBudget.createDebtDerived(command.accountId(), budget.id(), null, command.participantId(), command.debtId(), "Interest: " + command.debtName(), command.expectedInterest())));
-        if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month()).isEmpty()) {
+                .orElseGet(() -> subBudgetRepository.save(SubBudget.createDebtDerived(command.accountId(), budget.id(), command.categoryId(), command.participantId(), command.debtId(), "Interest: " + command.debtName(), command.expectedInterest())));
+        if (subBudget.categoryId() == null ? command.categoryId() != null : !subBudget.categoryId().equals(command.categoryId())) {
+            subBudget = subBudgetRepository.save(subBudget.updateDebtDerived(command.categoryId(), subBudget.name(), command.expectedInterest()));
+        }
+        if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month()).filter(i -> i.status() != com.easyfinance.budgets.domain.model.BudgetImpactStatus.CANCELLED).isEmpty()) {
             impactRepository.save(BudgetImpact.createDebtInstallment(command.accountId(), budget.id(), subBudget.id(), command.debtId(), null, budget.year(), budget.month(), command.expectedInterest()));
         }
     }
@@ -642,7 +621,7 @@ public class BudgetManagementUseCase implements
             impactRepository.save(updated);
             remainingPayment = Money.cop(remainingPayment.amount().subtract(appliedAmount));
         }
-        if (!remainingPayment.isZero()) {
+        if (!remainingPayment.isZero() && !command.tolerateMissingImpact()) {
             throw new BusinessRuleViolationException("BUDGET_IMPACT_UPDATE_FAILED", "Debt payment could not be fully applied to budget impacts.");
         }
         if (command.debtFullySettled()) {
@@ -667,6 +646,24 @@ public class BudgetManagementUseCase implements
             }
             impactRepository.save(impact.revertPayment(Money.cop(reverted)));
             remaining = Money.cop(remaining.amount().subtract(reverted));
+        }
+    }
+
+    @Override
+    @Transactional
+    public void cancelFutureImpactsForDebt(Long accountId, Long debtId, LocalDate effectiveDate) {
+        lockAccountShared(accountId);
+        List<BudgetImpact> impacts = impactRepository.findNonCancelledByAccountIdAndDebtIdOrderByPeriod(accountId, debtId);
+        Set<Long> subBudgetIds = new HashSet<>();
+        for (BudgetImpact impact : impacts) {
+            Budget budget = budgetRepository.findByAccountIdAndId(accountId, impact.budgetId()).orElse(null);
+            if (budget != null && !budget.periodStart().isBefore(effectiveDate)) {
+                impactRepository.save(impact.cancel());
+                subBudgetIds.add(impact.subBudgetId());
+            }
+        }
+        for (SubBudget subBudget : subBudgetRepository.findDebtDerivedActiveByAccountIdAndDebtId(accountId, debtId)) {
+            if (subBudgetIds.contains(subBudget.id())) subBudgetRepository.save(subBudget.deactivateDebtDerived());
         }
     }
 

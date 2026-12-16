@@ -37,7 +37,8 @@ public class DebtPersistenceMapper {
                 entity.getPeriodicInterestRate(),
                 entity.getInterestPeriod() == null ? null : DebtInterestPeriod.valueOf(entity.getInterestPeriod()),
                 entity.getOriginatedOn(),
-                entity.isIncludeInBudget()
+                entity.isIncludeInBudget(),
+                entity.getBudgetCategoryId()
         );
     }
 
@@ -72,5 +73,6 @@ public class DebtPersistenceMapper {
         entity.setInterestPeriod(debt.interestPeriod() == null ? null : debt.interestPeriod().name());
         entity.setOriginatedOn(debt.originatedOn());
         entity.setIncludeInBudget(debt.includeInBudget());
+        entity.setBudgetCategoryId(debt.budgetCategoryId());
     }
 }

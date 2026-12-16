@@ -15,6 +15,8 @@ import com.easyfinance.debts.application.port.in.CreateInstallmentExpenseDebtPor
 import com.easyfinance.debts.application.port.in.CreateManualDebtPort;
 import com.easyfinance.debts.application.port.in.GetDebtPort;
 import com.easyfinance.debts.application.port.in.ListDebtsPort;
+import com.easyfinance.debts.application.port.in.UpdateDebtBudgetPlanPort;
+import com.easyfinance.debts.application.command.UpdateDebtBudgetPlanCommand;
 import com.easyfinance.debts.application.port.out.DebtPaymentRepositoryPort;
 import com.easyfinance.debts.application.port.out.DebtRepositoryPort;
 import com.easyfinance.debts.application.port.out.ExpenseOriginValidationPort;
@@ -36,6 +38,8 @@ import com.easyfinance.debts.application.service.DebtResponseAssembler;
 import com.easyfinance.debts.application.service.InterestOnlyConsistencyGuard;
 import com.easyfinance.debts.domain.model.DebtCapitalMovement;
 import com.easyfinance.debts.domain.model.DebtRepaymentMode;
+import com.easyfinance.catalogs.application.port.in.CatalogValidationPort;
+import com.easyfinance.periods.application.service.PeriodResolutionService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
@@ -52,7 +56,8 @@ public class DebtManagementUseCase implements
         CreateInstallmentExpenseDebtPort,
         ListDebtsPort,
         GetDebtPort,
-        CancelDebtPort {
+        CancelDebtPort,
+        UpdateDebtBudgetPlanPort {
 
     private final CurrentUserProvider currentUserProvider;
     private final AccountAuthorizationService accountAuthorizationService;
@@ -65,6 +70,10 @@ public class DebtManagementUseCase implements
     private final DebtResponseAssembler debtResponseAssembler;
     private final DebtCapitalMovementRecorder capitalMovementRecorder;
     private final InterestOnlyConsistencyGuard consistencyGuard;
+    @Autowired(required = false)
+    private CatalogValidationPort catalogValidationPort;
+    @Autowired(required = false)
+    private PeriodResolutionService periodResolutionService;
     @Autowired(required = false)
     private com.easyfinance.shared.infrastructure.lock.AccountWriteLock accountWriteLock;
     @Autowired(required = false)
@@ -139,15 +148,24 @@ public class DebtManagementUseCase implements
                 command.originatedOn(),
                 command.includeInBudget()
         );
+        if (command.includeInBudget() && command.budgetCategoryId() == null) {
+            throw new BusinessRuleViolationException("DEBT_CATEGORY_REQUIRED", "A budget category is required when debt planning is enabled.");
+        }
+        if (command.budgetCategoryId() != null) {
+            catalogValidationPort.findCategoryForValidation(command.accountId(), command.budgetCategoryId())
+                    .filter(v -> v.status() == com.easyfinance.catalogs.domain.model.CatalogStatus.ACTIVE)
+                    .orElseThrow(() -> new BusinessRuleViolationException("DEBT_CATEGORY_INVALID", "The budget category must belong to the account and be active."));
+            debt = debt.withBudgetPlan(command.includeInBudget(), command.budgetCategoryId());
+        }
         Debt saved = debtRepository.save(debt);
         if (saved.includeInBudget()) {
             if (saved.isInterestOnly()) {
                 budgetDebtImpactPort.createInterestOnlyBudgetPlan(new CreateInterestOnlyBudgetPlanCommand(
-                        saved.accountId(), saved.id(), saved.participantId(), saved.name(), Money.cop(saved.expectedInterest()),
+                        saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.budgetCategoryId(), Money.cop(saved.expectedInterest()),
                         LocalDate.now(BusinessClock.ZONE)));
             }
             budgetDebtImpactPort.createImpactsForManualDebt(new CreateManualDebtBudgetPlanCommand(
-                    saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.installmentCount(),
+                    saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.budgetCategoryId(), saved.installmentCount(),
                     saved.installmentAmount(), saved.startDate()));
         }
         recordAudit("DEBT_CREATED", saved, null, saved, currentUser);
@@ -164,6 +182,15 @@ public class DebtManagementUseCase implements
                 command.startDate(), command.dueDate(), command.notes(), command.periodicInterestRate(),
                 command.interestPeriod(), command.originatedOn(), command.installmentCount(), command.installmentAmount(), command.includeInBudget()
         );
+        if (command.includeInBudget() && command.budgetCategoryId() == null) {
+            throw new BusinessRuleViolationException("DEBT_CATEGORY_REQUIRED", "A budget category is required when debt planning is enabled.");
+        }
+        if (command.budgetCategoryId() != null) {
+            catalogValidationPort.findCategoryForValidation(command.accountId(), command.budgetCategoryId())
+                    .filter(v -> v.status() == com.easyfinance.catalogs.domain.model.CatalogStatus.ACTIVE)
+                    .orElseThrow(() -> new BusinessRuleViolationException("DEBT_CATEGORY_INVALID", "The budget category must belong to the account and be active."));
+            debt = debt.withBudgetPlan(command.includeInBudget(), command.budgetCategoryId());
+        }
         Debt saved = debtRepository.save(debt);
         capitalMovementRecorder.register(
                 currentUser,
@@ -171,6 +198,11 @@ public class DebtManagementUseCase implements
                 BigDecimal.ZERO.setScale(2),
                 saved.totalAmount().amount()
         );
+        if (saved.includeInBudget()) {
+            budgetDebtImpactPort.createInterestOnlyBudgetPlan(new CreateInterestOnlyBudgetPlanCommand(
+                    saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.budgetCategoryId(),
+                    Money.cop(saved.expectedInterest()), LocalDate.now(BusinessClock.ZONE)));
+        }
         return toResponse(saved);
     }
 
@@ -233,6 +265,42 @@ public class DebtManagementUseCase implements
     public DebtResponse getDebt(Long accountId, Long debtId) {
         accountAuthorizationService.requireActiveMember(accountId, currentParticipantId());
         return toResponse(findDebt(accountId, debtId));
+    }
+
+    @Override
+    @Transactional
+    public DebtResponse updateDebtBudgetPlan(UpdateDebtBudgetPlanCommand command) {
+        CurrentUser currentUser = currentUser();
+        accountAuthorizationService.requireActiveMemberForActiveAccount(command.accountId(), currentUser.participantId());
+        Debt debt = debtRepository.findByAccountIdAndIdForUpdate(command.accountId(), command.debtId())
+                .orElseThrow(() -> new NotFoundException("DEBT_NOT_FOUND", "Debt was not found."));
+        if (command.includeInBudget() && command.budgetCategoryId() == null) {
+            throw new BusinessRuleViolationException("DEBT_CATEGORY_REQUIRED", "A budget category is required when debt planning is enabled.");
+        }
+        if (command.budgetCategoryId() != null) {
+            catalogValidationPort.findCategoryForValidation(command.accountId(), command.budgetCategoryId())
+                    .filter(v -> v.status() == com.easyfinance.catalogs.domain.model.CatalogStatus.ACTIVE)
+                    .orElseThrow(() -> new BusinessRuleViolationException("DEBT_CATEGORY_INVALID", "The budget category must belong to the account and be active."));
+        }
+        LocalDate effectiveDate = periodResolutionService == null
+                ? LocalDate.now(BusinessClock.ZONE)
+                : periodResolutionService.operative(command.accountId()).resolveDate(LocalDate.now(BusinessClock.ZONE)).start();
+        Debt updated = debt.withBudgetPlan(command.includeInBudget(), command.budgetCategoryId());
+        Debt saved = debtRepository.save(updated);
+        if (command.includeInBudget()) {
+            if (saved.isInterestOnly()) {
+                budgetDebtImpactPort.createInterestOnlyBudgetPlan(new CreateInterestOnlyBudgetPlanCommand(
+                        saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.budgetCategoryId(),
+                        Money.cop(saved.expectedInterest()), effectiveDate));
+            } else {
+                budgetDebtImpactPort.createImpactsForManualDebt(new CreateManualDebtBudgetPlanCommand(
+                        saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.budgetCategoryId(),
+                        saved.installmentCount(), saved.installmentAmount(), saved.startDate().isBefore(effectiveDate) ? effectiveDate : saved.startDate()));
+            }
+        } else {
+            budgetDebtImpactPort.cancelFutureImpactsForDebt(saved.accountId(), saved.id(), effectiveDate);
+        }
+        return toResponse(saved);
     }
 
     @Override

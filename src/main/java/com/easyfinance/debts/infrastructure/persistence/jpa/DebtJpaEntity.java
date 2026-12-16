@@ -92,6 +92,9 @@ public class DebtJpaEntity extends AuditableJpaEntity {
     @Column(name = "include_in_budget", nullable = false)
     private boolean includeInBudget;
 
+    @Column(name = "budget_category_id")
+    private Long budgetCategoryId;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public Long getAccountId() { return accountId; }
@@ -140,4 +143,6 @@ public class DebtJpaEntity extends AuditableJpaEntity {
     public void setOriginatedOn(LocalDate originatedOn) { this.originatedOn = originatedOn; }
     public boolean isIncludeInBudget() { return includeInBudget; }
     public void setIncludeInBudget(boolean includeInBudget) { this.includeInBudget = includeInBudget; }
+    public Long getBudgetCategoryId() { return budgetCategoryId; }
+    public void setBudgetCategoryId(Long budgetCategoryId) { this.budgetCategoryId = budgetCategoryId; }
 }

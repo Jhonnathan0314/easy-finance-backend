@@ -33,6 +33,7 @@ public final class Debt {
     private final DebtInterestPeriod interestPeriod;
     private final LocalDate originatedOn;
     private final boolean includeInBudget;
+    private final Long budgetCategoryId;
 
     private Debt(
             Long id,
@@ -59,6 +60,18 @@ public final class Debt {
             LocalDate originatedOn,
             boolean includeInBudget
     ) {
+        this(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount,
+                remainingBalance, installmentCount, installmentAmount, startDate, endDate, state, notes, createdAt, updatedAt,
+                repaymentMode, periodicInterestRate, interestPeriod, originatedOn, includeInBudget, null);
+    }
+
+    private Debt(
+            Long id, Long accountId, Long participantId, Long originExpenseId, DebtSourceType sourceType, String name,
+            String description, Money totalAmount, Money scheduledTotalAmount, Money remainingBalance, Integer installmentCount,
+            Money installmentAmount, LocalDate startDate, LocalDate endDate, DebtState state, String notes, Instant createdAt,
+            Instant updatedAt, DebtRepaymentMode repaymentMode, BigDecimal periodicInterestRate, DebtInterestPeriod interestPeriod,
+            LocalDate originatedOn, boolean includeInBudget, Long budgetCategoryId
+    ) {
         this.id = id;
         this.accountId = requireId(accountId, "DEBT_ACCOUNT_REQUIRED", "Account id is required.");
         this.participantId = requireId(participantId, "DEBT_PARTICIPANT_REQUIRED", "Participant id is required.");
@@ -80,6 +93,7 @@ public final class Debt {
         this.updatedAt = updatedAt;
         this.originatedOn = originatedOn;
         this.includeInBudget = includeInBudget;
+        this.budgetCategoryId = budgetCategoryId;
         this.periodicInterestRate = normalizeRate(periodicInterestRate, this.repaymentMode);
         this.interestPeriod = resolveInterestPeriod(interestPeriod, this.repaymentMode);
         validateSourceConsistency();
@@ -169,6 +183,20 @@ public final class Debt {
         return new Debt(null, accountId, participantId, null, DebtSourceType.MANUAL, name, description, totalAmount, scheduledTotal, initialRemainingBalance, installmentCount, installmentAmount, startDate, endDate, DebtState.ACTIVE, notes, null, null, DebtRepaymentMode.STANDARD, periodicInterestRate, null, originatedOn, includeInBudget);
     }
 
+    public static Debt createManual(
+            Long accountId, Long participantId, String name, String description, Money totalAmount,
+            Integer installmentCount, Money installmentAmount, LocalDate startDate, LocalDate dueDate,
+            String notes, Money initialRemainingBalance, BigDecimal periodicInterestRate,
+            DebtInterestPeriod interestPeriod, LocalDate originatedOn, boolean includeInBudget, Long budgetCategoryId
+    ) {
+        Debt base = createManual(accountId, participantId, name, description, totalAmount, installmentCount, installmentAmount,
+                startDate, dueDate, notes, initialRemainingBalance, periodicInterestRate, interestPeriod, originatedOn, includeInBudget);
+        return new Debt(base.id, base.accountId, base.participantId, base.originExpenseId, base.sourceType, base.name, base.description,
+                base.totalAmount, base.scheduledTotalAmount, base.remainingBalance, base.installmentCount, base.installmentAmount,
+                base.startDate, base.endDate, base.state, base.notes, base.createdAt, base.updatedAt, base.repaymentMode,
+                base.periodicInterestRate, base.interestPeriod, base.originatedOn, base.includeInBudget, budgetCategoryId);
+    }
+
     public static Debt createFromInstallmentExpense(
             Long accountId,
             Long participantId,
@@ -247,9 +275,22 @@ public final class Debt {
         return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount, remainingBalance, installmentCount, installmentAmount, startDate, endDate, state, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn, includeInBudget);
     }
 
+    public static Debt restore(
+            Long id, Long accountId, Long participantId, Long originExpenseId, DebtSourceType sourceType,
+            String name, String description, Money totalAmount, Money scheduledTotalAmount, Money remainingBalance,
+            Integer installmentCount, Money installmentAmount, LocalDate startDate, LocalDate endDate, DebtState state,
+            String notes, Instant createdAt, Instant updatedAt, DebtRepaymentMode repaymentMode,
+            BigDecimal periodicInterestRate, DebtInterestPeriod interestPeriod, LocalDate originatedOn,
+            boolean includeInBudget, Long budgetCategoryId
+    ) {
+        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount,
+                remainingBalance, installmentCount, installmentAmount, startDate, endDate, state, notes, createdAt, updatedAt,
+                repaymentMode, periodicInterestRate, interestPeriod, originatedOn, includeInBudget, budgetCategoryId);
+    }
+
     public Debt cancel() {
         ensureActive();
-        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount, remainingBalance, installmentCount, installmentAmount, startDate, endDate, DebtState.CANCELLED, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn);
+        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount, remainingBalance, installmentCount, installmentAmount, startDate, endDate, DebtState.CANCELLED, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn, includeInBudget, budgetCategoryId);
     }
 
     public Debt applyPayment(Money paymentAmount) {
@@ -261,7 +302,7 @@ public final class Debt {
         BigDecimal newRemainingAmount = remainingBalance.amount().subtract(resolvedPaymentAmount.amount());
         Money newRemainingBalance = Money.cop(newRemainingAmount);
         DebtState newState = newRemainingAmount.signum() == 0 ? DebtState.PAID : DebtState.ACTIVE;
-        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount, newRemainingBalance, installmentCount, installmentAmount, startDate, endDate, newState, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn);
+        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount, newRemainingBalance, installmentCount, installmentAmount, startDate, endDate, newState, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn, includeInBudget, budgetCategoryId);
     }
 
     public Debt revertPayment(Money paymentAmount) {
@@ -273,7 +314,7 @@ public final class Debt {
         if (newRemainingAmount.compareTo(totalAmount.amount()) > 0) {
             throw new BusinessRuleViolationException("DEBT_PAYMENT_REVERT_EXCEEDS_TOTAL", "Reverting the payment would exceed the debt total amount.");
         }
-        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount, Money.cop(newRemainingAmount), installmentCount, installmentAmount, startDate, endDate, DebtState.ACTIVE, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn);
+        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount, scheduledTotalAmount, Money.cop(newRemainingAmount), installmentCount, installmentAmount, startDate, endDate, DebtState.ACTIVE, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn, includeInBudget, budgetCategoryId);
     }
 
     /**
@@ -345,7 +386,7 @@ public final class Debt {
         ensurePayable();
         Money resolved = requirePositiveAmount(amount, "CAPITAL_MOVEMENT_AMOUNT_INVALID", "Capital movement amount must be greater than zero in COP.");
         Money newTotal = totalAmount.plus(resolved);
-        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, newTotal, newTotal, remainingBalance.plus(resolved), installmentCount, installmentAmount, startDate, endDate, state, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn);
+        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, newTotal, newTotal, remainingBalance.plus(resolved), installmentCount, installmentAmount, startDate, endDate, state, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn, includeInBudget, budgetCategoryId);
     }
 
     /** Cancels a disbursement: allowed only while the pending capital still covers it (total - amount >= amortized capital). */
@@ -359,7 +400,7 @@ public final class Debt {
         Money newTotal = totalAmount.minus(resolved);
         Money newRemaining = remainingBalance.minus(resolved);
         DebtState newState = newRemaining.isZero() ? DebtState.PAID : state;
-        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, newTotal, newTotal, newRemaining, installmentCount, installmentAmount, startDate, endDate, newState, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn);
+        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, newTotal, newTotal, newRemaining, installmentCount, installmentAmount, startDate, endDate, newState, notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn, includeInBudget, budgetCategoryId);
     }
 
     public void ensureInterestOnly() {
@@ -418,6 +459,13 @@ public final class Debt {
     public DebtInterestPeriod interestPeriod() { return interestPeriod; }
     public LocalDate originatedOn() { return originatedOn; }
     public boolean includeInBudget() { return includeInBudget; }
+    public Long budgetCategoryId() { return budgetCategoryId; }
+
+    public Debt withBudgetPlan(boolean include, Long categoryId) {
+        return new Debt(id, accountId, participantId, originExpenseId, sourceType, name, description, totalAmount,
+                scheduledTotalAmount, remainingBalance, installmentCount, installmentAmount, startDate, endDate, state,
+                notes, createdAt, updatedAt, repaymentMode, periodicInterestRate, interestPeriod, originatedOn, include, categoryId);
+    }
 
     private void validateSourceConsistency() {
         if (sourceType == DebtSourceType.MANUAL && originExpenseId != null) {

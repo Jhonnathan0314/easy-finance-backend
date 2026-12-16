@@ -4,6 +4,8 @@ import com.easyfinance.debts.application.port.in.CancelDebtPort;
 import com.easyfinance.debts.application.port.in.CreateManualDebtPort;
 import com.easyfinance.debts.application.port.in.GetDebtPort;
 import com.easyfinance.debts.application.port.in.ListDebtsPort;
+import com.easyfinance.debts.application.port.in.UpdateDebtBudgetPlanPort;
+import com.easyfinance.debts.application.command.UpdateDebtBudgetPlanCommand;
 import com.easyfinance.debts.application.query.ListDebtsQuery;
 import com.easyfinance.debts.domain.model.DebtSourceType;
 import com.easyfinance.debts.domain.model.DebtState;
@@ -12,6 +14,7 @@ import com.easyfinance.debts.entrypoint.rest.dto.DebtResponseDto;
 import com.easyfinance.debts.entrypoint.rest.dto.DebtSourceTypeDto;
 import com.easyfinance.debts.entrypoint.rest.dto.DebtStateDto;
 import com.easyfinance.debts.entrypoint.rest.dto.PageResponseDto;
+import com.easyfinance.debts.entrypoint.rest.dto.UpdateDebtBudgetPlanRequest;
 import com.easyfinance.debts.entrypoint.rest.mapper.DebtRestMapper;
 import com.easyfinance.shared.application.PageQuery;
 import jakarta.validation.Valid;
@@ -25,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.LocalDate;
 
@@ -36,6 +40,8 @@ public class DebtsController {
     private final ListDebtsPort listDebtsPort;
     private final GetDebtPort getDebtPort;
     private final CancelDebtPort cancelDebtPort;
+    @Autowired(required = false)
+    private UpdateDebtBudgetPlanPort updateDebtBudgetPlanPort;
 
     public DebtsController(
             CreateManualDebtPort createManualDebtPort,
@@ -89,5 +95,11 @@ public class DebtsController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void cancel(@PathVariable Long accountId, @PathVariable Long debtId) {
         cancelDebtPort.cancelDebt(accountId, debtId);
+    }
+
+    @PatchMapping("/{debtId}/budget-plan")
+    public DebtResponseDto updateBudgetPlan(@PathVariable Long accountId, @PathVariable Long debtId, @RequestBody UpdateDebtBudgetPlanRequest request) {
+        return DebtRestMapper.toDto(updateDebtBudgetPlanPort.updateDebtBudgetPlan(
+                new UpdateDebtBudgetPlanCommand(accountId, debtId, request.includeInBudget(), request.budgetCategoryId())));
     }
 }
