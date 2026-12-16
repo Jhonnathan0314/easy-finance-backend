@@ -29,6 +29,7 @@ import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
 import com.easyfinance.shared.domain.NotFoundException;
 import com.easyfinance.shared.domain.UnauthorizedOperationException;
+import com.easyfinance.budgets.application.port.in.BudgetDebtImpactPort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -57,6 +58,8 @@ public class DebtCapitalMovementUseCase implements RegisterCapitalMovementPort, 
     private final BusinessClock clock;
     private final FinancialAccountOwnershipPort ownership;
     private final CashReferenceGuardPort referenceGuard;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private BudgetDebtImpactPort budgetDebtImpactPort;
 
     public DebtCapitalMovementUseCase(
             CurrentUserProvider currentUserProvider,
@@ -118,6 +121,10 @@ public class DebtCapitalMovementUseCase implements RegisterCapitalMovementPort, 
         Debt updated = debt.increaseCapital(movement.amount());
         Debt savedDebt = debtRepository.save(updated);
         DebtCapitalMovement saved = recorder.register(user, movement, debt.totalAmount().amount(), savedDebt.totalAmount().amount());
+        if (savedDebt.includeInBudget() && budgetDebtImpactPort != null) {
+            budgetDebtImpactPort.refreshInterestOnlyBudgetPlan(savedDebt.accountId(), savedDebt.id(),
+                    com.easyfinance.shared.domain.Money.cop(savedDebt.expectedInterest()));
+        }
         return new RegisterCapitalMovementResponse(DebtCapitalMovementRecorder.toResponse(saved), debtResponseAssembler.toResponse(savedDebt));
     }
 
@@ -145,6 +152,10 @@ public class DebtCapitalMovementUseCase implements RegisterCapitalMovementPort, 
         Debt savedDebt = debtRepository.save(debt.decreaseCapital(movement.amount()));
         BigDecimal before = debt.totalAmount().amount();
         recorder.cancel(user, cancelled, before, savedDebt.totalAmount().amount());
+        if (savedDebt.includeInBudget() && budgetDebtImpactPort != null) {
+            budgetDebtImpactPort.refreshInterestOnlyBudgetPlan(savedDebt.accountId(), savedDebt.id(),
+                    com.easyfinance.shared.domain.Money.cop(savedDebt.expectedInterest()));
+        }
     }
 
     /**

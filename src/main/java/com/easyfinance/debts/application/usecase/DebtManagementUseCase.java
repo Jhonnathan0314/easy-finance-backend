@@ -202,6 +202,7 @@ public class DebtManagementUseCase implements
             budgetDebtImpactPort.createInterestOnlyBudgetPlan(new CreateInterestOnlyBudgetPlanCommand(
                     saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.budgetCategoryId(),
                     Money.cop(saved.expectedInterest()), LocalDate.now(BusinessClock.ZONE)));
+            budgetDebtImpactPort.materializeInterestOnlyForDebt(saved.accountId(), saved.id());
         }
         return toResponse(saved);
     }
@@ -292,6 +293,7 @@ public class DebtManagementUseCase implements
                 budgetDebtImpactPort.createInterestOnlyBudgetPlan(new CreateInterestOnlyBudgetPlanCommand(
                         saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.budgetCategoryId(),
                         Money.cop(saved.expectedInterest()), effectiveDate));
+                budgetDebtImpactPort.materializeInterestOnlyForDebt(saved.accountId(), saved.id());
             } else {
                 budgetDebtImpactPort.createImpactsForManualDebt(new CreateManualDebtBudgetPlanCommand(
                         saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.budgetCategoryId(),

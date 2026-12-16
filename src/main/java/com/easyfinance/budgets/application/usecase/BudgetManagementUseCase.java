@@ -593,8 +593,12 @@ public class BudgetManagementUseCase implements
             if (subBudget.categoryId() == null ? command.categoryId() != null : !subBudget.categoryId().equals(command.categoryId())) {
                 subBudget = subBudgetRepository.save(subBudget.updateDebtDerived(command.categoryId(), subBudget.name(), subBudget.plannedAmount()));
             }
-            if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month())
-                    .filter(i -> i.status() != com.easyfinance.budgets.domain.model.BudgetImpactStatus.CANCELLED).isEmpty()) {
+            var existingImpact = impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month());
+            if (existingImpact.isPresent()) {
+                if (existingImpact.get().status() == com.easyfinance.budgets.domain.model.BudgetImpactStatus.CANCELLED) {
+                    impactRepository.save(existingImpact.get().activate().updateExpectedAmount(command.installmentAmount()));
+                }
+            } else {
                 impactRepository.save(BudgetImpact.createDebtInstallment(command.accountId(), budget.id(), subBudget.id(), command.debtId(), null, budget.year(), budget.month(), command.installmentAmount()));
             }
         }
@@ -613,7 +617,14 @@ public class BudgetManagementUseCase implements
         if (subBudget.categoryId() == null ? command.categoryId() != null : !subBudget.categoryId().equals(command.categoryId())) {
             subBudget = subBudgetRepository.save(subBudget.updateDebtDerived(command.categoryId(), subBudget.name(), command.expectedInterest()));
         }
-        if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month()).filter(i -> i.status() != com.easyfinance.budgets.domain.model.BudgetImpactStatus.CANCELLED).isEmpty()) {
+        var existingImpact = impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month());
+        if (existingImpact.isPresent()) {
+            if (existingImpact.get().status() == com.easyfinance.budgets.domain.model.BudgetImpactStatus.CANCELLED) {
+                impactRepository.save(existingImpact.get().activate().updateExpectedAmount(command.expectedInterest()));
+            } else {
+                impactRepository.save(existingImpact.get().updateExpectedAmount(command.expectedInterest()));
+            }
+        } else {
             impactRepository.save(BudgetImpact.createDebtInstallment(command.accountId(), budget.id(), subBudget.id(), command.debtId(), null, budget.year(), budget.month(), command.expectedInterest()));
         }
     }
@@ -697,6 +708,43 @@ public class BudgetManagementUseCase implements
             }
         }
     }
+
+    @Override
+    @Transactional
+    public void refreshInterestOnlyBudgetPlan(Long accountId, Long debtId, Money expectedInterest) {
+        if (expectedInterest == null || expectedInterest.amount().signum() <= 0) return;
+        lockAccountShared(accountId);
+        LocalDate cycleStart = periodResolution.operative(accountId)
+                .resolveDate(LocalDate.now(com.easyfinance.shared.application.BusinessClock.ZONE)).start();
+        for (BudgetImpact impact : impactRepository.findNonCancelledByAccountIdAndDebtIdOrderByPeriod(accountId, debtId)) {
+            Budget budget = budgetRepository.findByAccountIdAndId(accountId, impact.budgetId()).orElse(null);
+            if (budget == null || budget.periodStart().isBefore(cycleStart)) continue;
+            impactRepository.save(impact.updateExpectedAmount(expectedInterest));
+            subBudgetRepository.findByAccountIdAndBudgetIdAndId(accountId, impact.budgetId(), impact.subBudgetId())
+                    .filter(subBudget -> subBudget.sourceType() == SubBudgetSourceType.DEBT_DERIVED
+                            && subBudget.status() == SubBudgetStatus.ACTIVE)
+                    .ifPresent(subBudget -> subBudgetRepository.save(
+                            subBudget.updateDebtDerived(subBudget.categoryId(), subBudget.name(), expectedInterest)));
+        }
+    }
+
+    @Override
+    @Transactional
+    public void materializeInterestOnlyForDebt(Long accountId, Long debtId) {
+        if (debtRepository == null) return;
+        var debt = debtRepository.findByAccountIdAndId(accountId, debtId).orElse(null);
+        if (debt == null || !debt.isInterestOnly() || !debt.includeInBudget()) return;
+        LocalDate cycleStart = periodResolution.operative(accountId)
+                .resolveDate(LocalDate.now(com.easyfinance.shared.application.BusinessClock.ZONE)).start();
+        YearMonth label = YearMonth.from(cycleStart);
+        for (Budget budget : budgetRepository.findFromLabel(accountId, label.getYear(), label.getMonthValue())) {
+            if (budget.periodStart().isBefore(cycleStart) || budget.periodEnd().isBefore(cycleStart)) continue;
+            createInterestOnlyBudgetPlan(new CreateInterestOnlyBudgetPlanCommand(
+                    debt.accountId(), debt.id(), debt.participantId(), debt.name(), debt.budgetCategoryId(),
+                    Money.cop(debt.expectedInterest()), budget.periodStart()));
+        }
+    }
+
 
     private void materializeInterestOnlyForBudget(Long accountId, Budget budget) {
         materializeInterestOnlyForBudget(accountId, budget.year(), budget.month());

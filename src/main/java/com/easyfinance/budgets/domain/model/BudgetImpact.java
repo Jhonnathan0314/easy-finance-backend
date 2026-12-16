@@ -64,11 +64,31 @@ public final class BudgetImpact {
         return new BudgetImpact(id, accountId, budgetId, subBudgetId, debtId, expenseId, periodYear, periodMonth, expectedAmount, newPaidAmount, null, sourceType, createdAt, updatedAt);
     }
 
+    /**
+     * Refreshes the planned amount without changing execution already recorded.
+     * A paid amount is never discarded; when it is greater than the new plan the
+     * snapshot is kept at the paid amount so the domain invariant remains valid.
+     */
+    public BudgetImpact updateExpectedAmount(Money amount) {
+        Money refreshed = requirePositive(amount);
+        if (refreshed.amount().compareTo(paidAmount.amount()) < 0) {
+            refreshed = Money.cop(paidAmount.amount());
+        }
+        return new BudgetImpact(id, accountId, budgetId, subBudgetId, debtId, expenseId,
+                periodYear, periodMonth, refreshed, paidAmount, null, sourceType, createdAt, updatedAt);
+    }
+
     public BudgetImpact cancel() {
         if (status == BudgetImpactStatus.CANCELLED) {
             return this;
         }
         return new BudgetImpact(id, accountId, budgetId, subBudgetId, debtId, expenseId, periodYear, periodMonth, expectedAmount, paidAmount, BudgetImpactStatus.CANCELLED, sourceType, createdAt, updatedAt);
+    }
+
+    public BudgetImpact activate() {
+        if (status != BudgetImpactStatus.CANCELLED) return this;
+        return new BudgetImpact(id, accountId, budgetId, subBudgetId, debtId, expenseId,
+                periodYear, periodMonth, expectedAmount, paidAmount, null, sourceType, createdAt, updatedAt);
     }
 
     public Money unpaidAmount() {

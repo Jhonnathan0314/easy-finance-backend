@@ -25,6 +25,10 @@ public interface BudgetDebtImpactPort {
 
     default void materializeInterestOnlyForBudget(Long accountId, Integer year, Integer month) { }
 
+    default void materializeInterestOnlyForDebt(Long accountId, Long debtId) { }
+
+    default void refreshInterestOnlyBudgetPlan(Long accountId, Long debtId, Money expectedInterest) { }
+
     void cancelActiveImpactsForDebt(Long accountId, Long debtId);
 
     /** True when the debt has (or had) budget impacts in any status. EF-03 does not reconcile such debts. */

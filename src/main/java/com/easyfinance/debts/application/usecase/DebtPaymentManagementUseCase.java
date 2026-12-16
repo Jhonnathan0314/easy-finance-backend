@@ -173,6 +173,10 @@ public class DebtPaymentManagementUseCase implements
                     savedDebt.isInterestOnly()
             ));
         }
+        if (savedDebt.isInterestOnly() && savedDebt.includeInBudget()) {
+            budgetDebtImpactPort.refreshInterestOnlyBudgetPlan(savedDebt.accountId(), savedDebt.id(),
+                    com.easyfinance.shared.domain.Money.cop(savedDebt.expectedInterest()));
+        }
         Long createdExpenseId = null;
         if (command.shouldCreateExpense()) {
             validateAssociatedExpenseRequest(command);

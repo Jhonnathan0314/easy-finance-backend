@@ -144,6 +144,10 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
                     savedDebt.isInterestOnly()
             ));
         }
+        if (savedDebt.isInterestOnly() && savedDebt.includeInBudget()) {
+            budgetDebtImpactPort.refreshInterestOnlyBudgetPlan(savedDebt.accountId(), savedDebt.id(),
+                    com.easyfinance.shared.domain.Money.cop(savedDebt.expectedInterest()));
+        }
         if (audit != null) audit.record(new AuditEvent("DEBT_PAYMENT_UPDATED", "DEBT_PAYMENT", savedPayment.id(), savedPayment.accountId(),
                 currentUser().userId(), currentUser().participantId(), Map.of(), paymentSnapshot(payment), paymentSnapshot(savedPayment)));
         complete(claim, ResourceType.DEBT_PAYMENT, savedPayment.id());
@@ -188,6 +192,10 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
                             savedDebt.installmentCount(), savedDebt.installmentAmount(), savedDebt.startDate(), payment.paymentDate()));
                 }
             }
+        }
+        if (savedDebt.isInterestOnly() && savedDebt.includeInBudget()) {
+            budgetDebtImpactPort.refreshInterestOnlyBudgetPlan(savedDebt.accountId(), savedDebt.id(),
+                    com.easyfinance.shared.domain.Money.cop(savedDebt.expectedInterest()));
         }
         debtPaymentExpenseSyncPort.cancelExpenseForDebtPayment(accountId, paymentId);
         if (audit != null) audit.record(new AuditEvent("DEBT_PAYMENT_CANCELLED", "DEBT_PAYMENT", paymentId, accountId,
