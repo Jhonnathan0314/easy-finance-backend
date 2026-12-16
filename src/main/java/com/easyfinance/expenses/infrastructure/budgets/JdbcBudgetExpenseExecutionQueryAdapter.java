@@ -52,14 +52,28 @@ public class JdbcBudgetExpenseExecutionQueryAdapter implements BudgetExpenseExec
     public Map<Long, BigDecimal> sumManualExecutionByCategoryScope(Long accountId, LocalDate from, LocalDate to, List<BudgetExpenseExecutionQueryPort.CategoryScopeKey> keys) {
         if (keys == null || keys.isEmpty()) return Map.of();
         Map<Long, BigDecimal> result = new java.util.HashMap<>();
-        for (BudgetExpenseExecutionQueryPort.CategoryScopeKey key : keys) {
+        keys.forEach(key -> result.putIfAbsent(key.categoryId(), BigDecimal.ZERO));
+        StringBuilder branches = new StringBuilder();
+        MapSqlParameterSource params = commonExecutionParams(accountId, from, to);
+        for (int i = 0; i < keys.size(); i++) {
+            BudgetExpenseExecutionQueryPort.CategoryScopeKey key = keys.get(i);
+            if (i > 0) branches.append(" UNION ALL ");
+            String categoryParam = "categoryId" + i;
+            String resultParam = "resultCategoryId" + i;
             String predicate = key.scope() == CategoryBudgetScope.DESCENDANTS
-                    ? "(e.category_id = :categoryId OR EXISTS (SELECT 1 FROM categories child WHERE child.account_id = e.account_id AND child.parent_category_id = :categoryId AND child.id = e.category_id))"
-                    : "e.category_id = :categoryId";
-            String sql = ("SELECT COALESCE(SUM(e.amount),0) FROM expenses e WHERE e.account_id=:accountId AND e.expense_date BETWEEN :from AND :to AND e.status='ACTIVE' AND e.expense_type='SIMPLE' AND e.source_type IN ('MANUAL','IMPORT') AND " + predicate);
-            BigDecimal amount = jdbcTemplate.queryForObject(sql, new MapSqlParameterSource().addValue("accountId", accountId).addValue("from", from).addValue("to", to).addValue("categoryId", key.categoryId()), BigDecimal.class);
-            result.put(key.categoryId(), amount == null ? BigDecimal.ZERO : amount);
+                    ? "(e.category_id = :" + categoryParam + " OR EXISTS (SELECT 1 FROM categories child WHERE child.account_id = e.account_id AND child.parent_category_id = :" + categoryParam + " AND child.id = e.category_id))"
+                    : "e.category_id = :" + categoryParam;
+            branches.append("SELECT DISTINCT e.id AS expense_id, e.amount, :").append(resultParam)
+                    .append(" AS result_category_id FROM expenses e WHERE ")
+                    .append(commonExpensePredicate()).append(" AND ").append(predicate);
+            params.addValue(categoryParam, key.categoryId()).addValue(resultParam, key.categoryId());
         }
+        String sql = "SELECT result_category_id, COALESCE(SUM(amount),0) AS amount FROM (SELECT DISTINCT expense_id, amount, result_category_id FROM ("
+                + branches + ") matched) deduplicated GROUP BY result_category_id";
+        jdbcTemplate.query(sql, params, (rs, rowNum) -> {
+            result.put(rs.getLong("result_category_id"), rs.getBigDecimal("amount"));
+            return null;
+        });
         return result;
     }
 
@@ -107,14 +121,43 @@ public class JdbcBudgetExpenseExecutionQueryAdapter implements BudgetExpenseExec
     public Map<BudgetExpenseExecutionQueryPort.CategoryParticipantKey, BigDecimal> sumManualExecutionByCategoryParticipantScope(Long accountId, java.time.LocalDate from, java.time.LocalDate to, List<BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey> keys) {
         if (keys == null || keys.isEmpty()) return Map.of();
         Map<BudgetExpenseExecutionQueryPort.CategoryParticipantKey, BigDecimal> result = new java.util.HashMap<>();
-        for (BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey key : keys) {
+        keys.forEach(key -> result.putIfAbsent(new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(key.categoryId(), key.participantId()), BigDecimal.ZERO));
+        StringBuilder branches = new StringBuilder();
+        MapSqlParameterSource params = commonExecutionParams(accountId, from, to);
+        for (int i = 0; i < keys.size(); i++) {
+            BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey key = keys.get(i);
+            if (i > 0) branches.append(" UNION ALL ");
+            String categoryParam = "categoryId" + i;
+            String participantParam = "participantId" + i;
+            String resultCategoryParam = "resultCategoryId" + i;
+            String resultParticipantParam = "resultParticipantId" + i;
             String predicate = key.scope() == CategoryBudgetScope.DESCENDANTS
-                    ? "(e.category_id = :categoryId OR EXISTS (SELECT 1 FROM categories child WHERE child.account_id=e.account_id AND child.parent_category_id=:categoryId AND child.id=e.category_id))"
-                    : "e.category_id=:categoryId";
-            String sql = "SELECT COALESCE(SUM(e.amount),0) FROM expenses e WHERE e.account_id=:accountId AND e.expense_date BETWEEN :from AND :to AND e.status='ACTIVE' AND e.expense_type='SIMPLE' AND e.source_type IN ('MANUAL','IMPORT') AND e.participant_id=:participantId AND " + predicate;
-            BigDecimal amount = jdbcTemplate.queryForObject(sql, new MapSqlParameterSource().addValue("accountId", accountId).addValue("from", from).addValue("to", to).addValue("participantId", key.participantId()).addValue("categoryId", key.categoryId()), BigDecimal.class);
-            result.put(new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(key.categoryId(), key.participantId()), amount == null ? BigDecimal.ZERO : amount);
+                    ? "(e.category_id = :" + categoryParam + " OR EXISTS (SELECT 1 FROM categories child WHERE child.account_id=e.account_id AND child.parent_category_id=:" + categoryParam + " AND child.id=e.category_id))"
+                    : "e.category_id=:" + categoryParam;
+            branches.append("SELECT DISTINCT e.id AS expense_id, e.amount, :").append(resultCategoryParam)
+                    .append(" AS result_category_id, :").append(resultParticipantParam)
+                    .append(" AS result_participant_id FROM expenses e WHERE ")
+                    .append(commonExpensePredicate()).append(" AND e.participant_id=:").append(participantParam).append(" AND ").append(predicate);
+            params.addValue(categoryParam, key.categoryId()).addValue(participantParam, key.participantId())
+                    .addValue(resultCategoryParam, key.categoryId()).addValue(resultParticipantParam, key.participantId());
         }
+        String sql = "SELECT result_category_id, result_participant_id, COALESCE(SUM(amount),0) AS amount FROM (SELECT DISTINCT expense_id, amount, result_category_id, result_participant_id FROM ("
+                + branches + ") matched) deduplicated GROUP BY result_category_id, result_participant_id";
+        jdbcTemplate.query(sql, params, (rs, rowNum) -> {
+            result.put(new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(rs.getLong("result_category_id"), rs.getLong("result_participant_id")), rs.getBigDecimal("amount"));
+            return null;
+        });
         return result;
+    }
+
+    private MapSqlParameterSource commonExecutionParams(Long accountId, LocalDate from, LocalDate to) {
+        return new MapSqlParameterSource()
+                .addValue("accountId", accountId)
+                .addValue("from", from)
+                .addValue("to", to);
+    }
+
+    private String commonExpensePredicate() {
+        return "e.account_id=:accountId AND e.expense_date BETWEEN :from AND :to AND e.status='ACTIVE' AND e.expense_type='SIMPLE' AND e.source_type IN ('MANUAL','IMPORT')";
     }
 }
