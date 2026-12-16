@@ -2,8 +2,6 @@ package com.easyfinance.cards.application.service;
 
 import com.easyfinance.cards.application.response.SimpleCardViews.CardView;
 import com.easyfinance.cards.application.usecase.SimpleCardQueryUseCase;
-import com.easyfinance.cards.application.usecase.CardQueryUseCase;
-import com.easyfinance.cards.application.response.CardViews.ObligationView;
 import com.easyfinance.shared.application.CardObligationsPort;
 import org.springframework.stereotype.Component;
 
@@ -20,11 +18,9 @@ import java.util.Objects;
 public class CardObligationsAdapter implements CardObligationsPort {
 
     private final SimpleCardQueryUseCase queries;
-    private final CardQueryUseCase billingQueries;
 
-    public CardObligationsAdapter(SimpleCardQueryUseCase queries, CardQueryUseCase billingQueries) {
+    public CardObligationsAdapter(SimpleCardQueryUseCase queries) {
         this.queries = queries;
-        this.billingQueries = billingQueries;
     }
 
     @Override
@@ -39,24 +35,21 @@ public class CardObligationsAdapter implements CardObligationsPort {
         boolean allKnown = false;
         LocalDate first = null;
         BigDecimal total = BigDecimal.ZERO;
-        List<ObligationView> billed = billingQueries.obligations(accountId, asOf, asOf, asOf.plusDays(30)).obligations();
-        for (ObligationView o : billed) {
+        for (CardView o : view) {
             if (ownerParticipantId != null) {
                 if (!Objects.equals(owners.get(o.financialAccountId()), ownerParticipantId)) {
                     continue;
                 }
             }
-            if (o.pending() == null || o.pending().signum() <= 0) {
+            if (o.financialAccountId() == null || o.nextPayment() == null || o.nextPayment().signum() <= 0) {
                 continue;
             }
-            total = total.add(o.pending());
-            due.merge(o.financialAccountId(), o.pending(), BigDecimal::add);
-            if (o.due().date() != null && (first == null || o.due().date().isBefore(first))) {
-                first = o.due().date();
+            total = total.add(o.nextPayment());
+            due.merge(o.financialAccountId(), o.nextPayment(), BigDecimal::add);
+            if (o.nextPaymentDate() != null && (first == null || o.nextPaymentDate().isBefore(first))) {
+                first = o.nextPaymentDate();
             }
         }
-        // Cards without a financial-account link have no billing model to query; retain their
-        // operational obligations without imputing them to a bank account.
         for (CardView o : view) {
             if (o.financialAccountId() != null || o.nextPayment() == null || o.nextPayment().signum() <= 0) continue;
             if (ownerParticipantId != null && !Objects.equals(o.ownerParticipantId(), ownerParticipantId)) continue;
