@@ -628,6 +628,45 @@ class BudgetManagementUseCaseTest {
     }
 
     @Test
+    void reactivatingManualDebtKeepsOriginalScheduleAndOnlyCreatesRemainingImpacts() {
+        when(budgetRepository.getOrCreate(any(Budget.class))).thenAnswer(invocation -> persistedBudget(invocation.getArgument(0), 500L));
+        when(subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(any(), any(), any())).thenReturn(Optional.empty());
+        when(subBudgetRepository.save(any(SubBudget.class))).thenAnswer(invocation -> persistedSubBudget(invocation.getArgument(0), 600L));
+        when(impactRepository.findByAccountIdAndDebtIdAndPeriod(any(), any(), any(), any())).thenReturn(Optional.empty());
+        when(impactRepository.save(any(BudgetImpact.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        useCase.createImpactsForManualDebt(new CreateManualDebtBudgetPlanCommand(
+                1L, 77L, 10L, "Hipoteca", null, 6, Money.cop(new BigDecimal("1000")),
+                LocalDate.of(2026, 10, 15), LocalDate.of(2026, 12, 15)));
+
+        verify(impactRepository, times(4)).save(any(BudgetImpact.class));
+        verify(impactRepository).findByAccountIdAndDebtIdAndPeriod(1L, 77L, 2026, 12);
+        verify(impactRepository).findByAccountIdAndDebtIdAndPeriod(1L, 77L, 2027, 1);
+    }
+
+    @Test
+    void reactivationReusesInactiveDerivedSubBudgetAndDoesNotDuplicateIt() {
+        Budget budget = persistedBudget(Budget.create(1L, 2026, 12, "December"), 500L);
+        SubBudget inactive = SubBudget.restore(600L, 1L, 500L, 7L, 10L, 77L, "Debt: Hipoteca",
+                Money.cop(new BigDecimal("1000")), Money.zeroCop(), SubBudgetStatus.INACTIVE,
+                SubBudgetSourceType.DEBT_DERIVED, Instant.now(), Instant.now());
+        when(budgetRepository.getOrCreate(any(Budget.class))).thenReturn(budget);
+        when(subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(1L, 500L, 77L)).thenReturn(Optional.of(inactive));
+        when(subBudgetRepository.save(any(SubBudget.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(impactRepository.findByAccountIdAndDebtIdAndPeriod(1L, 77L, 2026, 12)).thenReturn(Optional.of(
+                BudgetImpact.restore(700L, 1L, 500L, 600L, 77L, null, 2026, 12, Money.cop(new BigDecimal("1000")), Money.zeroCop(),
+                        BudgetImpactStatus.CANCELLED, com.easyfinance.budgets.domain.model.BudgetImpactSourceType.DEBT_INSTALLMENT, Instant.now(), Instant.now())));
+        when(impactRepository.save(any(BudgetImpact.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        useCase.createImpactsForManualDebt(new CreateManualDebtBudgetPlanCommand(
+                1L, 77L, 10L, "Hipoteca", 7L, 1, Money.cop(new BigDecimal("1000")), LocalDate.of(2026, 12, 15), null));
+
+        verify(subBudgetRepository).save(org.mockito.ArgumentMatchers.argThat(sub -> sub.id().equals(600L) && sub.status() == SubBudgetStatus.ACTIVE));
+        verify(subBudgetRepository, times(1)).save(any(SubBudget.class));
+        verify(impactRepository).save(org.mockito.ArgumentMatchers.argThat(impact -> impact.subBudgetId().equals(600L)));
+    }
+
+    @Test
     void createsMonthlyImpactsThatTotalFinancedDebtAmount() {
         when(budgetRepository.getOrCreate(any(Budget.class))).thenAnswer(invocation -> persistedBudget(invocation.getArgument(0), 100L));
         when(subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(any(), any(), any())).thenReturn(Optional.empty());
