@@ -24,6 +24,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
+import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -73,6 +74,33 @@ class AnalyticsQueryAdapterIT {
         assertThat(summary.budgetExpected()).isEqualByComparingTo("100.00");
         assertThat(summary.budgetPaid()).isEqualByComparingTo("50.00");
         assertThat(summary.budgetPending()).isEqualByComparingTo("50.00");
+    }
+
+    @Test
+    void budgetConsolidateExcludesDebtsExtinguishedBeforeCycleAndKeepsCurrentMortgageAndInterestPlan() {
+        Fixture fixture = createFixture("budget-cycle-real-case");
+        Long budgetId = insertBudget(fixture.accountId(), 2027, 1);
+
+        Long liquidated = insertDebt(fixture.accountId(), fixture.participantId(), "PAID", "MANUAL", 2_115_575, 0);
+        insertDebtPayment(fixture.accountId(), liquidated, fixture.participantId(), 2_115_575, "2026-12-03");
+        Long liquidatedSubBudget = insertDerivedSubBudget(fixture.accountId(), budgetId, liquidated, 2_115_575);
+        insertBudgetImpact(fixture.accountId(), budgetId, liquidatedSubBudget, liquidated, 2027, 1, 2_115_575, 0);
+
+        Long mortgage = insertDebt(fixture.accountId(), fixture.participantId(), "ACTIVE", "MANUAL", 1_699_495, 1_699_495);
+        Long mortgageSubBudget = insertDerivedSubBudget(fixture.accountId(), budgetId, mortgage, 1_699_495);
+        insertBudgetImpact(fixture.accountId(), budgetId, mortgageSubBudget, mortgage, 2027, 1, 1_699_495, 0);
+
+        Long interestOnly = jdbcTemplate.queryForObject(
+                "INSERT INTO debts (account_id, participant_id, source_type, name, total_amount, scheduled_total_amount, total_currency, remaining_amount, remaining_currency, start_date, state, repayment_mode, periodic_interest_rate, interest_period, include_in_budget) VALUES (?, ?, 'MANUAL', 'Préstamo don Víctor', ?, ?, 'COP', ?, 'COP', ?, 'ACTIVE', 'INTEREST_ONLY', ?, 'MONTHLY', TRUE) RETURNING id",
+                Long.class, fixture.accountId(), fixture.participantId(), 50_000_000, 50_000_000, 50_000_000,
+                LocalDate.of(2026, 1, 1), new BigDecimal("0.01"));
+        Long interestSubBudget = insertDerivedSubBudget(fixture.accountId(), budgetId, interestOnly, 500_000);
+        insertBudgetImpact(fixture.accountId(), budgetId, interestSubBudget, interestOnly, 2027, 1, 500_000, 0);
+
+        var summary = analyticsQueryPort.getMonthlySummary(
+                fixture.accountId(), 2027, 1, LocalDate.of(2027, 1, 1), LocalDate.of(2027, 1, 31));
+
+        assertThat(summary.budgetExpected()).isEqualByComparingTo("2199495.00");
     }
 
     @Test

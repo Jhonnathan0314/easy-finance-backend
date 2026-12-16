@@ -61,7 +61,12 @@ public class JpaSubBudgetRepositoryAdapter implements SubBudgetRepositoryPort {
 
     @Override
     public List<SubBudget> findByAccountIdAndBudgetId(Long accountId, Long budgetId) {
-        return repository.findByAccountIdAndBudgetIdOrderByIdAsc(accountId, budgetId).stream().map(mapper::toDomain).toList();
+        return repository.findEffectiveByAccountIdAndBudgetId(accountId, budgetId).stream().map(mapper::toDomain).toList();
+    }
+
+    @Override
+    public List<SubBudget> findEffectiveByAccountIdAndBudgetId(Long accountId, Long budgetId) {
+        return repository.findEffectiveByAccountIdAndBudgetId(accountId, budgetId).stream().map(mapper::toDomain).toList();
     }
 
     @Override

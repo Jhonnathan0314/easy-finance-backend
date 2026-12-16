@@ -83,8 +83,8 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                     ), 0) AS total_debt_paid_in_month,
                     COALESCE((SELECT COUNT(*) FROM debts d WHERE d.account_id = ? AND d.state = 'ACTIVE'), 0) AS active_debts_count,
                     COALESCE((SELECT COUNT(*) FROM debts d WHERE d.account_id = ? AND d.state = 'PAID'), 0) AS paid_debts_count,
-                    COALESCE((SELECT SUM(bi.expected_amount) FROM budget_impacts bi WHERE bi.account_id = ? AND bi.period_year = ? AND bi.period_month = ? AND bi.status IN ('ACTIVE', 'PAID')), 0) AS budget_expected,
-                    COALESCE((SELECT SUM(bi.paid_amount) FROM budget_impacts bi WHERE bi.account_id = ? AND bi.period_year = ? AND bi.period_month = ? AND bi.status IN ('ACTIVE', 'PAID')), 0) AS budget_paid,
+                    COALESCE((SELECT SUM(bi.expected_amount) FROM budget_impacts bi JOIN budgets b ON b.account_id=bi.account_id AND b.id=bi.budget_id JOIN debts bd ON bd.account_id=bi.account_id AND bd.id=bi.debt_id WHERE bi.account_id = ? AND bi.period_year = ? AND bi.period_month = ? AND bi.status IN ('ACTIVE', 'PAID') AND (bd.state <> 'PAID' OR COALESCE((SELECT MIN(dp.payment_date) FROM debt_payments dp WHERE dp.account_id=bd.account_id AND dp.debt_id=bd.id AND dp.status='ACTIVE' AND (SELECT COALESCE(SUM(dp2.capital_amount),0) FROM debt_payments dp2 WHERE dp2.account_id=bd.account_id AND dp2.debt_id=bd.id AND dp2.status='ACTIVE' AND (dp2.payment_date < dp.payment_date OR (dp2.payment_date=dp.payment_date AND dp2.id<=dp.id))) >= bd.total_amount), DATE '9999-12-31') >= b.period_start)), 0) AS budget_expected,
+                    COALESCE((SELECT SUM(bi.paid_amount) FROM budget_impacts bi JOIN budgets b ON b.account_id=bi.account_id AND b.id=bi.budget_id JOIN debts bd ON bd.account_id=bi.account_id AND bd.id=bi.debt_id WHERE bi.account_id = ? AND bi.period_year = ? AND bi.period_month = ? AND bi.status IN ('ACTIVE', 'PAID') AND (bd.state <> 'PAID' OR COALESCE((SELECT MIN(dp.payment_date) FROM debt_payments dp WHERE dp.account_id=bd.account_id AND dp.debt_id=bd.id AND dp.status='ACTIVE' AND (SELECT COALESCE(SUM(dp2.capital_amount),0) FROM debt_payments dp2 WHERE dp2.account_id=bd.account_id AND dp2.debt_id=bd.id AND dp2.status='ACTIVE' AND (dp2.payment_date < dp.payment_date OR (dp2.payment_date=dp.payment_date AND dp2.id<=dp.id))) >= bd.total_amount), DATE '9999-12-31') >= b.period_start)), 0) AS budget_paid,
                     COALESCE((SELECT SUM(CASE WHEN e.reconciled_debt_payment_id IS NULL THEN e.amount WHEN e.reconciliation_difference_treatment = 'PAYMENT_PLUS_EXCESS' THEN e.amount - rp.amount ELSE 0 END) FROM expenses e LEFT JOIN debt_payments rp ON rp.account_id = e.account_id AND rp.id = e.reconciled_debt_payment_id WHERE e.account_id = ? AND e.expense_date BETWEEN ? AND ? AND e.status = 'ACTIVE' AND e.expense_type = 'SIMPLE' AND e.payment_state = 'PAID' AND e.source_type <> 'DEBT_PAYMENT'), 0) AS cash_simple_expense_outflow,
                     COALESCE((
                         SELECT SUM(dp.amount)
@@ -567,8 +567,10 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                         COALESCE(SUM(CASE WHEN bi.status = 'PAID' THEN 1 ELSE 0 END), 0) AS paid_impacts_count,
                         COALESCE(SUM(CASE WHEN bi.status = 'ACTIVE' THEN 1 ELSE 0 END), 0) AS active_impacts_count
                     FROM budget_impacts bi
+                    JOIN debts bd ON bd.account_id = bi.account_id AND bd.id = bi.debt_id
                     JOIN budget_row b ON b.id = bi.budget_id
                     WHERE bi.account_id = :accountId
+                      AND (bd.state <> 'PAID' OR COALESCE((SELECT MIN(dp.payment_date) FROM debt_payments dp WHERE dp.account_id=bd.account_id AND dp.debt_id=bd.id AND dp.status='ACTIVE' AND (SELECT COALESCE(SUM(dp2.capital_amount),0) FROM debt_payments dp2 WHERE dp2.account_id=bd.account_id AND dp2.debt_id=bd.id AND dp2.status='ACTIVE' AND (dp2.payment_date < dp.payment_date OR (dp2.payment_date=dp.payment_date AND dp2.id<=dp.id))) >= bd.total_amount), DATE '9999-12-31') >= b.period_start)
                 ),
                 sub_budget_count AS (
                     SELECT COALESCE(COUNT(sb.id), 0) AS sub_budgets_count

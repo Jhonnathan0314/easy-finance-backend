@@ -134,14 +134,19 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
                 savedPayment.amount(),
                 savedPayment.paymentDate()
         );
-        if (savedDebt.originExpenseId() != null) {
+        if (savedDebt.originExpenseId() != null || savedDebt.includeInBudget()) {
             budgetDebtImpactPort.applyDebtPaymentToImpacts(new ApplyDebtPaymentImpactCommand(
                     savedDebt.accountId(),
                     savedDebt.id(),
-                    savedPayment.amount(),
+                    savedDebt.isInterestOnly() ? savedPayment.interestAmount() : savedPayment.amount(),
                     savedDebt.state() == DebtState.PAID,
-                    savedPayment.paymentDate()
+                    savedPayment.paymentDate(),
+                    savedDebt.isInterestOnly()
             ));
+        }
+        if (savedDebt.isInterestOnly() && savedDebt.includeInBudget()) {
+            budgetDebtImpactPort.refreshInterestOnlyBudgetPlan(savedDebt.accountId(), savedDebt.id(),
+                    com.easyfinance.shared.domain.Money.cop(savedDebt.expectedInterest()));
         }
         if (audit != null) audit.record(new AuditEvent("DEBT_PAYMENT_UPDATED", "DEBT_PAYMENT", savedPayment.id(), savedPayment.accountId(),
                 currentUser().userId(), currentUser().participantId(), Map.of(), paymentSnapshot(payment), paymentSnapshot(savedPayment)));
@@ -174,7 +179,24 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         Debt reverted = revert(debt, payment);
         DebtPayment cancelled = payment.cancel();
         paymentRepository.save(cancelled);
-        debtRepository.save(reverted);
+        Debt savedDebt = debtRepository.save(reverted);
+        if (savedDebt.originExpenseId() != null || savedDebt.includeInBudget()) {
+            if (savedDebt.includeInBudget()) {
+                if (savedDebt.isInterestOnly()) {
+                    budgetDebtImpactPort.createInterestOnlyBudgetPlan(new com.easyfinance.budgets.application.command.CreateInterestOnlyBudgetPlanCommand(
+                            savedDebt.accountId(), savedDebt.id(), savedDebt.participantId(), savedDebt.name(), savedDebt.budgetCategoryId(),
+                            com.easyfinance.shared.domain.Money.cop(savedDebt.expectedInterest()), payment.paymentDate()));
+                } else {
+                    budgetDebtImpactPort.createImpactsForManualDebt(new com.easyfinance.budgets.application.command.CreateManualDebtBudgetPlanCommand(
+                            savedDebt.accountId(), savedDebt.id(), savedDebt.participantId(), savedDebt.name(), savedDebt.budgetCategoryId(),
+                            savedDebt.installmentCount(), savedDebt.installmentAmount(), savedDebt.startDate(), payment.paymentDate()));
+                }
+            }
+        }
+        if (savedDebt.isInterestOnly() && savedDebt.includeInBudget()) {
+            budgetDebtImpactPort.refreshInterestOnlyBudgetPlan(savedDebt.accountId(), savedDebt.id(),
+                    com.easyfinance.shared.domain.Money.cop(savedDebt.expectedInterest()));
+        }
         debtPaymentExpenseSyncPort.cancelExpenseForDebtPayment(accountId, paymentId);
         if (audit != null) audit.record(new AuditEvent("DEBT_PAYMENT_CANCELLED", "DEBT_PAYMENT", paymentId, accountId,
                 currentUser().userId(), currentUser().participantId(), Map.of(), paymentSnapshot(payment), paymentSnapshot(cancelled)));
@@ -208,8 +230,8 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
 
     private Debt revert(Debt debt, DebtPayment payment) {
         Debt reverted = debt.revertPayment(payment.capitalAmount());
-        if (debt.originExpenseId() != null) {
-            budgetDebtImpactPort.revertDebtPaymentFromImpacts(debt.accountId(), debt.id(), payment.amount());
+        if (debt.originExpenseId() != null || debt.includeInBudget()) {
+            budgetDebtImpactPort.revertDebtPaymentFromImpacts(debt.accountId(), debt.id(), debt.isInterestOnly() ? payment.interestAmount() : payment.amount());
         }
         return reverted;
     }

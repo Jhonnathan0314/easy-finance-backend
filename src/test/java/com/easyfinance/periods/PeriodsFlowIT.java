@@ -27,6 +27,18 @@ import com.easyfinance.shared.domain.DomainException;
 import com.easyfinance.shared.domain.NotFoundException;
 import com.easyfinance.expenses.application.command.CreateInstallmentExpenseCommand;
 import com.easyfinance.expenses.application.port.in.CreateInstallmentExpensePort;
+import com.easyfinance.debts.application.command.CreateManualDebtCommand;
+import com.easyfinance.debts.application.command.RegisterCapitalMovementCommand;
+import com.easyfinance.debts.application.command.UpdateDebtBudgetPlanCommand;
+import com.easyfinance.debts.application.port.in.CancelCapitalMovementPort;
+import com.easyfinance.debts.application.port.in.CreateManualDebtPort;
+import com.easyfinance.debts.application.port.in.RegisterCapitalMovementPort;
+import com.easyfinance.debts.application.port.in.UpdateDebtBudgetPlanPort;
+import com.easyfinance.debts.domain.model.CapitalMovementDatePrecision;
+import com.easyfinance.debts.domain.model.CapitalMovementCashEffect;
+import com.easyfinance.debts.domain.model.CapitalMovementType;
+import com.easyfinance.debts.domain.model.DebtInterestPeriod;
+import com.easyfinance.debts.domain.model.DebtRepaymentMode;
 import com.easyfinance.shared.domain.Money;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,6 +61,10 @@ class PeriodsFlowIT extends PeriodsITSupport {
     @Autowired GetCashflowPort cashflow;
     @Autowired GetBudgetSummaryPort budgetSummary;
     @Autowired CreateInstallmentExpensePort installments;
+    @Autowired CreateManualDebtPort createDebt;
+    @Autowired UpdateDebtBudgetPlanPort updateDebtPlan;
+    @Autowired RegisterCapitalMovementPort registerCapitalMovement;
+    @Autowired CancelCapitalMovementPort cancelCapitalMovement;
 
     private static LocalDate d(String s) {
         return LocalDate.parse(s);
@@ -90,6 +106,57 @@ class PeriodsFlowIT extends PeriodsITSupport {
         config.set(new SetPeriodConfig(fx.accountId(), 20, 2027, 2));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_period_configs WHERE account_id = ?", Integer.class, fx.accountId())).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE account_id = ? AND event_type = 'ACCOUNT_PERIOD_CONFIG_REPLACED'", Integer.class, fx.accountId())).isEqualTo(1);
+    }
+
+    @Test
+    void debtPlanningUsesRealCycleOperationsAndReactivationWithoutDuplicates() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        long category = category(fx.accountId(), "EXPENSE");
+        config.set(new SetPeriodConfig(fx.accountId(), 15, 2027, 1));
+        clock.today.set(d("2026-12-20"));
+        budget(fx, 2027, 1); // 2026-12-15 .. 2027-01-14
+        budget(fx, 2027, 2); // 2027-01-15 .. 2027-02-14
+
+        var manual = createDebt.createManualDebt(new CreateManualDebtCommand(
+                fx.accountId(), fx.admin(), "Manual cycle debt", "integration", Money.cop(new java.math.BigDecimal("3000")), 3,
+                Money.cop(new java.math.BigDecimal("1000")), d("2026-12-22"), null, null, null, DebtRepaymentMode.STANDARD,
+                null, null, null, null, null, false, null));
+        updateDebtPlan.updateDebtBudgetPlan(new UpdateDebtBudgetPlanCommand(fx.accountId(), manual.id(), true, category));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND debt_id = ? AND status <> 'CANCELLED'", Integer.class,
+                fx.accountId(), manual.id())).isEqualTo(3);
+
+        updateDebtPlan.updateDebtBudgetPlan(new UpdateDebtBudgetPlanCommand(fx.accountId(), manual.id(), false, null));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND debt_id = ? AND status = 'CANCELLED'", Integer.class,
+                fx.accountId(), manual.id())).isEqualTo(3);
+        updateDebtPlan.updateDebtBudgetPlan(new UpdateDebtBudgetPlanCommand(fx.accountId(), manual.id(), true, category));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND debt_id = ? AND status <> 'CANCELLED'", Integer.class,
+                fx.accountId(), manual.id())).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sub_budgets WHERE account_id = ? AND debt_id = ?", Integer.class,
+                fx.accountId(), manual.id())).isEqualTo(3);
+
+        var interestOnly = createDebt.createManualDebt(new CreateManualDebtCommand(
+                fx.accountId(), fx.admin(), "Interest cycle debt", "integration", Money.cop(new java.math.BigDecimal("50000000")), null,
+                null, d("2026-12-22"), null, null, null, DebtRepaymentMode.INTEREST_ONLY,
+                new java.math.BigDecimal("0.01"), DebtInterestPeriod.MONTHLY, d("2026-12-22"),
+                d("2026-12-22"), CapitalMovementDatePrecision.EXACT, false, null));
+        updateDebtPlan.updateDebtBudgetPlan(new UpdateDebtBudgetPlanCommand(fx.accountId(), interestOnly.id(), true, category));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND debt_id = ? AND status <> 'CANCELLED'", Integer.class,
+                fx.accountId(), interestOnly.id())).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT SUM(expected_amount) FROM budget_impacts WHERE account_id = ? AND debt_id = ? AND status <> 'CANCELLED'", java.math.BigDecimal.class,
+                fx.accountId(), interestOnly.id())).isEqualByComparingTo("1500000");
+
+        var movement = registerCapitalMovement.registerCapitalMovement(new RegisterCapitalMovementCommand(
+                fx.accountId(), interestOnly.id(), CapitalMovementType.ADDITIONAL_DISBURSEMENT, Money.cop(new java.math.BigDecimal("10000000")),
+                d("2026-12-20"), CapitalMovementDatePrecision.EXACT, CapitalMovementCashEffect.NONE,
+                "integration", "cycle-capital-001")).movement();
+        assertThat(jdbc.queryForObject("SELECT SUM(expected_amount) FROM budget_impacts WHERE account_id = ? AND debt_id = ? AND status <> 'CANCELLED'", java.math.BigDecimal.class,
+                fx.accountId(), interestOnly.id())).isEqualByComparingTo("1800000");
+        cancelCapitalMovement.cancelCapitalMovement(fx.accountId(), interestOnly.id(), movement.id());
+        assertThat(jdbc.queryForObject("SELECT SUM(expected_amount) FROM budget_impacts WHERE account_id = ? AND debt_id = ? AND status <> 'CANCELLED'", java.math.BigDecimal.class,
+                fx.accountId(), interestOnly.id())).isEqualByComparingTo("1500000");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND debt_id = ? AND status <> 'CANCELLED'", Integer.class,
+                fx.accountId(), interestOnly.id())).isEqualTo(3);
     }
 
     @Test

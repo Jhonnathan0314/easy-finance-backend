@@ -36,7 +36,9 @@ public class DebtPersistenceMapper {
                 DebtRepaymentMode.valueOf(entity.getRepaymentMode()),
                 entity.getPeriodicInterestRate(),
                 entity.getInterestPeriod() == null ? null : DebtInterestPeriod.valueOf(entity.getInterestPeriod()),
-                entity.getOriginatedOn()
+                entity.getOriginatedOn(),
+                entity.isIncludeInBudget(),
+                entity.getBudgetCategoryId()
         );
     }
 
@@ -70,5 +72,7 @@ public class DebtPersistenceMapper {
         entity.setPeriodicInterestRate(debt.periodicInterestRate());
         entity.setInterestPeriod(debt.interestPeriod() == null ? null : debt.interestPeriod().name());
         entity.setOriginatedOn(debt.originatedOn());
+        entity.setIncludeInBudget(debt.includeInBudget());
+        entity.setBudgetCategoryId(debt.budgetCategoryId());
     }
 }

@@ -31,13 +31,16 @@ public record CreateManualDebtRequest(
         @Schema(description = "INTEREST_ONLY: optional date of the initial disbursement (not startDate).")
         LocalDate initialPrincipalDate,
         @Schema(allowableValues = {"EXACT", "APPROXIMATE", "UNKNOWN"}, description = "Precision of initialPrincipalDate. Defaults to UNKNOWN.")
-        String initialPrincipalDatePrecision
+        String initialPrincipalDatePrecision,
+        @Schema(description = "Whether future scheduled instalments or periodic interest should appear in budgets.")
+        Boolean includeInBudget,
+        Long budgetCategoryId
 ) {
     public CreateManualDebtRequest(
             String name, Long participantId, String description, BigDecimal totalAmount, Integer installmentCount,
             BigDecimal installmentAmount, LocalDate startDate, LocalDate dueDate, String notes
     ) {
         this(name, participantId, description, totalAmount, installmentCount, installmentAmount, startDate, dueDate, notes,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, false, null);
     }
 }

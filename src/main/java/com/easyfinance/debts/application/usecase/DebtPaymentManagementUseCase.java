@@ -163,14 +163,19 @@ public class DebtPaymentManagementUseCase implements
         Debt updatedDebt = debt.applyPayment(payment.capitalAmount());
         DebtPayment savedPayment = paymentRepository.save(payment);
         Debt savedDebt = debtRepository.save(updatedDebt);
-        if (savedDebt.originExpenseId() != null) {
+        if (savedDebt.originExpenseId() != null || savedDebt.includeInBudget()) {
             budgetDebtImpactPort.applyDebtPaymentToImpacts(new ApplyDebtPaymentImpactCommand(
                     savedDebt.accountId(),
                     savedDebt.id(),
-                    savedPayment.amount(),
+                    savedDebt.isInterestOnly() ? savedPayment.interestAmount() : savedPayment.amount(),
                     savedDebt.state() == DebtState.PAID,
-                    savedPayment.paymentDate()
+                    savedPayment.paymentDate(),
+                    savedDebt.isInterestOnly()
             ));
+        }
+        if (savedDebt.isInterestOnly() && savedDebt.includeInBudget()) {
+            budgetDebtImpactPort.refreshInterestOnlyBudgetPlan(savedDebt.accountId(), savedDebt.id(),
+                    com.easyfinance.shared.domain.Money.cop(savedDebt.expectedInterest()));
         }
         Long createdExpenseId = null;
         if (command.shouldCreateExpense()) {

@@ -9,6 +9,10 @@ public record ApplyDebtPaymentImpactCommand(
         Long debtId,
         Money amount,
         boolean debtFullySettled,
-        LocalDate settlementDate
+        LocalDate settlementDate,
+        boolean tolerateMissingImpact
 ) {
+    public ApplyDebtPaymentImpactCommand(Long accountId, Long debtId, Money amount, boolean debtFullySettled, LocalDate settlementDate) {
+        this(accountId, debtId, amount, debtFullySettled, settlementDate, false);
+    }
 }
