@@ -7,11 +7,11 @@ import java.util.List;
 public final class SimpleCardViews {
     private SimpleCardViews() {}
 
-    public record CardView(Long paymentMethodId, Long financialAccountId, String name, Long ownerParticipantId,
+    public record CardView(Long paymentMethodId, Long financialAccountId, String name, Long ownerParticipantId, String ownerName,
                            BigDecimal creditLimit, BigDecimal debtTotal, BigDecimal reserved,
-                           BigDecimal pendingToReserve, BigDecimal nextPayment, LocalDate nextCut,
+                           BigDecimal pendingToReserve, BigDecimal nextPayment, BigDecimal openCyclePayment, LocalDate nextCut,
                            LocalDate paymentDate, LocalDate cycleStart, LocalDate cycleEnd,
-                           boolean configured, List<ConsumptionView> consumptions) {}
+                           Integer cutDay, Integer paymentDay, boolean configured, List<ConsumptionView> consumptions) {}
 
     public record ConsumptionView(Long expenseId, String description, BigDecimal amount, String paymentState,
                                   boolean installment, BigDecimal capitalPending, BigDecimal nextInstallment,

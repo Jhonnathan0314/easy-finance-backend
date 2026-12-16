@@ -3,13 +3,22 @@
 ALTER TABLE card_terms ADD COLUMN IF NOT EXISTS payment_method_id BIGINT NULL;
 
 UPDATE card_terms t
-SET payment_method_id = l.payment_method_id
-FROM payment_method_account_links l
+SET payment_method_id = (
+    SELECT l.payment_method_id
+    FROM payment_method_account_links l
+    WHERE l.account_id = t.account_id
+      AND l.financial_account_id = t.financial_account_id
+    ORDER BY CASE WHEN l.status = 'ACTIVE' THEN 0 ELSE 1 END,
+             CASE WHEN l.effective_to IS NULL THEN 0 ELSE 1 END,
+             l.effective_from DESC, l.id DESC
+    LIMIT 1
+)
 WHERE t.payment_method_id IS NULL
-  AND l.account_id = t.account_id
-  AND l.financial_account_id = t.financial_account_id
-  AND l.status = 'ACTIVE'
-  AND l.effective_to IS NULL;
+  AND t.financial_account_id IS NOT NULL
+  AND EXISTS (
+      SELECT 1 FROM payment_method_account_links l
+      WHERE l.account_id = t.account_id AND l.financial_account_id = t.financial_account_id
+  );
 
 ALTER TABLE card_terms ALTER COLUMN financial_account_id DROP NOT NULL;
 ALTER TABLE card_terms DROP CONSTRAINT IF EXISTS fk_card_terms_financial_account;
