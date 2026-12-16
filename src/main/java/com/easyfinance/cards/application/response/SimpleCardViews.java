@@ -9,7 +9,7 @@ public final class SimpleCardViews {
 
     public record CardView(Long paymentMethodId, Long financialAccountId, String name, Long ownerParticipantId, String ownerName,
                            BigDecimal creditLimit, BigDecimal debtTotal, BigDecimal reserved,
-                           BigDecimal pendingToReserve, BigDecimal nextPayment, BigDecimal openCyclePayment, LocalDate nextCut,
+                           BigDecimal pendingToReserve, BigDecimal nextPayment, LocalDate nextPaymentDate, BigDecimal openCyclePayment, LocalDate nextCut,
                            LocalDate paymentDate, LocalDate cycleStart, LocalDate cycleEnd,
                            Integer cutDay, Integer paymentDay, boolean configured, List<ConsumptionView> consumptions) {}
 

@@ -30,7 +30,8 @@ class SimplifiedCardsFinancialIT extends PeriodsITSupport {
         jdbc.update("INSERT INTO debt_payments(account_id,debt_id,participant_id,payment_type,amount,capital_amount,interest_amount,currency,payment_date,status) VALUES(?,?,?,'INSTALLMENT',500,500,0,'COP','2026-12-20','ACTIVE')", fx.accountId(), debt, fx.admin());
 
         var card = cards.overview(fx.accountId(), LocalDate.of(2026, 12, 20)).cards().getFirst();
-        assertThat(card.nextPayment()).isEqualByComparingTo("1500");
+        assertThat(card.nextPayment()).isEqualByComparingTo("500");
+        assertThat(card.nextPaymentDate()).isEqualTo(LocalDate.of(2027, 1, 2));
         assertThat(card.openCyclePayment()).isEqualByComparingTo("1000");
         assertThat(card.reserved()).isEqualByComparingTo("500");
         assertThat(card.debtTotal()).isEqualByComparingTo("2000");

@@ -112,16 +112,17 @@ public class SimpleCardQueryUseCase {
             if (installment) {
                 Obligation obligation = obligationFor(r, asOf, cycle, payments.getOrDefault(r.debtId, List.of()));
                 if ("IN_POCKET".equals(r.state) || "IN_BOLSILLO".equals(r.state)) reserved = reserved.add(obligation.reservation()); else pending = pending.add(obligation.reservation());
-                if (next != null) next = next.add(obligation.exigible());
+                if (next != null) next = next.add(obligation.priorCycle());
                 if (openCycle != null) openCycle = openCycle.add(obligation.openCycle());
             } else {
                 if ("IN_POCKET".equals(r.state) || "IN_BOLSILLO".equals(r.state)) reserved = reserved.add(r.amount); else pending = pending.add(r.amount);
-                if (next != null && !r.date.isAfter(cycle.paymentDate) && !"PAID".equals(r.state)) next = next.add(r.amount);
+                if (next != null && !r.date.isAfter(asOf) && r.date.isBefore(cycle.start) && !"PAID".equals(r.state)) next = next.add(r.amount);
                 if (openCycle != null && !r.date.isBefore(cycle.start) && r.date.isBefore(cycle.nextCut) && !"PAID".equals(r.state)) openCycle = openCycle.add(r.amount);
             }
             out.add(new ConsumptionView(r.id,r.description,r.amount,r.state,installment,r.capital,r.nextInstallment,r.date));
         }
-        return new CardView(c.paymentMethodId,c.financialAccountId,c.name,c.ownerParticipantId,c.ownerName,c.limit,debt,reserved,pending,next,openCycle,cycle.nextCut,cycle.paymentDate,cycle.start,cycle.nextCut == null ? null : cycle.nextCut.minusDays(1),c.cutDay,c.dueDay,c.cutDay!=null&&c.dueDay!=null,out);
+        LocalDate nextPaymentDate = next == null || next.signum() == 0 ? null : cycle.previousPaymentDate;
+        return new CardView(c.paymentMethodId,c.financialAccountId,c.name,c.ownerParticipantId,c.ownerName,c.limit,debt,reserved,pending,next,nextPaymentDate,openCycle,cycle.nextCut,cycle.paymentDate,cycle.start,cycle.nextCut == null ? null : cycle.nextCut.minusDays(1),c.cutDay,c.dueDay,c.cutDay!=null&&c.dueDay!=null,out);
     }
 
     private Obligation obligationFor(ExpenseRow r, LocalDate asOf, Cycle cycle, List<PaymentRow> payments) {
@@ -129,7 +130,7 @@ public class SimpleCardQueryUseCase {
         List<InstallmentSlot> schedule = new ArrayList<>();
         for (int i = 0; i < r.installmentCount; i++) {
             LocalDate due = r.debtStart.plusMonths(i);
-            if (due.isAfter(cycle.paymentDate)) break;
+            if (!due.isBefore(cycle.nextCut)) break;
             schedule.add(new InstallmentSlot(due, r.nextInstallment));
         }
         // The debt application is FIFO over the effective schedule: a payment can be early, late or partial.
@@ -142,26 +143,27 @@ public class SimpleCardQueryUseCase {
                 unapplied = unapplied.subtract(applied);
             }
         }
-        BigDecimal exigible = BigDecimal.ZERO, open = BigDecimal.ZERO, reservation = BigDecimal.ZERO;
+        BigDecimal prior = BigDecimal.ZERO, open = BigDecimal.ZERO, reservation = BigDecimal.ZERO;
         for (InstallmentSlot slot : schedule) {
             if (slot.outstanding.signum() == 0) continue;
-            exigible = exigible.add(slot.outstanding);
-            if (cycle.start != null && !slot.due.isBefore(cycle.start) && slot.due.isBefore(cycle.nextCut)) open = open.add(slot.outstanding);
+            if (slot.due.isBefore(cycle.start)) prior = prior.add(slot.outstanding);
+            else open = open.add(slot.outstanding);
             if (reservation.signum() == 0) reservation = slot.outstanding;
         }
         BigDecimal capital = r.capital.max(BigDecimal.ZERO);
-        return new Obligation(exigible.min(capital), open.min(capital), reservation.min(capital));
+        return new Obligation(prior.min(capital), open.min(capital), reservation.min(capital));
     }
 
     static Cycle cycle(LocalDate asOf, Integer cutDay, Integer paymentDay) {
-        if (cutDay == null || paymentDay == null) return new Cycle(null,null,null);
+        if (cutDay == null || paymentDay == null) return new Cycle(null,null,null,null);
         YearMonth month = YearMonth.from(asOf);
         LocalDate cut = month.atDay(Math.min(cutDay, month.lengthOfMonth()));
         LocalDate start = asOf.compareTo(cut) >= 0 ? cut : month.minusMonths(1).atDay(Math.min(cutDay, month.minusMonths(1).lengthOfMonth()));
         LocalDate nextCut = start.plusMonths(1).withDayOfMonth(Math.min(cutDay, start.plusMonths(1).lengthOfMonth()));
         YearMonth payMonth = YearMonth.from(nextCut);
         if (paymentDay <= cutDay) payMonth = payMonth.plusMonths(1);
-        return new Cycle(start,nextCut,payMonth.atDay(Math.min(paymentDay,payMonth.lengthOfMonth())));
+        LocalDate paymentDate = payMonth.atDay(Math.min(paymentDay,payMonth.lengthOfMonth()));
+        return new Cycle(start,nextCut,paymentDate,paymentDate.minusMonths(1));
     }
 
     private Long linkedFinancialAccount(long accountId, long paymentMethodId) { return jdbc.query("SELECT financial_account_id FROM payment_method_account_links WHERE account_id=? AND payment_method_id=? AND status='ACTIVE' AND effective_to IS NULL ORDER BY id DESC LIMIT 1", rs -> rs.next() ? rs.getLong(1) : null, accountId,paymentMethodId); }
@@ -175,6 +177,6 @@ public class SimpleCardQueryUseCase {
         BigDecimal outstanding;
         InstallmentSlot(LocalDate due, BigDecimal outstanding) { this.due = due; this.outstanding = outstanding; }
     }
-    record Obligation(BigDecimal exigible,BigDecimal openCycle,BigDecimal reservation) { static final Obligation ZERO = new Obligation(BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO); }
-    record Cycle(LocalDate start,LocalDate nextCut,LocalDate paymentDate) {}
+    record Obligation(BigDecimal priorCycle,BigDecimal openCycle,BigDecimal reservation) { static final Obligation ZERO = new Obligation(BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO); }
+    record Cycle(LocalDate start,LocalDate nextCut,LocalDate paymentDate,LocalDate previousPaymentDate) {}
 }
