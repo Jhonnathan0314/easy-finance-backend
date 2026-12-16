@@ -5,7 +5,11 @@ import com.easyfinance.shared.domain.Money;
 public record CreateAnnualSubBudgetBaseCommand(
         String name,
         Long categoryId,
-        Money plannedAmount
+        Money plannedAmount,
+        Long participantId
 ) {
+    public CreateAnnualSubBudgetBaseCommand(String name, Long categoryId, Money plannedAmount) {
+        this(name, categoryId, plannedAmount, null);
+    }
 }
 

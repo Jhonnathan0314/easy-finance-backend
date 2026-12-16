@@ -9,7 +9,8 @@ import java.math.BigDecimal;
 public record CreateAnnualSubBudgetBaseRequest(
         @NotBlank String name,
         Long categoryId,
-        @NotNull @DecimalMin(value = "0.01") BigDecimal plannedAmount
+        @NotNull @DecimalMin(value = "0.01") BigDecimal plannedAmount,
+        Long participantId
 ) {
 }
 
