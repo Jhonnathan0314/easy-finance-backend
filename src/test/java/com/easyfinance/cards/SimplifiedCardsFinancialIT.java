@@ -25,12 +25,14 @@ class SimplifiedCardsFinancialIT extends PeriodsITSupport {
         jdbc.update("INSERT INTO card_terms(account_id,financial_account_id,payment_method_id,effective_from,credit_limit,cut_rule,cut_day,due_rule,due_day,source,idempotency_key,request_hash) VALUES(?,?,?,'2026-12-01',10000000,'FIXED_DAY',15,'FIXED_DAY',2,'DECLARED','simple-financial-it-001','hash')", fx.accountId(), fa, pm);
         long expense = jdbc.queryForObject("INSERT INTO expenses(account_id,category_id,payment_method_id,participant_id,description,amount,currency,expense_date,payment_state,status,expense_type) VALUES(?,?,?,?,'Compra cuotas',3000,'COP','2026-10-15','IN_POCKET','ACTIVE','INSTALLMENT') RETURNING id", Long.class, fx.accountId(), category, pm, fx.admin());
         long debt = jdbc.queryForObject("INSERT INTO debts(account_id,participant_id,origin_expense_id,source_type,name,total_amount,scheduled_total_amount,total_currency,remaining_amount,remaining_currency,installment_count,installment_amount,installment_currency,start_date,state) VALUES(?,?,?,'INSTALLMENT_EXPENSE','Compra cuotas',3000,3000,'COP',2000,'COP',3,1000,'COP','2026-10-15','ACTIVE') RETURNING id", Long.class, fx.accountId(), fx.admin(), expense);
-        jdbc.update("INSERT INTO debt_payments(account_id,debt_id,participant_id,payment_type,amount,capital_amount,interest_amount,currency,payment_date,status) VALUES(?,?,?,'INSTALLMENT',1000,1000,0,'COP','2026-10-15','ACTIVE')", fx.accountId(), debt, fx.admin());
+        jdbc.update("INSERT INTO debt_payments(account_id,debt_id,participant_id,payment_type,amount,capital_amount,interest_amount,currency,payment_date,status) VALUES(?,?,?,'INSTALLMENT',600,600,0,'COP','2026-10-01','ACTIVE')", fx.accountId(), debt, fx.admin());
+        jdbc.update("INSERT INTO debt_payments(account_id,debt_id,participant_id,payment_type,amount,capital_amount,interest_amount,currency,payment_date,status) VALUES(?,?,?,'INSTALLMENT',400,400,0,'COP','2026-12-20','ACTIVE')", fx.accountId(), debt, fx.admin());
+        jdbc.update("INSERT INTO debt_payments(account_id,debt_id,participant_id,payment_type,amount,capital_amount,interest_amount,currency,payment_date,status) VALUES(?,?,?,'INSTALLMENT',500,500,0,'COP','2026-12-20','ACTIVE')", fx.accountId(), debt, fx.admin());
 
         var card = cards.overview(fx.accountId(), LocalDate.of(2026, 12, 20)).cards().getFirst();
-        assertThat(card.nextPayment()).isEqualByComparingTo("2000");
+        assertThat(card.nextPayment()).isEqualByComparingTo("1500");
         assertThat(card.openCyclePayment()).isEqualByComparingTo("1000");
-        assertThat(card.reserved()).isEqualByComparingTo("1000");
+        assertThat(card.reserved()).isEqualByComparingTo("500");
         assertThat(card.debtTotal()).isEqualByComparingTo("2000");
         assertThat(card.paymentDate()).isEqualTo(LocalDate.of(2027, 2, 2));
     }
@@ -43,5 +45,19 @@ class SimplifiedCardsFinancialIT extends PeriodsITSupport {
         var card = cards.overview(fx.accountId(), LocalDate.of(2026, 12, 20)).cards().stream().filter(c -> c.name().equals("Sin configurar")).findFirst().orElseThrow();
         assertThat(card.nextPayment()).isNull();
         assertThat(card.paymentDate()).isNull();
+    }
+
+    @Test
+    void repeatedSameDayConfigurationUsesTheRealServiceAndPreservesAtoBtoAHistory() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        long pm = jdbc.queryForObject("INSERT INTO payment_methods(account_id,name,normalized_name,type,status) VALUES(?,?,'service-config-card','CREDIT_CARD','ACTIVE') RETURNING id", Long.class, fx.accountId(), "Servicio configuración");
+        cards.configure(fx.accountId(), pm, new BigDecimal("1000"), 15, 2);
+        cards.configure(fx.accountId(), pm, new BigDecimal("2000"), 15, 2);
+        cards.configure(fx.accountId(), pm, new BigDecimal("1000"), 15, 2);
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM card_terms WHERE account_id=? AND payment_method_id=?", Integer.class, fx.accountId(), pm)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM card_terms WHERE account_id=? AND payment_method_id=? AND status='ACTIVE' AND effective_to IS NULL", Integer.class, fx.accountId(), pm)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT credit_limit FROM card_terms WHERE account_id=? AND payment_method_id=? AND status='ACTIVE'", BigDecimal.class, fx.accountId(), pm)).isEqualByComparingTo("1000");
     }
 }

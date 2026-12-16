@@ -79,7 +79,9 @@ public class SimpleCardQueryUseCase {
             LocalDate close = existing.effectiveFrom.equals(from) ? from : from.minusDays(1);
             jdbc.update("UPDATE card_terms SET effective_to=?, status='CANCELLED', closed_at=NOW() WHERE id=? AND account_id=?", Date.valueOf(close), existing.id, accountId);
         }
-        String key = "simple-card-" + paymentMethodId + "-" + from + "-" + limit.stripTrailingZeros() + "-" + cutDay + "-" + paymentDay;
+        // The predecessor id makes A -> B -> A a new historical version while an exact replay
+        // of the current version still returns above without writing.
+        String key = "simple-card-" + paymentMethodId + "-" + from + "-" + limit.stripTrailingZeros() + "-" + cutDay + "-" + paymentDay + "-rev-" + (existing == null ? 0 : existing.id);
         jdbc.update("INSERT INTO card_terms(account_id,financial_account_id,payment_method_id,effective_from,credit_limit,cut_rule,cut_day,due_rule,due_day,source,idempotency_key,request_hash) VALUES(?,?,?,?,?,'FIXED_DAY',?,'FIXED_DAY',?,'DECLARED',?,?)",
                 accountId, linkedFinancialAccount(accountId, paymentMethodId), paymentMethodId, Date.valueOf(from), limit, cutDay, paymentDay,
                 key, "simple-card-config-" + limit + "-" + cutDay + "-" + paymentDay);
@@ -124,18 +126,31 @@ public class SimpleCardQueryUseCase {
 
     private Obligation obligationFor(ExpenseRow r, LocalDate asOf, Cycle cycle, List<PaymentRow> payments) {
         if (r.debtStart == null || r.nextInstallment.signum() <= 0 || cycle.paymentDate == null || r.installmentCount == null) return Obligation.ZERO;
-        BigDecimal exigible = BigDecimal.ZERO, open = BigDecimal.ZERO, reservation = BigDecimal.ZERO;
+        List<InstallmentSlot> schedule = new ArrayList<>();
         for (int i = 0; i < r.installmentCount; i++) {
             LocalDate due = r.debtStart.plusMonths(i);
             if (due.isAfter(cycle.paymentDate)) break;
-            BigDecimal paid = payments.stream().filter(p -> "INSTALLMENT".equals(p.type) && due.equals(p.date)).map(PaymentRow::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
-            BigDecimal outstanding = r.nextInstallment.subtract(paid).max(BigDecimal.ZERO);
-            if (outstanding.signum() == 0) continue;
-            exigible = exigible.add(outstanding);
-            if (cycle.start != null && !due.isBefore(cycle.start) && due.isBefore(cycle.nextCut)) open = open.add(outstanding);
-            if (reservation.signum() == 0) reservation = outstanding;
+            schedule.add(new InstallmentSlot(due, r.nextInstallment));
         }
-        return new Obligation(exigible.min(r.capital.max(BigDecimal.ZERO)), open.min(r.capital.max(BigDecimal.ZERO)), reservation.min(r.capital.max(BigDecimal.ZERO)));
+        // The debt application is FIFO over the effective schedule: a payment can be early, late or partial.
+        for (PaymentRow payment : payments.stream().filter(p -> "INSTALLMENT".equals(p.type) && !p.date.isAfter(cycle.paymentDate)).toList()) {
+            BigDecimal unapplied = payment.amount;
+            for (InstallmentSlot slot : schedule) {
+                if (unapplied.signum() == 0) break;
+                BigDecimal applied = slot.outstanding.min(unapplied);
+                slot.outstanding = slot.outstanding.subtract(applied);
+                unapplied = unapplied.subtract(applied);
+            }
+        }
+        BigDecimal exigible = BigDecimal.ZERO, open = BigDecimal.ZERO, reservation = BigDecimal.ZERO;
+        for (InstallmentSlot slot : schedule) {
+            if (slot.outstanding.signum() == 0) continue;
+            exigible = exigible.add(slot.outstanding);
+            if (cycle.start != null && !slot.due.isBefore(cycle.start) && slot.due.isBefore(cycle.nextCut)) open = open.add(slot.outstanding);
+            if (reservation.signum() == 0) reservation = slot.outstanding;
+        }
+        BigDecimal capital = r.capital.max(BigDecimal.ZERO);
+        return new Obligation(exigible.min(capital), open.min(capital), reservation.min(capital));
     }
 
     static Cycle cycle(LocalDate asOf, Integer cutDay, Integer paymentDay) {
@@ -155,6 +170,11 @@ public class SimpleCardQueryUseCase {
     record ExistingTerms(long id,LocalDate effectiveFrom,BigDecimal limit,int cutDay,int dueDay) {}
     record ExpenseRow(long id,String description,BigDecimal amount,String state,String type,LocalDate date,Long debtId,Integer installmentCount,BigDecimal capital,BigDecimal nextInstallment,String debtState,LocalDate debtStart,LocalDate debtEnd,BigDecimal capitalPaid) {}
     record PaymentRow(LocalDate date,String type,BigDecimal amount) {}
+    static final class InstallmentSlot {
+        final LocalDate due;
+        BigDecimal outstanding;
+        InstallmentSlot(LocalDate due, BigDecimal outstanding) { this.due = due; this.outstanding = outstanding; }
+    }
     record Obligation(BigDecimal exigible,BigDecimal openCycle,BigDecimal reservation) { static final Obligation ZERO = new Obligation(BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO); }
     record Cycle(LocalDate start,LocalDate nextCut,LocalDate paymentDate) {}
 }
