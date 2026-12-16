@@ -76,6 +76,14 @@ public class LiquiditySnapshotService {
                 inactiveCards.add(c.account().id());
             }
         }
+        // Operational cards without a financial-account link still contribute to the liability
+        // snapshot; they have no bank balance and therefore must not be imputed to an account.
+        for (var c : cards.operationalCards(accountId, asOf)) {
+            if (c.financialAccountId() == null && c.debtTotal().signum() > 0) {
+                cardAvailable = true;
+                liabilities = liabilities.add(c.debtTotal());
+            }
+        }
         return new Snapshot(asOf, liquidity, liabilities, liquidityAvailable, cardAvailable, accounts.size(), usable, notYet, uninitialized, inactiveCards);
     }
 }

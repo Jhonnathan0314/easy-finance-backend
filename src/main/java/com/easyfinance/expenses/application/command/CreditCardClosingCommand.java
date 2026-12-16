@@ -14,23 +14,24 @@ public record CreditCardClosingCommand(
         ExpensePaymentState targetState,
         List<Long> expenseIds,
         Long sourceFinancialAccountId,
-        String idempotencyKey
+        String idempotencyKey,
+        LocalDate settlementDate
 ) {
     public CreditCardClosingCommand(Long accountId, Long paymentMethodId, LocalDate from, LocalDate to) {
-        this(accountId, paymentMethodId, from, to, null, null, null, null, null);
+        this(accountId, paymentMethodId, from, to, null, null, null, null, null, null);
     }
 
     public CreditCardClosingCommand(Long accountId, Long paymentMethodId, LocalDate from, LocalDate to, List<Long> categoryIds) {
-        this(accountId, paymentMethodId, from, to, categoryIds, null, null, null, null);
+        this(accountId, paymentMethodId, from, to, categoryIds, null, null, null, null, null);
     }
 
     public CreditCardClosingCommand(Long accountId, Long paymentMethodId, LocalDate from, LocalDate to, List<Long> categoryIds, ExpensePaymentState targetState) {
-        this(accountId, paymentMethodId, from, to, categoryIds, targetState, null, null, null);
+        this(accountId, paymentMethodId, from, to, categoryIds, targetState, null, null, null, null);
     }
 
     public CreditCardClosingCommand(Long accountId, Long paymentMethodId, LocalDate from, LocalDate to, List<Long> categoryIds,
                                     ExpensePaymentState targetState, List<Long> expenseIds) {
-        this(accountId, paymentMethodId, from, to, categoryIds, targetState, expenseIds, null, null);
+        this(accountId, paymentMethodId, from, to, categoryIds, targetState, expenseIds, null, null, null);
     }
 
     public CreditCardClosingCommand {

@@ -103,6 +103,9 @@ public class CreditCardClosingUseCase implements PreviewCreditCardClosingPort, C
         CreditCardClosingQuery closingQuery = toQuery(command);
         String settlementKey = settlementKey(command);
         if (command.sourceFinancialAccountId() != null && jdbc != null) {
+            if (command.targetState() != ExpensePaymentState.PAID || command.settlementDate() == null) {
+                throw new BusinessRuleViolationException("CARD_SETTLEMENT_DATE_REQUIRED", "La fecha efectiva del pago es obligatoria cuando se registra una cuenta de origen.");
+            }
             jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended('card-settlement:' || ?::text || ':' || ?, 0))", rs -> {}, command.accountId(), settlementKey);
             var replay = jdbc.query("SELECT amount, payment_method_id, settlement_date, request_hash FROM card_settlements WHERE account_id=? AND idempotency_key=? AND status='ACTIVE'",
                     (rs, n) -> new SettlementReplay(rs.getBigDecimal("amount"), rs.getLong("payment_method_id"), rs.getObject("settlement_date", LocalDate.class), rs.getString("request_hash")), command.accountId(), settlementKey)
@@ -130,7 +133,7 @@ public class CreditCardClosingUseCase implements PreviewCreditCardClosingPort, C
         BigDecimal total = saved.stream().map(expense -> expense.amount().amount()).reduce(BigDecimal.ZERO, BigDecimal::add);
         if (command.sourceFinancialAccountId() != null && jdbc != null && command.targetState() == ExpensePaymentState.PAID) {
             jdbc.update("INSERT INTO card_settlements(account_id,financial_account_id,payment_method_id,settlement_date,amount,idempotency_key,request_hash) VALUES(?,?,?,?,?,?,?)",
-                    command.accountId(), command.sourceFinancialAccountId(), command.paymentMethodId(), java.sql.Date.valueOf(command.to()), total, settlementKey, settlementHash(command));
+                    command.accountId(), command.sourceFinancialAccountId(), command.paymentMethodId(), java.sql.Date.valueOf(command.settlementDate()), total, settlementKey, settlementHash(command));
         }
         return new CreditCardClosingResultResponse(command.paymentMethodId(), command.from(), command.to(), total, saved.size(), command.targetState(), overlapWarnings(command));
     }
@@ -150,7 +153,7 @@ public class CreditCardClosingUseCase implements PreviewCreditCardClosingPort, C
 
     private static String settlementHash(CreditCardClosingCommand command) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest((command.paymentMethodId() + "|" + command.from() + "|" + command.to() + "|" + command.expenseIds() + "|" + command.sourceFinancialAccountId() + "|" + command.targetState()).getBytes(StandardCharsets.UTF_8));
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest((command.paymentMethodId() + "|" + command.from() + "|" + command.to() + "|" + command.categoryIds() + "|" + command.expenseIds() + "|" + command.sourceFinancialAccountId() + "|" + command.settlementDate() + "|" + command.targetState()).getBytes(StandardCharsets.UTF_8));
             StringBuilder out = new StringBuilder();
             for (byte b : digest) out.append(String.format("%02x", b));
             return out.toString();

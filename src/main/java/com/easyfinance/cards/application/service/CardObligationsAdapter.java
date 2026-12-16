@@ -1,9 +1,7 @@
 package com.easyfinance.cards.application.service;
 
-import com.easyfinance.cards.application.response.CardViews.ObligationView;
-import com.easyfinance.cards.application.response.CardViews.ObligationsView;
-import com.easyfinance.cards.application.usecase.CardQueryUseCase;
-import com.easyfinance.liquidity.application.port.out.LiquidityRepositoryPort;
+import com.easyfinance.cards.application.response.SimpleCardViews.CardView;
+import com.easyfinance.cards.application.usecase.SimpleCardQueryUseCase;
 import com.easyfinance.shared.application.CardObligationsPort;
 import org.springframework.stereotype.Component;
 
@@ -19,49 +17,41 @@ import java.util.Objects;
 @Component
 public class CardObligationsAdapter implements CardObligationsPort {
 
-    private final CardQueryUseCase queries;
-    private final LiquidityRepositoryPort liquidity;
+    private final SimpleCardQueryUseCase queries;
 
-    public CardObligationsAdapter(CardQueryUseCase queries, LiquidityRepositoryPort liquidity) {
+    public CardObligationsAdapter(SimpleCardQueryUseCase queries) {
         this.queries = queries;
-        this.liquidity = liquidity;
     }
 
     @Override
     public Obligations obligations(Long accountId, LocalDate asOf, Long ownerParticipantId) {
-        ObligationsView view = queries.obligations(accountId, asOf, asOf, asOf.plusDays(30));
+        List<CardView> view = queries.overview(accountId, asOf).cards();
         Map<Long, BigDecimal> due = new LinkedHashMap<>();
         Map<Long, Boolean> known = new LinkedHashMap<>();
         Map<Long, String> overdue = new LinkedHashMap<>();
         BigDecimal minimum = BigDecimal.ZERO;
-        boolean allKnown = true;
+        boolean allKnown = false;
         LocalDate first = null;
         BigDecimal total = BigDecimal.ZERO;
-        for (ObligationView o : view.obligations()) {
+        for (CardView o : view) {
             if (ownerParticipantId != null) {
-                var fa = liquidity.findFinancialAccount(accountId, o.financialAccountId()).orElse(null);
-                if (fa == null || !Objects.equals(fa.ownerParticipantId(), ownerParticipantId)) {
+                if (!Objects.equals(o.ownerParticipantId(), ownerParticipantId)) {
                     continue;
                 }
             }
-            total = total.add(o.pending());
-            due.merge(o.financialAccountId(), o.pending(), BigDecimal::add);
-            known.merge(o.financialAccountId(), o.minimumKnown(), Boolean::logicalAnd);
-            if (o.overdueKind() != null) {
-                overdue.putIfAbsent(o.financialAccountId(), o.overdueKind());
+            if (o.nextPayment() == null || o.nextPayment().signum() <= 0) {
+                continue;
             }
-            if (o.minimumKnown()) {
-                minimum = minimum.add(o.minimumPayment().min(o.pending()));
-            } else {
-                allKnown = false;
-            }
-            if (o.due().date() != null && (first == null || o.due().date().isBefore(first))) {
-                first = o.due().date();
+            total = total.add(o.nextPayment());
+            Long key = o.financialAccountId();
+            if (key != null) due.merge(key, o.nextPayment(), BigDecimal::add);
+            if (o.nextPaymentDate() != null && (first == null || o.nextPaymentDate().isBefore(first))) {
+                first = o.nextPaymentDate();
             }
         }
         List<Card> cards = new ArrayList<>();
-        due.forEach((id, d) -> cards.add(new Card(id, d, known.get(id), overdue.get(id))));
+        due.forEach((id, d) -> cards.add(new Card(id, d, false, null)));
         boolean any = !cards.isEmpty();
-        return new Obligations(total, any && allKnown ? minimum : null, "ESTIMATED", first, first == null ? "NOT_ESTIMABLE" : "ESTIMATED", cards);
+        return new Obligations(total, null, "ESTIMATED", first, first == null ? "NOT_ESTIMABLE" : "ESTIMATED", cards);
     }
 }

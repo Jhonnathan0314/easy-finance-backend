@@ -13,6 +13,7 @@ public record CreditCardClosingRequest(
         ExpensePaymentStateDto targetState,
         List<Long> expenseIds,
         Long sourceFinancialAccountId,
-        String idempotencyKey
+        String idempotencyKey,
+        LocalDate settlementDate
 ) {
 }
