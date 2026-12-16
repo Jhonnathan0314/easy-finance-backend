@@ -140,6 +140,8 @@ public final class BudgetRestMapper {
                 response.createdBudgets().stream().map(BudgetRestMapper::toDto).toList(),
                 response.createdMonthCount(),
                 response.reusedMonthCount(),
+                response.preservedSubBudgetCount(),
+                response.preservedSubBudgetDifferentAmountCount(),
                 response.message()
         );
     }

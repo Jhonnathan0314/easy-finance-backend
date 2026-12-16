@@ -195,6 +195,8 @@ public class BudgetManagementUseCase implements
         });
         try {
             List<BudgetResponse> createdBudgets = new ArrayList<>();
+            int preservedSubBudgetCount = 0;
+            int preservedSubBudgetDifferentAmountCount = 0;
             for (int month = 1; month <= 12; month++) {
                 int targetMonth = month;
                 Budget monthlyBudget = monthlyBudgets.stream().filter(budget -> budget.month() == targetMonth).findFirst().orElse(null);
@@ -207,14 +209,26 @@ public class BudgetManagementUseCase implements
                 }
                 for (CreateAnnualSubBudgetBaseCommand baseSubBudget : baseSubBudgets) {
                     final Budget targetBudget = monthlyBudget;
-                    subBudgetRepository.findManualActiveByAccountIdAndBudgetIdAndCategoryIdAndParticipantIdAndName(
-                                    command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), null, baseSubBudget.name())
-                            .orElseGet(() -> subBudgetRepository.save(SubBudget.createManual(
-                                    command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), baseSubBudget.name(), baseSubBudget.plannedAmount())));
+                    Optional<SubBudget> existingSubBudget = subBudgetRepository.findManualActiveByAccountIdAndBudgetIdAndCategoryIdAndParticipantIdAndName(
+                            command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), null, baseSubBudget.name());
+                    if (existingSubBudget.isPresent()) {
+                        preservedSubBudgetCount++;
+                        if (existingSubBudget.get().plannedAmount().amount().compareTo(baseSubBudget.plannedAmount().amount()) != 0) {
+                            preservedSubBudgetDifferentAmountCount++;
+                        }
+                    } else {
+                        subBudgetRepository.save(SubBudget.createManual(
+                                command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), baseSubBudget.name(), baseSubBudget.plannedAmount()));
+                    }
                 }
             }
-            String message = "Planificación anual " + year + " lista: " + createdBudgets.size() + " meses creados y " + reusedMonthCount + " reutilizados.";
-            return new AnnualBudgetResponse(command.accountId(), year, createdBudgets, createdBudgets.size(), reusedMonthCount, message);
+            String message = "Planificación anual " + year + " lista: " + createdBudgets.size() + " meses creados y " + reusedMonthCount + " reutilizados."
+                    + " Se conservaron " + preservedSubBudgetCount + " subpresupuestos existentes"
+                    + (preservedSubBudgetDifferentAmountCount == 0
+                    ? "."
+                    : "; " + preservedSubBudgetDifferentAmountCount + " con importe diferente al solicitado; no se modificaron.");
+            return new AnnualBudgetResponse(command.accountId(), year, createdBudgets, createdBudgets.size(), reusedMonthCount,
+                    preservedSubBudgetCount, preservedSubBudgetDifferentAmountCount, message);
         } catch (BusinessRuleViolationException ex) {
             if ("BUDGET_TARGET_ALREADY_EXISTS".equals(ex.code())) {
                 throw new BusinessRuleViolationException("ANNUAL_BUDGET_MONTH_ALREADY_EXISTS", "At least one budget month already exists for the requested year.", ex);

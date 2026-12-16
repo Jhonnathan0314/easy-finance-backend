@@ -288,6 +288,9 @@ class BudgetManagementUseCaseTest {
 
         assertThat(response.createdMonthCount()).isZero();
         assertThat(response.reusedMonthCount()).isEqualTo(12);
+        assertThat(response.preservedSubBudgetCount()).isEqualTo(12);
+        assertThat(response.preservedSubBudgetDifferentAmountCount()).isEqualTo(12);
+        assertThat(response.message()).contains("12 con importe diferente al solicitado");
         verify(budgetRepository, times(0)).save(any(Budget.class));
         verify(subBudgetRepository, times(0)).save(any(SubBudget.class));
     }
