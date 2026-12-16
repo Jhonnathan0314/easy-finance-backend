@@ -5,7 +5,13 @@ import java.util.List;
 public record AnnualBudgetResponseDto(
         Long accountId,
         Integer year,
-        List<BudgetResponseDto> createdBudgets
+        List<BudgetResponseDto> createdBudgets,
+        int createdMonthCount,
+        int reusedMonthCount,
+        String message
 ) {
+    public AnnualBudgetResponseDto(Long accountId, Integer year, List<BudgetResponseDto> createdBudgets) {
+        this(accountId, year, createdBudgets, createdBudgets == null ? 0 : createdBudgets.size(), 0, null);
+    }
 }
 

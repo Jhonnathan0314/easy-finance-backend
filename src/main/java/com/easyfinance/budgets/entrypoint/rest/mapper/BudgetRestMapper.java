@@ -137,7 +137,10 @@ public final class BudgetRestMapper {
         return new AnnualBudgetResponseDto(
                 response.accountId(),
                 response.year(),
-                response.createdBudgets().stream().map(BudgetRestMapper::toDto).toList()
+                response.createdBudgets().stream().map(BudgetRestMapper::toDto).toList(),
+                response.createdMonthCount(),
+                response.reusedMonthCount(),
+                response.message()
         );
     }
 

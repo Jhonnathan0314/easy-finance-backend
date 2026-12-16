@@ -247,17 +247,49 @@ class BudgetManagementUseCaseTest {
     }
 
     @Test
-    void annualBudgetFailsWhenAnyMonthAlreadyExists() {
+    void annualBudgetReusesExistingMonthsAndCreatesOnlyMissingOnes() {
         givenAccess(AccountParticipantRole.ACCOUNT_ADMIN, AccountStatus.ACTIVE);
-        when(budgetRepository.findByAccountIdAndYearAndMonth(1L, 2026, 1)).thenReturn(Optional.empty());
-        when(budgetRepository.findByAccountIdAndYearAndMonth(1L, 2026, 2)).thenReturn(Optional.of(persistedBudget(Budget.create(1L, 2026, 2, "Feb"), 20L)));
+        for (int month = 1; month <= 12; month++) {
+            when(budgetRepository.findByAccountIdAndYearAndMonth(1L, 2026, month))
+                    .thenReturn(month == 2 ? Optional.of(persistedBudget(Budget.create(1L, 2026, 2, "Feb"), 20L)) : Optional.empty());
+        }
+        when(budgetRepository.save(any(Budget.class))).thenAnswer(invocation -> persistedBudget(invocation.getArgument(0), 100L + invocation.<Budget>getArgument(0).month()));
+        when(catalogValidationPort.findCategoryForValidation(1L, 7L)).thenReturn(Optional.of(new CategoryValidationView(7L, 1L, CategoryType.EXPENSE, CatalogStatus.ACTIVE)));
+        when(subBudgetRepository.save(any(SubBudget.class))).thenAnswer(invocation -> persistedSubBudget(invocation.getArgument(0), 200L + invocation.<SubBudget>getArgument(0).budgetId()));
 
-        assertThatThrownBy(() -> useCase.createAnnualBudget(new CreateAnnualBudgetCommand(
-                1L, 2026, "Presupuesto 2026", BudgetStatus.ACTIVE, List.of()
-        ))).isInstanceOfSatisfying(BusinessRuleViolationException.class, ex ->
-                assertThat(ex.code()).isEqualTo("ANNUAL_BUDGET_MONTH_ALREADY_EXISTS"));
+        var response = useCase.createAnnualBudget(new CreateAnnualBudgetCommand(
+                1L, 2026, "Presupuesto 2026", BudgetStatus.ACTIVE,
+                List.of(new CreateAnnualSubBudgetBaseCommand("Mercado", 7L, Money.cop(new BigDecimal("800000"))))
+        ));
 
+        assertThat(response.createdMonthCount()).isEqualTo(11);
+        assertThat(response.reusedMonthCount()).isEqualTo(1);
+        assertThat(response.createdBudgets()).hasSize(11);
+        assertThat(response.message()).contains("11 meses creados y 1 reutilizados");
+        verify(budgetRepository, times(11)).save(any(Budget.class));
+        verify(subBudgetRepository, times(12)).save(any(SubBudget.class));
+    }
+
+    @Test
+    void annualBudgetIsIdempotentAndPreservesExistingManualAmounts() {
+        givenAccess(AccountParticipantRole.ACCOUNT_ADMIN, AccountStatus.ACTIVE);
+        when(catalogValidationPort.findCategoryForValidation(1L, 7L)).thenReturn(Optional.of(new CategoryValidationView(7L, 1L, CategoryType.EXPENSE, CatalogStatus.ACTIVE)));
+        for (int month = 1; month <= 12; month++) {
+            Budget budget = persistedBudget(Budget.create(1L, 2027, month, "Presupuesto 2027"), 100L + month);
+            when(budgetRepository.findByAccountIdAndYearAndMonth(1L, 2027, month)).thenReturn(Optional.of(budget));
+            when(subBudgetRepository.findManualActiveByAccountIdAndBudgetIdAndCategoryIdAndParticipantIdAndName(1L, budget.id(), 7L, null, "Mercado"))
+                    .thenReturn(Optional.of(persistedSubBudget(SubBudget.createManual(1L, budget.id(), 7L, "Mercado", Money.cop(new BigDecimal("123456"))), 500L + month)));
+        }
+
+        var response = useCase.createAnnualBudget(new CreateAnnualBudgetCommand(
+                1L, 2027, "Presupuesto 2027", BudgetStatus.ACTIVE,
+                List.of(new CreateAnnualSubBudgetBaseCommand("Mercado", 7L, Money.cop(new BigDecimal("800000"))))
+        ));
+
+        assertThat(response.createdMonthCount()).isZero();
+        assertThat(response.reusedMonthCount()).isEqualTo(12);
         verify(budgetRepository, times(0)).save(any(Budget.class));
+        verify(subBudgetRepository, times(0)).save(any(SubBudget.class));
     }
 
     @Test

@@ -168,15 +168,20 @@ public class BudgetManagementUseCase implements
     @Transactional
     public AnnualBudgetResponse createAnnualBudget(CreateAnnualBudgetCommand command) {
         accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), currentParticipantId());
+        lockAccountWrite(command.accountId());
+        int year = requireYear(command.year());
         PeriodResolver operative = periodResolution.operative(command.accountId());
+        List<Budget> monthlyBudgets = new ArrayList<>(12);
+        int reusedMonthCount = 0;
         for (int month = 1; month <= 12; month++) {
             Optional<Budget> existing = budgetRepository.findByAccountIdAndYearAndMonth(command.accountId(), command.year(), month);
             if (existing.isPresent()) {
-                ResolvedPeriod target = operative.resolve(YearMonth.of(requireYear(command.year()), month));
+                ResolvedPeriod target = operative.resolve(YearMonth.of(year, month));
                 if (existing.get().periodType() != target.type()) {
                     throw typeConflict(existing.get(), target.type());
                 }
-                throw new BusinessRuleViolationException("ANNUAL_BUDGET_MONTH_ALREADY_EXISTS", "At least one budget month already exists for the requested year.");
+                monthlyBudgets.add(existing.get());
+                reusedMonthCount++;
             }
         }
 
@@ -188,29 +193,28 @@ public class BudgetManagementUseCase implements
             }
             validateActiveCategory(command.accountId(), baseSubBudget.categoryId());
         });
-        List<ResolvedPeriod> targets = operative.range(YearMonth.of(requireYear(command.year()), 1), YearMonth.of(command.year(), 12));
-        for (ResolvedPeriod target : targets) {
-            ensureNoOverlap(command.accountId(), target, null);
-        }
-
         try {
             List<BudgetResponse> createdBudgets = new ArrayList<>();
             for (int month = 1; month <= 12; month++) {
-                ResolvedPeriod target = targets.get(month - 1);
-                Budget createdBudget = budgetRepository.save(Budget.create(command.accountId(), command.year(), month, command.name(), target.type(), target.start(), target.end()).update(command.name(), status));
-                materializeInterestOnlyForBudget(command.accountId(), createdBudget);
-                for (CreateAnnualSubBudgetBaseCommand baseSubBudget : baseSubBudgets) {
-                    subBudgetRepository.save(SubBudget.createManual(
-                            command.accountId(),
-                            createdBudget.id(),
-                            baseSubBudget.categoryId(),
-                            baseSubBudget.name(),
-                            baseSubBudget.plannedAmount()
-                    ));
+                int targetMonth = month;
+                Budget monthlyBudget = monthlyBudgets.stream().filter(budget -> budget.month() == targetMonth).findFirst().orElse(null);
+                if (monthlyBudget == null) {
+                    ResolvedPeriod target = operative.resolve(YearMonth.of(year, month));
+                    ensureNoOverlap(command.accountId(), target, null);
+                    monthlyBudget = budgetRepository.save(Budget.create(command.accountId(), year, month, command.name(), target.type(), target.start(), target.end()).update(command.name(), status));
+                    materializeInterestOnlyForBudget(command.accountId(), monthlyBudget);
+                    createdBudgets.add(toBudgetResponse(monthlyBudget));
                 }
-                createdBudgets.add(toBudgetResponse(createdBudget));
+                for (CreateAnnualSubBudgetBaseCommand baseSubBudget : baseSubBudgets) {
+                    final Budget targetBudget = monthlyBudget;
+                    subBudgetRepository.findManualActiveByAccountIdAndBudgetIdAndCategoryIdAndParticipantIdAndName(
+                                    command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), null, baseSubBudget.name())
+                            .orElseGet(() -> subBudgetRepository.save(SubBudget.createManual(
+                                    command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), baseSubBudget.name(), baseSubBudget.plannedAmount())));
+                }
             }
-            return new AnnualBudgetResponse(command.accountId(), command.year(), createdBudgets);
+            String message = "Planificación anual " + year + " lista: " + createdBudgets.size() + " meses creados y " + reusedMonthCount + " reutilizados.";
+            return new AnnualBudgetResponse(command.accountId(), year, createdBudgets, createdBudgets.size(), reusedMonthCount, message);
         } catch (BusinessRuleViolationException ex) {
             if ("BUDGET_TARGET_ALREADY_EXISTS".equals(ex.code())) {
                 throw new BusinessRuleViolationException("ANNUAL_BUDGET_MONTH_ALREADY_EXISTS", "At least one budget month already exists for the requested year.", ex);
