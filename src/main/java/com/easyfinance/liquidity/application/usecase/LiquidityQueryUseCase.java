@@ -151,9 +151,10 @@ public class LiquidityQueryUseCase implements Queries {
         BigDecimal liabilityTotal = BigDecimal.ZERO;
         for (FaRow fa : accounts) {
             OpeningRow opening = openings.get(fa.id());
-            boolean usable = opening != null && !asOf.isBefore(opening.balanceDate());
+            boolean card = !fa.kind().isLiquid();
+            boolean usable = card ? cardBalances.containsKey(fa.id()) : opening != null && !asOf.isBefore(opening.balanceDate());
             BigDecimal balance = null;
-            String status = opening == null ? "NOT_INITIALIZED" : usable ? "OK" : "NOT_YET_OPEN";
+            String status = card ? (usable ? "OK" : "NO_OPERATIONAL_DEBT") : opening == null ? "NOT_INITIALIZED" : usable ? "OK" : "NOT_YET_OPEN";
             if (usable) {
                 balance = fa.kind().isLiquid()
                         ? BalanceMath.liquid(opening.amount(), liquid.getOrDefault(fa.id(), Map.of())).computed()
@@ -190,11 +191,17 @@ public class LiquidityQueryUseCase implements Queries {
                 }
             }
         }
+        for (var card : cardReader.operationalCards(accountId, asOf)) {
+            if (card.financialAccountId() == null && (owner == null || owner.equals(card.ownerParticipantId()))) {
+                cardLines.add(new AccountLine(null, card.name(), "CREDIT_CARD", card.ownerParticipantId(), card.configured() ? "OK" : "NOT_CONFIGURED", null, card.debtTotal()));
+                liabilityTotal = liabilityTotal.add(card.debtTotal());
+            }
+        }
         // INACTIVE cards that keep a residual liability still count (never disappear for being inactive) and are reported apart
         List<Long> inactiveWithBalance = new ArrayList<>();
         for (CardLiabilityReader.CardBalance cb : cardBalances.values()) {
             if (cb.inactive() && (owner == null || owner.equals(cb.account().ownerParticipantId()))) {
-                cardLines.add(new AccountLine(cb.account().id(), cb.account().name(), cb.account().kind().name(), cb.account().ownerParticipantId(), "OK", cb.opening().balanceDate(), cb.balance()));
+                cardLines.add(new AccountLine(cb.account().id(), cb.account().name(), cb.account().kind().name(), cb.account().ownerParticipantId(), "OK", cb.opening() == null ? null : cb.opening().balanceDate(), cb.balance()));
                 liabilityTotal = liabilityTotal.add(cb.balance());
                 inactiveWithBalance.add(cb.account().id());
             }
