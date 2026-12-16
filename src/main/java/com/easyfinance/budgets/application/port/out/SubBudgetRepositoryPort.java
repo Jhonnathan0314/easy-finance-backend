@@ -14,6 +14,11 @@ public interface SubBudgetRepositoryPort {
 
     Optional<SubBudget> findDebtDerivedByAccountIdAndBudgetIdAndDebtId(Long accountId, Long budgetId, Long debtId);
 
+    default Optional<SubBudget> findDebtDerivedActiveByAccountIdAndBudgetIdAndDebtId(Long accountId, Long budgetId, Long debtId) {
+        return findDebtDerivedByAccountIdAndBudgetIdAndDebtId(accountId, budgetId, debtId)
+                .filter(subBudget -> subBudget.status() == com.easyfinance.budgets.domain.model.SubBudgetStatus.ACTIVE);
+    }
+
     List<SubBudget> findDebtDerivedActiveByAccountIdAndDebtId(Long accountId, Long debtId);
 
     List<SubBudget> findByAccountIdAndBudgetId(Long accountId, Long budgetId);

@@ -23,6 +23,8 @@ public interface BudgetDebtImpactPort {
 
     default void cancelFutureImpactsForDebt(Long accountId, Long debtId, java.time.LocalDate effectiveDate) { }
 
+    default void materializeInterestOnlyForBudget(Long accountId, Integer year, Integer month) { }
+
     void cancelActiveImpactsForDebt(Long accountId, Long debtId);
 
     /** True when the debt has (or had) budget impacts in any status. EF-03 does not reconcile such debts. */

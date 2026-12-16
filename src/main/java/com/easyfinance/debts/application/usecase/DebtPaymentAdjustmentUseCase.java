@@ -134,7 +134,7 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
                 savedPayment.amount(),
                 savedPayment.paymentDate()
         );
-        if (savedDebt.originExpenseId() != null) {
+        if (savedDebt.originExpenseId() != null || savedDebt.includeInBudget()) {
             budgetDebtImpactPort.applyDebtPaymentToImpacts(new ApplyDebtPaymentImpactCommand(
                     savedDebt.accountId(),
                     savedDebt.id(),
@@ -175,7 +175,20 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         Debt reverted = revert(debt, payment);
         DebtPayment cancelled = payment.cancel();
         paymentRepository.save(cancelled);
-        debtRepository.save(reverted);
+        Debt savedDebt = debtRepository.save(reverted);
+        if (savedDebt.originExpenseId() != null || savedDebt.includeInBudget()) {
+            if (savedDebt.includeInBudget()) {
+                if (savedDebt.isInterestOnly()) {
+                    budgetDebtImpactPort.createInterestOnlyBudgetPlan(new com.easyfinance.budgets.application.command.CreateInterestOnlyBudgetPlanCommand(
+                            savedDebt.accountId(), savedDebt.id(), savedDebt.participantId(), savedDebt.name(), savedDebt.budgetCategoryId(),
+                            com.easyfinance.shared.domain.Money.cop(savedDebt.expectedInterest()), payment.paymentDate()));
+                } else {
+                    budgetDebtImpactPort.createImpactsForManualDebt(new com.easyfinance.budgets.application.command.CreateManualDebtBudgetPlanCommand(
+                            savedDebt.accountId(), savedDebt.id(), savedDebt.participantId(), savedDebt.name(), savedDebt.budgetCategoryId(),
+                            savedDebt.installmentCount(), savedDebt.installmentAmount(), savedDebt.startDate(), payment.paymentDate()));
+                }
+            }
+        }
         debtPaymentExpenseSyncPort.cancelExpenseForDebtPayment(accountId, paymentId);
         if (audit != null) audit.record(new AuditEvent("DEBT_PAYMENT_CANCELLED", "DEBT_PAYMENT", paymentId, accountId,
                 currentUser().userId(), currentUser().participantId(), Map.of(), paymentSnapshot(payment), paymentSnapshot(cancelled)));
@@ -209,7 +222,7 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
 
     private Debt revert(Debt debt, DebtPayment payment) {
         Debt reverted = debt.revertPayment(payment.capitalAmount());
-        if (debt.originExpenseId() != null) {
+        if (debt.originExpenseId() != null || debt.includeInBudget()) {
             budgetDebtImpactPort.revertDebtPaymentFromImpacts(debt.accountId(), debt.id(), debt.isInterestOnly() ? payment.interestAmount() : payment.amount());
         }
         return reverted;

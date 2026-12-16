@@ -166,7 +166,7 @@ public class DebtManagementUseCase implements
             }
             budgetDebtImpactPort.createImpactsForManualDebt(new CreateManualDebtBudgetPlanCommand(
                     saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.budgetCategoryId(), saved.installmentCount(),
-                    saved.installmentAmount(), saved.startDate()));
+                    saved.installmentAmount(), saved.startDate(), null));
         }
         recordAudit("DEBT_CREATED", saved, null, saved, currentUser);
         return toResponse(saved);
@@ -295,7 +295,7 @@ public class DebtManagementUseCase implements
             } else {
                 budgetDebtImpactPort.createImpactsForManualDebt(new CreateManualDebtBudgetPlanCommand(
                         saved.accountId(), saved.id(), saved.participantId(), saved.name(), saved.budgetCategoryId(),
-                        saved.installmentCount(), saved.installmentAmount(), saved.startDate().isBefore(effectiveDate) ? effectiveDate : saved.startDate()));
+                        saved.installmentCount(), saved.installmentAmount(), saved.startDate(), effectiveDate));
             }
         } else {
             budgetDebtImpactPort.cancelFutureImpactsForDebt(saved.accountId(), saved.id(), effectiveDate);

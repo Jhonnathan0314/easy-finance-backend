@@ -30,6 +30,7 @@ import com.easyfinance.budgets.application.port.out.BudgetImpactRepositoryPort;
 import com.easyfinance.budgets.application.port.out.BudgetExpenseExecutionQueryPort;
 import com.easyfinance.budgets.application.port.out.BudgetRepositoryPort;
 import com.easyfinance.budgets.application.port.out.SubBudgetRepositoryPort;
+import com.easyfinance.debts.application.port.out.DebtRepositoryPort;
 import com.easyfinance.budgets.application.query.ListBudgetsQuery;
 import com.easyfinance.budgets.application.response.BudgetDetailResponse;
 import com.easyfinance.budgets.application.response.BudgetImpactResponse;
@@ -109,6 +110,8 @@ public class BudgetManagementUseCase implements
     private final BudgetExpenseExecutionQueryPort expenseExecutionQueryPort;
     private final PeriodResolutionService periodResolution;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private DebtRepositoryPort debtRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AuditEventPort audit;
 
     public BudgetManagementUseCase(
@@ -147,6 +150,7 @@ public class BudgetManagementUseCase implements
             }
             Budget before = existing.get();
             Budget saved = budgetRepository.save(before.update(command.name(), command.status()));
+            materializeInterestOnlyForBudget(command.accountId(), saved);
             recordAudit("BUDGET_UPDATED", saved, before, saved);
             return toBudgetResponse(saved);
         }
@@ -155,6 +159,7 @@ public class BudgetManagementUseCase implements
         ensureNoOverlap(command.accountId(), period, null);
         Budget probe = Budget.create(command.accountId(), command.year(), command.month(), command.name(), period.type(), period.start(), period.end());
         Budget saved = budgetRepository.save(probe.update(command.name(), command.status()));
+        materializeInterestOnlyForBudget(command.accountId(), saved);
         recordAudit("BUDGET_CREATED", saved, null, saved);
         return toBudgetResponse(saved);
     }
@@ -193,6 +198,7 @@ public class BudgetManagementUseCase implements
             for (int month = 1; month <= 12; month++) {
                 ResolvedPeriod target = targets.get(month - 1);
                 Budget createdBudget = budgetRepository.save(Budget.create(command.accountId(), command.year(), month, command.name(), target.type(), target.start(), target.end()).update(command.name(), status));
+                materializeInterestOnlyForBudget(command.accountId(), createdBudget);
                 for (CreateAnnualSubBudgetBaseCommand baseSubBudget : baseSubBudgets) {
                     subBudgetRepository.save(SubBudget.createManual(
                             command.accountId(),
@@ -572,16 +578,23 @@ public class BudgetManagementUseCase implements
         Set<YearMonth> assignedLabels = new HashSet<>();
         for (int installmentIndex = 0; installmentIndex < command.installmentCount(); installmentIndex++) {
             LocalDate installmentDate = command.firstInstallmentDate().plusMonths(installmentIndex);
+            if (command.effectiveDate() != null && installmentDate.isBefore(command.effectiveDate())) {
+                continue;
+            }
             Budget budget = getOrCreateBudgetFor(command.accountId(), installmentDate);
             if (!assignedLabels.add(budget.label())) {
                 throw new BusinessRuleViolationException("BUDGET_IMPACT_CREATION_FAILED", "Two installments fall in the same budget period (" + budget.label() + ").");
             }
             SubBudget subBudget = subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(command.accountId(), budget.id(), command.debtId())
                     .orElseGet(() -> subBudgetRepository.save(SubBudget.createDebtDerived(command.accountId(), budget.id(), command.categoryId(), command.participantId(), command.debtId(), "Debt: " + command.debtName(), command.installmentAmount())));
+            if (subBudget.status() != com.easyfinance.budgets.domain.model.SubBudgetStatus.ACTIVE) {
+                subBudget = subBudgetRepository.save(subBudget.activateDebtDerived());
+            }
             if (subBudget.categoryId() == null ? command.categoryId() != null : !subBudget.categoryId().equals(command.categoryId())) {
                 subBudget = subBudgetRepository.save(subBudget.updateDebtDerived(command.categoryId(), subBudget.name(), subBudget.plannedAmount()));
             }
-            if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month()).isEmpty()) {
+            if (impactRepository.findByAccountIdAndDebtIdAndPeriod(command.accountId(), command.debtId(), budget.year(), budget.month())
+                    .filter(i -> i.status() != com.easyfinance.budgets.domain.model.BudgetImpactStatus.CANCELLED).isEmpty()) {
                 impactRepository.save(BudgetImpact.createDebtInstallment(command.accountId(), budget.id(), subBudget.id(), command.debtId(), null, budget.year(), budget.month(), command.installmentAmount()));
             }
         }
@@ -594,6 +607,9 @@ public class BudgetManagementUseCase implements
         Budget budget = getOrCreateBudgetFor(command.accountId(), command.effectiveDate());
         SubBudget subBudget = subBudgetRepository.findDebtDerivedByAccountIdAndBudgetIdAndDebtId(command.accountId(), budget.id(), command.debtId())
                 .orElseGet(() -> subBudgetRepository.save(SubBudget.createDebtDerived(command.accountId(), budget.id(), command.categoryId(), command.participantId(), command.debtId(), "Interest: " + command.debtName(), command.expectedInterest())));
+        if (subBudget.status() != com.easyfinance.budgets.domain.model.SubBudgetStatus.ACTIVE) {
+            subBudget = subBudgetRepository.save(subBudget.activateDebtDerived());
+        }
         if (subBudget.categoryId() == null ? command.categoryId() != null : !subBudget.categoryId().equals(command.categoryId())) {
             subBudget = subBudgetRepository.save(subBudget.updateDebtDerived(command.categoryId(), subBudget.name(), command.expectedInterest()));
         }
@@ -667,6 +683,25 @@ public class BudgetManagementUseCase implements
         }
     }
 
+    @Override
+    @Transactional
+    public void materializeInterestOnlyForBudget(Long accountId, Integer year, Integer month) {
+        if (debtRepository == null) return;
+        Budget budget = budgetRepository.findByAccountIdAndYearAndMonth(accountId, year, month).orElse(null);
+        if (budget == null || budget.periodEnd().isBefore(LocalDate.now(com.easyfinance.shared.application.BusinessClock.ZONE))) return;
+        for (var debt : debtRepository.findActiveByAccountId(accountId)) {
+            if (debt.isInterestOnly() && debt.includeInBudget() && !debt.startDate().isAfter(budget.periodEnd())) {
+                createInterestOnlyBudgetPlan(new CreateInterestOnlyBudgetPlanCommand(
+                        debt.accountId(), debt.id(), debt.participantId(), debt.name(), debt.budgetCategoryId(),
+                        Money.cop(debt.expectedInterest()), budget.periodStart()));
+            }
+        }
+    }
+
+    private void materializeInterestOnlyForBudget(Long accountId, Budget budget) {
+        materializeInterestOnlyForBudget(accountId, budget.year(), budget.month());
+    }
+
     private void cancelUnreachedFutureImpacts(Long accountId, Long debtId, LocalDate settlementDate) {
         List<BudgetImpact> impacts = impactRepository.findNonCancelledByAccountIdAndDebtIdOrderByPeriod(accountId, debtId);
         Set<Long> futureSubBudgetIds = new HashSet<>();
@@ -727,8 +762,10 @@ public class BudgetManagementUseCase implements
         }
         ensureNoOverlap(accountId, period, null);
         String name = "Budget " + period.label().getYear() + "-" + String.format("%02d", period.label().getMonthValue());
-        return budgetRepository.getOrCreate(Budget.create(accountId, period.label().getYear(), period.label().getMonthValue(), name,
+        Budget created = budgetRepository.getOrCreate(Budget.create(accountId, period.label().getYear(), period.label().getMonthValue(), name,
                 period.type(), period.start(), period.end()));
+        materializeInterestOnlyForBudget(accountId, created);
+        return created;
     }
 
     private ResolvedPeriod creationPeriod(Long accountId, YearMonth label, PeriodType requested) {

@@ -12,10 +12,11 @@ public record CreateManualDebtBudgetPlanCommand(
         Long categoryId,
         Integer installmentCount,
         Money installmentAmount,
-        LocalDate firstInstallmentDate
+        LocalDate firstInstallmentDate,
+        LocalDate effectiveDate
 ) {
     public CreateManualDebtBudgetPlanCommand(Long accountId, Long debtId, Long participantId, String debtName,
                                              Integer installmentCount, Money installmentAmount, LocalDate firstInstallmentDate) {
-        this(accountId, debtId, participantId, debtName, null, installmentCount, installmentAmount, firstInstallmentDate);
+        this(accountId, debtId, participantId, debtName, null, installmentCount, installmentAmount, firstInstallmentDate, null);
     }
 }

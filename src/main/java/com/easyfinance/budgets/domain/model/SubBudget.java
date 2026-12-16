@@ -105,6 +105,13 @@ public final class SubBudget {
         return new SubBudget(id, accountId, budgetId, categoryId, categoryScope, participantId, debtId, name, plannedAmount, spentAmount, SubBudgetStatus.INACTIVE, sourceType, recurringGroupId, createdAt, updatedAt);
     }
 
+    public SubBudget activateDebtDerived() {
+        if (sourceType != SubBudgetSourceType.DEBT_DERIVED) {
+            throw new BusinessRuleViolationException("SUB_BUDGET_SOURCE_NOT_EDITABLE", "Only debt-derived sub-budgets can be activated from debt planning.");
+        }
+        return new SubBudget(id, accountId, budgetId, categoryId, categoryScope, participantId, debtId, name, plannedAmount, spentAmount, SubBudgetStatus.ACTIVE, sourceType, recurringGroupId, createdAt, updatedAt);
+    }
+
     public SubBudget updateDebtDerived(Long categoryId, String name, Money plannedAmount) {
         if (sourceType != SubBudgetSourceType.DEBT_DERIVED) {
             throw new BusinessRuleViolationException("SUB_BUDGET_SOURCE_NOT_EDITABLE", "Only debt-derived sub-budgets can be updated from debt planning.");
