@@ -15,6 +15,9 @@ logs/
 .env
 .env.*
 !.env.example
+# Modos de ejecución (sin secretos): se versionan
+!.env.local
+!.env.production
 
 *.tmp
 *.temp

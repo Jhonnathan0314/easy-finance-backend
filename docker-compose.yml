@@ -51,6 +51,10 @@ services:
   frontend:
     build:
       context: ../easy-finance-frontend
+      args:
+        ANGULAR_CONFIGURATION: ${ANGULAR_CONFIGURATION:-production}
+    # Un nombre de imagen por modo: cambiar de modo no obliga a reconstruir si ya se construyó antes (ver docs/EJECUCION_LOCAL_PRODUCCION.md).
+    image: ${FRONTEND_IMAGE:-easy-finance-backend-frontend}
     container_name: easy-finance-frontend
     depends_on:
       app:
