@@ -386,6 +386,33 @@ class BudgetManagementUseCaseTest {
     }
 
     @Test
+    void allowsDifferentManualConceptsForSameCategoryAndParticipant() {
+        givenAccess(AccountParticipantRole.ACCOUNT_ADMIN, AccountStatus.ACTIVE);
+        givenAssignedParticipant(20L, AccountParticipantStatus.ACTIVE);
+        when(budgetRepository.findByAccountIdAndId(1L, 50L)).thenReturn(Optional.of(persistedBudget(Budget.create(1L, 2027, 1, "Enero"), 50L)));
+        when(catalogValidationPort.findCategoryForValidation(1L, 16L)).thenReturn(Optional.of(new CategoryValidationView(16L, 1L, CategoryType.EXPENSE, CatalogStatus.ACTIVE)));
+        when(subBudgetRepository.save(any(SubBudget.class))).thenAnswer(invocation -> persistedSubBudget(invocation.getArgument(0), 70L));
+
+        useCase.createSubBudget(new CreateSubBudgetCommand(1L, 50L, 16L, 20L, " Medicamentos ", Money.cop(new BigDecimal("100000")), CategoryBudgetScope.EXACT));
+        useCase.createSubBudget(new CreateSubBudgetCommand(1L, 50L, 16L, 20L, "Terapias Mary", Money.cop(new BigDecimal("500000")), CategoryBudgetScope.DESCENDANTS));
+
+        verify(subBudgetRepository, times(2)).save(any(SubBudget.class));
+    }
+
+    @Test
+    void rejectsNormalizedDuplicateManualConcept() {
+        givenAccess(AccountParticipantRole.ACCOUNT_ADMIN, AccountStatus.ACTIVE);
+        when(budgetRepository.findByAccountIdAndId(1L, 50L)).thenReturn(Optional.of(persistedBudget(Budget.create(1L, 2027, 1, "Enero"), 50L)));
+        when(catalogValidationPort.findCategoryForValidation(1L, 16L)).thenReturn(Optional.of(new CategoryValidationView(16L, 1L, CategoryType.EXPENSE, CatalogStatus.ACTIVE)));
+        when(subBudgetRepository.findManualActiveByAccountIdAndBudgetIdAndCategoryIdAndParticipantIdAndName(1L, 50L, 16L, null, "medicamentos mary"))
+                .thenReturn(Optional.of(persistedSubBudget(SubBudget.createManual(1L, 50L, 16L, null, "Medicamentos Mary", Money.cop(new BigDecimal("100000"))), 1881L)));
+
+        assertThatThrownBy(() -> useCase.createSubBudget(new CreateSubBudgetCommand(1L, 50L, 16L, null, "  medicamentos mary  ", Money.cop(new BigDecimal("120000")), CategoryBudgetScope.EXACT)))
+                .isInstanceOfSatisfying(ConflictException.class, ex -> assertThat(ex.code()).isEqualTo("BUDGET_SUB_BUDGET_DUPLICATE"));
+        verify(subBudgetRepository, org.mockito.Mockito.never()).save(any(SubBudget.class));
+    }
+
+    @Test
     void adminUpdatesManualSubBudgetParticipantAssignment() {
         givenAccess(AccountParticipantRole.ACCOUNT_ADMIN, AccountStatus.ACTIVE);
         givenAssignedParticipant(20L, AccountParticipantStatus.ACTIVE);
@@ -621,6 +648,27 @@ class BudgetManagementUseCaseTest {
                 .containsExactly(new BigDecimal("20000.00"), new BigDecimal("60000.00"));
         assertThat(response.subBudgets().stream().map(subBudget -> subBudget.spentAmount()).reduce(BigDecimal.ZERO, BigDecimal::add))
                 .isEqualByComparingTo("80000.00");
+    }
+
+    @Test
+    void budgetDetailDistributesExecutionOnceAcrossExactAndDescendantConcepts() {
+        givenAccess(AccountParticipantRole.ACCOUNT_MEMBER, AccountStatus.ACTIVE);
+        Budget budget = persistedBudget(Budget.create(1L, 2026, 5, "May"), 50L);
+        SubBudget exact = SubBudget.restore(70L, 1L, 50L, 7L, 20L, null, "Medicamentos", Money.cop(new BigDecimal("100000")), Money.zeroCop(), SubBudgetStatus.ACTIVE, SubBudgetSourceType.MANUAL, null, CategoryBudgetScope.EXACT, Instant.now(), Instant.now());
+        SubBudget descendants = SubBudget.restore(71L, 1L, 50L, 7L, 20L, null, "Terapias", Money.cop(new BigDecimal("500000")), Money.zeroCop(), SubBudgetStatus.ACTIVE, SubBudgetSourceType.MANUAL, null, CategoryBudgetScope.DESCENDANTS, Instant.now(), Instant.now());
+        BudgetExpenseExecutionQueryPort.CategoryParticipantKey key = new BudgetExpenseExecutionQueryPort.CategoryParticipantKey(7L, 20L);
+        when(budgetRepository.findByAccountIdAndYearAndMonth(1L, 2026, 5)).thenReturn(Optional.of(budget));
+        when(subBudgetRepository.findByAccountIdAndBudgetId(1L, 50L)).thenReturn(List.of(exact, descendants));
+        when(impactRepository.findByAccountIdAndBudgetId(1L, 50L)).thenReturn(List.of());
+        when(expenseExecutionQueryPort.sumManualExecutionByCategoryParticipantScope(1L, LocalDate.of(2026, 5, 1), LocalDate.of(2026, 5, 31), List.of(
+                new BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey(7L, 20L, CategoryBudgetScope.EXACT),
+                new BudgetExpenseExecutionQueryPort.CategoryParticipantScopeKey(7L, 20L, CategoryBudgetScope.DESCENDANTS))))
+                .thenReturn(Map.of(key, new BigDecimal("680000.00")));
+
+        var response = useCase.getBudget(1L, 2026, 5);
+
+        assertThat(response.subBudgets().stream().map(subBudget -> subBudget.spentAmount()).reduce(BigDecimal.ZERO, BigDecimal::add))
+                .isEqualByComparingTo("680000.00");
     }
 
     @Test

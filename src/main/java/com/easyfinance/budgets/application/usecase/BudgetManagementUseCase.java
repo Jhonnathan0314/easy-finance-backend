@@ -80,6 +80,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -193,8 +194,16 @@ public class BudgetManagementUseCase implements
             }
             validateActiveCategory(command.accountId(), baseSubBudget.categoryId());
             Long participantId = assignedParticipantValidator.resolveNullableAssignedParticipantId(access, baseSubBudget.participantId());
-            return new CreateAnnualSubBudgetBaseCommand(baseSubBudget.name(), baseSubBudget.categoryId(), baseSubBudget.plannedAmount(), participantId);
+            String normalizedName = normalizeSubBudgetName(baseSubBudget.name());
+            validateProposedPayload(SubBudgetForwardAction.CREATE, normalizedName, baseSubBudget.plannedAmount());
+            return new CreateAnnualSubBudgetBaseCommand(normalizedName, baseSubBudget.categoryId(), baseSubBudget.plannedAmount(), participantId);
         }).toList();
+        Set<String> requestedKeys = new HashSet<>();
+        for (CreateAnnualSubBudgetBaseCommand baseSubBudget : baseSubBudgets) {
+            if (!requestedKeys.add(manualSubBudgetKey(baseSubBudget.categoryId(), baseSubBudget.participantId(), baseSubBudget.name()))) {
+                throw duplicateManualSubBudget();
+            }
+        }
         try {
             List<BudgetResponse> createdBudgets = new ArrayList<>();
             int preservedSubBudgetCount = 0;
@@ -219,6 +228,7 @@ public class BudgetManagementUseCase implements
                             preservedSubBudgetDifferentAmountCount++;
                         }
                     } else {
+                        validateManualSubBudgetCandidate(command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), baseSubBudget.participantId(), baseSubBudget.name(), com.easyfinance.budgets.domain.model.CategoryBudgetScope.EXACT, null);
                         subBudgetRepository.save(SubBudget.createManual(
                                 command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), baseSubBudget.participantId(), baseSubBudget.name(), baseSubBudget.plannedAmount()));
                     }
@@ -317,8 +327,9 @@ public class BudgetManagementUseCase implements
         budget.ensureActive();
         validateActiveCategory(command.accountId(), command.categoryId());
         Long assignedParticipantId = assignedParticipantValidator.resolveNullableAssignedParticipantId(access, command.participantId());
-        rejectOverlappingScope(command.accountId(), command.budgetId(), assignedParticipantId, command.categoryId(), command.categoryScope(), null);
-        SubBudget subBudget = SubBudget.createManual(command.accountId(), command.budgetId(), command.categoryId(), assignedParticipantId, command.name(), command.plannedAmount(), command.categoryScope());
+        String name = normalizeSubBudgetName(command.name());
+        validateManualSubBudgetCandidate(command.accountId(), command.budgetId(), command.categoryId(), assignedParticipantId, name, command.categoryScope(), null);
+        SubBudget subBudget = SubBudget.createManual(command.accountId(), command.budgetId(), command.categoryId(), assignedParticipantId, name, command.plannedAmount(), command.categoryScope());
         return toSubBudgetResponse(subBudgetRepository.save(subBudget));
     }
 
@@ -332,8 +343,9 @@ public class BudgetManagementUseCase implements
         validateActiveCategory(command.accountId(), command.categoryId());
         SubBudget subBudget = findSubBudget(command.accountId(), command.budgetId(), command.subBudgetId());
         Long assignedParticipantId = assignedParticipantValidator.resolveNullableAssignedParticipantId(access, command.participantId());
-        rejectOverlappingScope(command.accountId(), command.budgetId(), assignedParticipantId, command.categoryId(), command.categoryScope(), command.subBudgetId());
-        return toSubBudgetResponse(subBudgetRepository.save(subBudget.updateManual(command.categoryId(), assignedParticipantId, command.name(), command.plannedAmount(), command.categoryScope())));
+        String name = normalizeSubBudgetName(command.name());
+        validateManualSubBudgetCandidate(command.accountId(), command.budgetId(), command.categoryId(), assignedParticipantId, name, command.categoryScope(), command.subBudgetId());
+        return toSubBudgetResponse(subBudgetRepository.save(subBudget.updateManual(command.categoryId(), assignedParticipantId, name, command.plannedAmount(), command.categoryScope())));
     }
 
     @Override
@@ -396,7 +408,10 @@ public class BudgetManagementUseCase implements
         UUID groupId = sourceSubBudget == null ? null : sourceSubBudget.recurringGroupId();
         Long matchCategoryId = sourceSubBudget != null ? sourceSubBudget.categoryId() : categoryId;
         Long matchParticipantId = sourceSubBudget != null ? sourceSubBudget.participantId() : participantId;
-        String matchName = sourceSubBudget != null ? sourceSubBudget.name() : normalizedName;
+        String matchName = sourceSubBudget != null ? normalizeSubBudgetName(sourceSubBudget.name()) : normalizedName;
+        com.easyfinance.budgets.domain.model.CategoryBudgetScope proposedScope = sourceSubBudget != null
+                ? sourceSubBudget.categoryScope()
+                : com.easyfinance.budgets.domain.model.CategoryBudgetScope.EXACT;
 
         List<ForwardMonthEntry> entries = new ArrayList<>();
         entries.add(new ForwardMonthEntry(sourceBudget.year(), sourceBudget.month(), sourceBudget, sourceSubBudget, sourceStatus(action)));
@@ -424,7 +439,7 @@ public class BudgetManagementUseCase implements
             entries.add(new ForwardMonthEntry(sourceBudget.year(), month, monthBudget, matched, status));
         }
 
-        return new ForwardContext(accountId, action, sourceBudget, sourceSubBudget, categoryId, participantId, normalizedName, plannedAmount, entries);
+        return new ForwardContext(accountId, action, sourceBudget, sourceSubBudget, categoryId, participantId, normalizedName, plannedAmount, proposedScope, entries);
     }
 
     private SubBudgetForwardMonthStatus resolveStatus(SubBudgetForwardAction action, SubBudget matched, Long proposedCategoryId, Long proposedParticipantId, String proposedName, Money proposedPlannedAmount) {
@@ -436,7 +451,7 @@ public class BudgetManagementUseCase implements
         }
         boolean sameValues = Objects.equals(matched.categoryId(), proposedCategoryId)
                 && Objects.equals(matched.participantId(), proposedParticipantId)
-                && Objects.equals(matched.name(), proposedName)
+                && Objects.equals(normalizeSubBudgetName(matched.name()), normalizeSubBudgetName(proposedName))
                 && matched.plannedAmount().amount().compareTo(proposedPlannedAmount.amount()) == 0;
         return sameValues ? SubBudgetForwardMonthStatus.WILL_UPDATE : SubBudgetForwardMonthStatus.DIVERGES;
     }
@@ -477,14 +492,16 @@ public class BudgetManagementUseCase implements
             case SKIPPED_NO_BUDGET -> new SubBudgetForwardMonthResult(entry.year(), entry.month(), "SKIPPED", "BUDGET_NOT_FOUND");
             case NO_CHANGE -> new SubBudgetForwardMonthResult(entry.year(), entry.month(), "SKIPPED", "NO_CHANGE");
             case WILL_CREATE -> {
+                validateManualSubBudgetCandidate(context.accountId(), entry.budget().id(), context.proposedCategoryId(), context.proposedParticipantId(), context.proposedName(), context.proposedCategoryScope(), null);
                 SubBudget created = SubBudget.createManual(
-                        context.accountId(), entry.budget().id(), context.proposedCategoryId(), context.proposedParticipantId(), context.proposedName(), context.proposedPlannedAmount()
+                        context.accountId(), entry.budget().id(), context.proposedCategoryId(), context.proposedParticipantId(), context.proposedName(), context.proposedPlannedAmount(), context.proposedCategoryScope()
                 ).withRecurringGroupId(groupId);
                 subBudgetRepository.save(created);
                 yield new SubBudgetForwardMonthResult(entry.year(), entry.month(), "APPLIED", null);
             }
             case WILL_UPDATE, DIVERGES -> {
-                SubBudget updated = entry.current().updateManual(context.proposedCategoryId(), context.proposedParticipantId(), context.proposedName(), context.proposedPlannedAmount());
+                validateManualSubBudgetCandidate(context.accountId(), entry.budget().id(), context.proposedCategoryId(), context.proposedParticipantId(), context.proposedName(), context.proposedCategoryScope(), entry.current().id());
+                SubBudget updated = entry.current().updateManual(context.proposedCategoryId(), context.proposedParticipantId(), context.proposedName(), context.proposedPlannedAmount(), context.proposedCategoryScope());
                 if (!Objects.equals(updated.recurringGroupId(), groupId)) {
                     updated = updated.withRecurringGroupId(groupId);
                 }
@@ -529,6 +546,7 @@ public class BudgetManagementUseCase implements
             Long proposedParticipantId,
             String proposedName,
             Money proposedPlannedAmount,
+            com.easyfinance.budgets.domain.model.CategoryBudgetScope proposedCategoryScope,
             List<ForwardMonthEntry> entries
     ) {
     }
@@ -550,10 +568,26 @@ public class BudgetManagementUseCase implements
         if (accountWriteLock != null) accountWriteLock.lockWrite(accountId);
     }
 
-    private void rejectOverlappingScope(Long accountId, Long budgetId, Long participantId, Long categoryId, com.easyfinance.budgets.domain.model.CategoryBudgetScope scope, Long excludedId) {
-        if (categoryId != null && subBudgetRepository.existsActiveOverlappingCategory(accountId, budgetId, participantId, categoryId, scope, excludedId)) {
-            throw new ConflictException("BUDGET_CATEGORY_SCOPE_OVERLAP", "The category budget scope overlaps another active line for this budget and participant.");
+    private void validateManualSubBudgetCandidate(Long accountId, Long budgetId, Long categoryId, Long participantId, String name, com.easyfinance.budgets.domain.model.CategoryBudgetScope scope, Long excludedId) {
+        if (subBudgetRepository.findManualActiveByAccountIdAndBudgetIdAndCategoryIdAndParticipantIdAndName(accountId, budgetId, categoryId, participantId, name)
+                .filter(existing -> !Objects.equals(existing.id(), excludedId)).isPresent()) {
+            throw duplicateManualSubBudget();
         }
+        if (categoryId != null && subBudgetRepository.existsActiveOverlappingCategory(accountId, budgetId, participantId, categoryId, scope, excludedId)) {
+            throw new ConflictException("BUDGET_CATEGORY_SCOPE_OVERLAP", "La categoría seleccionada se solapa con otra categoría padre o descendiente para este participante.");
+        }
+    }
+
+    private ConflictException duplicateManualSubBudget() {
+        return new ConflictException("BUDGET_SUB_BUDGET_DUPLICATE", "Ya existe un subpresupuesto activo con la misma categoría, participante y concepto en este período.");
+    }
+
+    private String normalizeSubBudgetName(String name) {
+        return name == null ? null : name.trim();
+    }
+
+    private String manualSubBudgetKey(Long categoryId, Long participantId, String name) {
+        return String.valueOf(categoryId) + "|" + String.valueOf(participantId) + "|" + normalizeSubBudgetName(name).toLowerCase(Locale.ROOT);
     }
 
     @Override
