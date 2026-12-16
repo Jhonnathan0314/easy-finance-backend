@@ -96,12 +96,13 @@ public class SimpleCardQueryUseCase {
                        COALESCE((SELECT SUM(dp.capital_amount) FROM debt_payments dp WHERE dp.account_id=d.account_id AND dp.debt_id=d.id AND dp.status='ACTIVE'),0) capital_paid
                 FROM expenses e LEFT JOIN debts d ON d.account_id=e.account_id AND d.origin_expense_id=e.id
                 WHERE e.account_id=? AND e.payment_method_id=?
+                  AND e.expense_date <= ?
                   AND (e.status='ACTIVE' OR (d.id IS NOT NULL AND d.state NOT IN ('PAID','CANCELLED')))
-                ORDER BY e.expense_date,e.id""", (rs,n) -> new ExpenseRow(rs.getLong("id"),rs.getString("description"),rs.getBigDecimal("amount"),rs.getString("payment_state"),rs.getString("expense_type"),rs.getObject("expense_date", LocalDate.class),nullable(rs,"debt_id"),rs.getObject("installment_count",Integer.class),rs.getBigDecimal("capital_pending"),rs.getBigDecimal("next_installment"),rs.getString("debt_state"),rs.getObject("debt_start",LocalDate.class),rs.getObject("debt_end",LocalDate.class),rs.getBigDecimal("capital_paid")), accountId,c.paymentMethodId);
+                ORDER BY e.expense_date,e.id""", (rs,n) -> new ExpenseRow(rs.getLong("id"),rs.getString("description"),rs.getBigDecimal("amount"),rs.getString("payment_state"),rs.getString("expense_type"),rs.getObject("expense_date", LocalDate.class),nullable(rs,"debt_id"),rs.getObject("installment_count",Integer.class),rs.getBigDecimal("capital_pending"),rs.getBigDecimal("next_installment"),rs.getString("debt_state"),rs.getObject("debt_start", LocalDate.class),rs.getObject("debt_end",LocalDate.class),rs.getBigDecimal("capital_paid")), accountId,c.paymentMethodId, Date.valueOf(asOf));
         Cycle cycle = cycle(asOf, c.cutDay, c.dueDay);
         List<Long> debtIds = rows.stream().map(ExpenseRow::debtId).filter(java.util.Objects::nonNull).distinct().toList();
         java.util.Map<Long,List<PaymentRow>> payments = new java.util.HashMap<>();
-        for (Long debtId : debtIds) payments.put(debtId, jdbc.query("SELECT payment_date,payment_type,amount FROM debt_payments WHERE account_id=? AND debt_id=? AND status='ACTIVE' ORDER BY payment_date,id", (rs,n) -> new PaymentRow(rs.getObject("payment_date", LocalDate.class), rs.getString("payment_type"), rs.getBigDecimal("amount")), accountId, debtId));
+        for (Long debtId : debtIds) payments.put(debtId, jdbc.query("SELECT payment_date,payment_type,amount FROM debt_payments WHERE account_id=? AND debt_id=? AND status='ACTIVE' AND payment_date <= ? ORDER BY payment_date,id", (rs,n) -> new PaymentRow(rs.getObject("payment_date", LocalDate.class), rs.getString("payment_type"), rs.getBigDecimal("amount")), accountId, debtId, Date.valueOf(asOf)));
         BigDecimal debt = BigDecimal.ZERO, reserved = BigDecimal.ZERO, pending = BigDecimal.ZERO, next = cycle.paymentDate == null ? null : BigDecimal.ZERO, openCycle = cycle.paymentDate == null ? null : BigDecimal.ZERO;
         List<ConsumptionView> out = new ArrayList<>();
         for (ExpenseRow r : rows) {
