@@ -9,6 +9,9 @@ import com.easyfinance.analytics.application.query.MonthlyAnalyticsQuery;
 import com.easyfinance.analytics.application.response.CashflowResponse;
 import com.easyfinance.analytics.application.response.MonthlySummaryResponse;
 import com.easyfinance.budgets.application.command.DuplicateBudgetCommand;
+import com.easyfinance.budgets.application.command.CreateAnnualBudgetCommand;
+import com.easyfinance.budgets.application.command.CreateAnnualSubBudgetBaseCommand;
+import com.easyfinance.budgets.application.port.in.CreateAnnualBudgetPort;
 import com.easyfinance.budgets.application.command.UpsertBudgetCommand;
 import com.easyfinance.budgets.application.port.in.BudgetCycleAdaptationPort;
 import com.easyfinance.budgets.application.port.in.DuplicateBudgetPort;
@@ -44,6 +47,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -63,6 +67,7 @@ class PeriodsFlowIT extends PeriodsITSupport {
     @Autowired CreateInstallmentExpensePort installments;
     @Autowired CreateManualDebtPort createDebt;
     @Autowired UpdateDebtBudgetPlanPort updateDebtPlan;
+    @Autowired CreateAnnualBudgetPort createAnnualBudget;
     @Autowired RegisterCapitalMovementPort registerCapitalMovement;
     @Autowired CancelCapitalMovementPort cancelCapitalMovement;
 
@@ -157,6 +162,54 @@ class PeriodsFlowIT extends PeriodsITSupport {
                 fx.accountId(), interestOnly.id())).isEqualByComparingTo("1500000");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND debt_id = ? AND status <> 'CANCELLED'", Integer.class,
                 fx.accountId(), interestOnly.id())).isEqualTo(3);
+    }
+
+    @Test
+    void annualBudgetReuses2027MonthsMaterializedByMortgageAndVictorLoan() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        long category = category(fx.accountId(), "EXPENSE");
+
+        var mortgage = createDebt.createManualDebt(new CreateManualDebtCommand(
+                fx.accountId(), fx.admin(), "Crédito hipotecario", "2027 planning", Money.cop(new java.math.BigDecimal("20400000")), 12,
+                Money.cop(new java.math.BigDecimal("1700000")), d("2027-01-10"), null, null, null, DebtRepaymentMode.STANDARD,
+                null, null, null, null, null, false, null));
+        var victor = createDebt.createManualDebt(new CreateManualDebtCommand(
+                fx.accountId(), fx.admin(), "Préstamo don Víctor", "2027 planning", Money.cop(new java.math.BigDecimal("6000000")), null,
+                null, d("2027-01-10"), null, null, null, DebtRepaymentMode.INTEREST_ONLY,
+                new java.math.BigDecimal("0.01"), DebtInterestPeriod.MONTHLY, d("2027-01-10"), d("2027-01-10"),
+                CapitalMovementDatePrecision.EXACT, false, null));
+        updateDebtPlan.updateDebtBudgetPlan(new UpdateDebtBudgetPlanCommand(fx.accountId(), mortgage.id(), true, category));
+        updateDebtPlan.updateDebtBudgetPlan(new UpdateDebtBudgetPlanCommand(fx.accountId(), victor.id(), true, category));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budgets WHERE account_id = ? AND year = 2027", Integer.class, fx.accountId())).isEqualTo(12);
+        int budgetsBefore = jdbc.queryForObject("SELECT COUNT(*) FROM budgets WHERE account_id = ?", Integer.class, fx.accountId());
+        int impactsBefore = jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND status <> 'CANCELLED'", Integer.class, fx.accountId());
+
+        var response = createAnnualBudget.createAnnualBudget(new CreateAnnualBudgetCommand(
+                fx.accountId(), 2027, "Presupuesto 2027", BudgetStatus.ACTIVE,
+                List.of(new CreateAnnualSubBudgetBaseCommand("Mercado", category, Money.cop(new java.math.BigDecimal("800000"))))
+        ));
+
+        assertThat(response.createdMonthCount()).isZero();
+        assertThat(response.reusedMonthCount()).isEqualTo(12);
+        assertThat(response.message()).contains("0 meses creados y 12 reutilizados");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budgets WHERE account_id = ?", Integer.class, fx.accountId())).isEqualTo(budgetsBefore);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND status <> 'CANCELLED'", Integer.class, fx.accountId())).isEqualTo(impactsBefore);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sub_budgets WHERE account_id = ? AND source_type = 'MANUAL' AND name = 'Mercado'", Integer.class, fx.accountId())).isEqualTo(12);
+        assertThat(jdbc.queryForObject("SELECT repayment_mode FROM debts WHERE id = ?", String.class, victor.id())).isEqualTo("INTEREST_ONLY");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND debt_id IN (?, ?) AND period_year = 2027 AND status <> 'CANCELLED'", Integer.class, fx.accountId(), mortgage.id(), victor.id())).isEqualTo(24);
+
+        var repeated = createAnnualBudget.createAnnualBudget(new CreateAnnualBudgetCommand(
+                fx.accountId(), 2027, "Presupuesto 2027", BudgetStatus.ACTIVE,
+                List.of(new CreateAnnualSubBudgetBaseCommand("Mercado", category, Money.cop(new java.math.BigDecimal("999999"))))
+        ));
+        assertThat(repeated.createdMonthCount()).isZero();
+        assertThat(repeated.preservedSubBudgetCount()).isEqualTo(12);
+        assertThat(repeated.preservedSubBudgetDifferentAmountCount()).isEqualTo(12);
+        assertThat(repeated.message()).contains("12 con importe diferente al solicitado");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sub_budgets WHERE account_id = ? AND source_type = 'MANUAL' AND name = 'Mercado'", Integer.class, fx.accountId())).isEqualTo(12);
+        assertThat(jdbc.queryForObject("SELECT MIN(planned_amount) FROM sub_budgets WHERE account_id = ? AND source_type = 'MANUAL' AND name = 'Mercado'", java.math.BigDecimal.class, fx.accountId())).isEqualByComparingTo("800000");
     }
 
     @Test
