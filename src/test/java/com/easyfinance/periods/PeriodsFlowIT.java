@@ -188,7 +188,7 @@ class PeriodsFlowIT extends PeriodsITSupport {
 
         var response = createAnnualBudget.createAnnualBudget(new CreateAnnualBudgetCommand(
                 fx.accountId(), 2027, "Presupuesto 2027", BudgetStatus.ACTIVE,
-                List.of(new CreateAnnualSubBudgetBaseCommand("Mercado", category, Money.cop(new java.math.BigDecimal("800000"))))
+                List.of(new CreateAnnualSubBudgetBaseCommand("Mercado", category, Money.cop(new java.math.BigDecimal("800000")), fx.member()))
         ));
 
         assertThat(response.createdMonthCount()).isZero();
@@ -197,12 +197,13 @@ class PeriodsFlowIT extends PeriodsITSupport {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budgets WHERE account_id = ?", Integer.class, fx.accountId())).isEqualTo(budgetsBefore);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND status <> 'CANCELLED'", Integer.class, fx.accountId())).isEqualTo(impactsBefore);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sub_budgets WHERE account_id = ? AND source_type = 'MANUAL' AND name = 'Mercado'", Integer.class, fx.accountId())).isEqualTo(12);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sub_budgets WHERE account_id = ? AND source_type = 'MANUAL' AND name = 'Mercado' AND participant_id = ?", Integer.class, fx.accountId(), fx.member())).isEqualTo(12);
         assertThat(jdbc.queryForObject("SELECT repayment_mode FROM debts WHERE id = ?", String.class, victor.id())).isEqualTo("INTEREST_ONLY");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_impacts WHERE account_id = ? AND debt_id IN (?, ?) AND period_year = 2027 AND status <> 'CANCELLED'", Integer.class, fx.accountId(), mortgage.id(), victor.id())).isEqualTo(24);
 
         var repeated = createAnnualBudget.createAnnualBudget(new CreateAnnualBudgetCommand(
                 fx.accountId(), 2027, "Presupuesto 2027", BudgetStatus.ACTIVE,
-                List.of(new CreateAnnualSubBudgetBaseCommand("Mercado", category, Money.cop(new java.math.BigDecimal("999999"))))
+                List.of(new CreateAnnualSubBudgetBaseCommand("Mercado", category, Money.cop(new java.math.BigDecimal("999999")), fx.member()))
         ));
         assertThat(repeated.createdMonthCount()).isZero();
         assertThat(repeated.preservedSubBudgetCount()).isEqualTo(12);

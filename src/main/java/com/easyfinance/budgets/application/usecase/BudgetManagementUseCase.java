@@ -167,7 +167,7 @@ public class BudgetManagementUseCase implements
     @Override
     @Transactional
     public AnnualBudgetResponse createAnnualBudget(CreateAnnualBudgetCommand command) {
-        accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), currentParticipantId());
+        AccountAccess access = accountAuthorizationService.requireActiveAdminForActiveAccount(command.accountId(), currentParticipantId());
         lockAccountWrite(command.accountId());
         int year = requireYear(command.year());
         PeriodResolver operative = periodResolution.operative(command.accountId());
@@ -186,13 +186,15 @@ public class BudgetManagementUseCase implements
         }
 
         BudgetStatus status = command.status() == null ? com.easyfinance.budgets.domain.model.BudgetStatus.ACTIVE : command.status();
-        List<CreateAnnualSubBudgetBaseCommand> baseSubBudgets = command.subBudgets() == null ? List.of() : command.subBudgets();
-        baseSubBudgets.forEach(baseSubBudget -> {
+        List<CreateAnnualSubBudgetBaseCommand> requestedSubBudgets = command.subBudgets() == null ? List.of() : command.subBudgets();
+        List<CreateAnnualSubBudgetBaseCommand> baseSubBudgets = requestedSubBudgets.stream().map(baseSubBudget -> {
             if (baseSubBudget.plannedAmount() == null || baseSubBudget.plannedAmount().amount().compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessRuleViolationException("PLANNED_AMOUNT_INVALID", "Planned amount must be greater than zero.");
             }
             validateActiveCategory(command.accountId(), baseSubBudget.categoryId());
-        });
+            Long participantId = assignedParticipantValidator.resolveNullableAssignedParticipantId(access, baseSubBudget.participantId());
+            return new CreateAnnualSubBudgetBaseCommand(baseSubBudget.name(), baseSubBudget.categoryId(), baseSubBudget.plannedAmount(), participantId);
+        }).toList();
         try {
             List<BudgetResponse> createdBudgets = new ArrayList<>();
             int preservedSubBudgetCount = 0;
@@ -210,7 +212,7 @@ public class BudgetManagementUseCase implements
                 for (CreateAnnualSubBudgetBaseCommand baseSubBudget : baseSubBudgets) {
                     final Budget targetBudget = monthlyBudget;
                     Optional<SubBudget> existingSubBudget = subBudgetRepository.findManualActiveByAccountIdAndBudgetIdAndCategoryIdAndParticipantIdAndName(
-                            command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), null, baseSubBudget.name());
+                            command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), baseSubBudget.participantId(), baseSubBudget.name());
                     if (existingSubBudget.isPresent()) {
                         preservedSubBudgetCount++;
                         if (existingSubBudget.get().plannedAmount().amount().compareTo(baseSubBudget.plannedAmount().amount()) != 0) {
@@ -218,7 +220,7 @@ public class BudgetManagementUseCase implements
                         }
                     } else {
                         subBudgetRepository.save(SubBudget.createManual(
-                                command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), baseSubBudget.name(), baseSubBudget.plannedAmount()));
+                                command.accountId(), targetBudget.id(), baseSubBudget.categoryId(), baseSubBudget.participantId(), baseSubBudget.name(), baseSubBudget.plannedAmount()));
                     }
                 }
             }

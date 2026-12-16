@@ -78,7 +78,8 @@ public final class BudgetRestMapper {
         return new CreateAnnualSubBudgetBaseCommand(
                 request.name(),
                 request.categoryId(),
-                Money.cop(request.plannedAmount())
+                Money.cop(request.plannedAmount()),
+                request.participantId()
         );
     }
 
