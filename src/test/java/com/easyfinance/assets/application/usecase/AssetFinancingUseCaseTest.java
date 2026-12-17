@@ -24,6 +24,34 @@ import static org.mockito.Mockito.*;
 
 class AssetFinancingUseCaseTest {
     @Test
+    void treatsAStandardDebtWithoutCapitalMovementsAsCompleteWhenAmountsReconcile() {
+        var context = mock(LiquidityContext.class);
+        var access = mock(AssetAccess.class);
+        var repository = mock(AssetRepositoryPort.class);
+        var assembler = mock(AssetAssembler.class);
+        var asset = new AssetRow(10, 1, "Casa 82", AssetKind.REAL_ESTATE, AssetScope.FAMILY, null, LocalDate.of(2025, 1, 1), "EXACT", null,
+                AssetState.ACTIVE, null, 1, "hash", Instant.now(), Instant.now());
+        var assetView = mock(AssetView.class);
+        when(context.today()).thenReturn(LocalDate.of(2026, 12, 17));
+        when(access.visible(1L, 10L)).thenReturn(asset);
+        when(assembler.view(1L, asset, LocalDate.of(2026, 12, 17))).thenReturn(assetView);
+        when(assetView.attributableValue()).thenReturn(new BigDecimal("300000000"));
+        when(repository.activeLinkedDebts(1L, 10L)).thenReturn(List.of(
+                new LinkedDebtRow(15, "Hipotecario Casa 82", "ACTIVE", new BigDecimal("153738000"), new BigDecimal("149271520"), BigDecimal.ZERO, 0)));
+        when(repository.activeDebtPayments(1L, List.of(15L))).thenReturn(List.of(
+                new DebtPaymentRef(57, 15, LocalDate.of(2026, 1, 2), "ACTIVE", new BigDecimal("1700000"), new BigDecimal("4466480"), new BigDecimal("1330000"))));
+        when(repository.paymentExpenses(1L, List.of(57L))).thenReturn(List.of());
+
+        var result = new AssetFinancingUseCase(context, access, repository, assembler).get(1L, 10L);
+
+        assertThat(result.summary().capitalFinanced()).isEqualByComparingTo("153738000");
+        assertThat(result.summary().capitalAmortized()).isEqualByComparingTo("4466480");
+        assertThat(result.summary().capitalPending()).isEqualByComparingTo("149271520");
+        assertThat(result.historicalDataComplete()).isTrue();
+        assertThat(result.historicalLimitations()).isEmpty();
+    }
+
+    @Test
     void consolidatesPaidAndActiveDebtsAndPrefersReconciledExpenseWithoutDuplicatingTechnicalExpense() {
         var context = mock(LiquidityContext.class);
         var access = mock(AssetAccess.class);
