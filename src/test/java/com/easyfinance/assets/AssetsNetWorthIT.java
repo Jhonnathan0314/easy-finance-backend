@@ -95,6 +95,22 @@ class AssetsNetWorthIT extends AssetsITSupport {
     }
 
     @Test
+    void paidDebtRetainsItsHistoricalPendingCapitalBeforeLiquidation() throws Exception {
+        Liq l = liq();
+        Actor admin = l.admin();
+        long asset = asset(admin, l.a(), "Casa histórica", "FAMILY", null);
+        valuationOk(admin, l.a(), asset, "2026-12-15", "100000000");
+        long debt = debt(l.a(), admin.participantId(), "MANUAL", null, "Crédito liquidado", 100, "PAID");
+        jdbc.update("UPDATE debts SET remaining_amount = 0, state = 'PAID' WHERE account_id = ? AND id = ?", l.a(), debt);
+        jdbc.update("INSERT INTO debt_capital_movements (account_id, debt_id, movement_type, amount, date_precision, cash_effect, status) VALUES (?,?,'INITIAL_PRINCIPAL',100,'UNKNOWN','NONE','ACTIVE')", l.a(), debt);
+        jdbc.update("INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, interest_amount, payment_date, status) VALUES (?,?,?,'CAPITAL_PAYMENT',100,100,0,DATE '2026-12-19','ACTIVE')", l.a(), debt, admin.participantId());
+        assertThat(httpPost(admin, assets(l.a()) + "/" + asset + "/debt-links", "{\"debtId\":" + debt + ",\"idempotencyKey\":\"" + key() + "\"}").status()).isEqualTo(201);
+
+        assertThat(assetLine(nw(l, "2026-12-18"), asset, "equity")).isEqualTo(99_999_900L);
+        assertThat(assetLine(nw(l, "2026-12-20"), asset, "equity")).isEqualTo(100_000_000L);
+    }
+
+    @Test
     void valueHistoryIsAStepFunctionWithoutInventedZerosAndWithThePercentOfEachDate() throws Exception {
         Liq l = liq();
         long asset = asset(l.admin(), l.a(), "Casa", "FAMILY", null);

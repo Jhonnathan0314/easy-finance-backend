@@ -56,8 +56,7 @@ public class AssetValuationReader {
             Computed c = AssetAssembler.compute(a, vals.getOrDefault(a.id(), List.of()), owns.getOrDefault(a.id(), List.of()), caps.getOrDefault(a.id(), List.of()), asOf);
             List<LinkedDebtRow> rows = linkedDebts.getOrDefault(a.id(), List.of());
             Long firstDebt = rows.isEmpty() ? null : rows.getFirst().id();
-            BigDecimal pending = rows.isEmpty() ? null : AssetDebtBalance.pending(rows.stream().map(row -> new LinkedDebtRow(row.id(), row.name(), row.state(), row.total(),
-                    debts.getOrDefault(row.id(), row.remaining()), row.capitalMovementPrincipal(), row.capitalMovementCount())).toList());
+            BigDecimal pending = rows.isEmpty() ? null : AssetDebtBalance.pendingAt(rows, debts);
             out.add(new Point(a, c, firstDebt, pending));
         }
         return out;
