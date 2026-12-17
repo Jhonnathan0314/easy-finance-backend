@@ -71,10 +71,7 @@ public class AssetFinancingUseCase {
         BigDecimal attributable = assetView.attributableValue();
         BigDecimal netWorth = attributable == null ? null : attributable.subtract(pending);
         List<String> limitations = new ArrayList<>();
-        linked.stream().filter(debt -> debt.capitalMovementCount() == 0
-                        || debt.capitalMovementPrincipal().compareTo(debt.total()) != 0
-                        || debt.capitalMovementPrincipal().subtract(sum(paymentsByDebt.getOrDefault(debt.id(), List.of()), DebtPaymentRef::capital))
-                        .compareTo(debt.remaining()) != 0)
+        linked.stream().filter(debt -> !capitalHistoryReconciles(debt, paymentsByDebt.getOrDefault(debt.id(), List.of())))
                 .forEach(debt -> limitations.add("Deuda " + debt.name() + ": los movimientos de capital no permiten reconciliar completamente el capital financiado, amortizado y pendiente."));
         return new AssetFinancingView(assetId, new FinancingSummary(financed, capitalPaid, interestPaid, totalPaid, pending, excessPaid, attributable, netWorth), debtViews,
                 limitations.isEmpty(), List.copyOf(limitations));
@@ -86,6 +83,19 @@ public class AssetFinancingUseCase {
         Long visible = source.stream().filter(PaymentExpenseRef::reconciled).map(PaymentExpenseRef::expenseId).findFirst()
                 .orElseGet(() -> source.stream().map(PaymentExpenseRef::expenseId).findFirst().orElse(null));
         return new FinancingPayment(payment.id(), payment.date(), payment.status(), payment.amount(), payment.capital(), payment.interest(), excess, mapped, visible);
+    }
+
+    /**
+     * Historical standard debts may predate debt_capital_movements. Their origin is
+     * undocumented, but the financing history is still complete when the persisted
+     * capital, paid capital and pending capital reconcile arithmetically. When
+     * movements exist, they remain the stronger source for the reconciliation.
+     */
+    private static boolean capitalHistoryReconciles(LinkedDebtRow debt, List<DebtPaymentRef> payments) {
+        BigDecimal capitalPaid = sum(payments, DebtPaymentRef::capital);
+        BigDecimal financedBasis = debt.capitalMovementCount() == 0 ? debt.total() : debt.capitalMovementPrincipal();
+        return financedBasis.subtract(capitalPaid).compareTo(debt.remaining()) == 0
+                || debt.total().subtract(capitalPaid).compareTo(debt.remaining()) == 0;
     }
 
     private static <T> BigDecimal sum(List<T> values, Function<T, BigDecimal> getter) {

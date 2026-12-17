@@ -28,6 +28,12 @@ class AssetsFlowIT extends AssetsITSupport {
                 b.a(), mortgage, admin.participantId(), "INSTALLMENT", 1_700_000, 370_000, 1_330_000, java.sql.Date.valueOf("2026-01-02"), "ACTIVE");
         jdbc.update("INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, interest_amount, payment_date, status) VALUES (?,?,?,?,?,?,?,?,?)",
                 b.a(), downPayment, admin.participantId(), "CAPITAL_PAYMENT", 5_000_000, 5_000_000, 0, java.sql.Date.valueOf("2025-02-02"), "ACTIVE");
+        Reply activeOptions = httpGet(admin, api(b.a()) + "/debts?state=ACTIVE&page=0&size=100");
+        Reply paidOptions = httpGet(admin, api(b.a()) + "/debts?state=PAID&page=0&size=100");
+        assertThat(activeOptions.status()).isEqualTo(200);
+        assertThat(paidOptions.status()).isEqualTo(200);
+        assertThat(activeOptions.body().get("content").findValuesAsText("name")).contains("Hipoteca", "Adecuaciones");
+        assertThat(paidOptions.body().get("content").findValuesAsText("name")).contains("Cuota inicial histórica");
         assertThat(httpPost(admin, assets(b.a()) + "/" + asset + "/debt-links", "{\"debtId\":" + mortgage + ",\"idempotencyKey\":\"" + key() + "\"}").status()).isEqualTo(201);
         assertThat(httpPost(admin, assets(b.a()) + "/" + asset + "/debt-links", "{\"debtId\":" + renovationLoan + ",\"idempotencyKey\":\"" + key() + "\"}").status()).isEqualTo(201);
         assertThat(httpPost(admin, assets(b.a()) + "/" + asset + "/debt-links", "{\"debtId\":" + downPayment + ",\"idempotencyKey\":\"" + key() + "\"}").status()).isEqualTo(201);
