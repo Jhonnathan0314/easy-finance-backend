@@ -129,7 +129,7 @@ class CardsIntegrityIT extends FundsITSupport {
         declareTerms(admin, a, e.card());
         JsonNode with = availability(admin, a, null).body();
         BigDecimal due = bd(with.get("cardObligations").get("dueTotal"));
-        // This fixture has no pending operational card obligation; opening balance is not added.
+        // The opening balance is not an operational obligation and the fixture's next obligation is in the open cycle.
         assertThat(due).isZero();
         assertThat(with.get("cardObligations").get("cards").size()).isZero();
         assertThat(with.get("cardObligations").path("minimum").isMissingNode() || with.get("cardObligations").path("minimum").isNull()).isTrue();                    // minimum not declared
@@ -140,8 +140,6 @@ class CardsIntegrityIT extends FundsITSupport {
         assertThat(bd(with.get("freeAfterCardDue"))).isEqualByComparingTo(bd(with.get("availableToSpend")).subtract(due));
         // same canonical source as the cards module
         JsonNode oblig = httpGet(admin, api(a) + "/cards/obligations").body();
-        // The legacy obligations contract includes the next scheduled installment even when
-        // the availability snapshot is before the obligation's effective date.
         assertThat(bd(oblig.get("dueTotal"))).isEqualByComparingTo("300000");
     }
 

@@ -137,9 +137,8 @@ class FinancialIntegrityIT extends LiquidityITSupport {
         assertThat(debtsAt(fx, "2026-12-17")).isEqualByComparingTo("600000");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM v_debt_principal_changes WHERE account_id = ?", Integer.class, a)).isEqualTo(1);   // no second reversal
         JsonNode nw = flows(fx, "from=2026-12-15&to=2026-12-20").get("total").get("financialNetWorthChange");
-        // A paid installment purchase remains a historical consumption without an opening-ledger card offset.
-        assertThat(bd(nw.get("unexplained"))).isEqualByComparingTo("-600000");
-        assertThat(bd(nw.get("bySnapshots").get("delta"))).isEqualByComparingTo("-1200000");
+        assertThat(bd(nw.get("unexplained"))).isEqualByComparingTo("0");
+        assertThat(bd(nw.get("bySnapshots").get("delta"))).isEqualByComparingTo("-600000");
     }
 
     @Test

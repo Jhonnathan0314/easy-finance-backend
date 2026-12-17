@@ -107,7 +107,6 @@ class CardsFlowIT extends LiquidityITSupport {
         assertThat(jdbc.queryForObject("SELECT COALESCE(SUM(signed_amount),0) FROM v_card_liability_events_v2 WHERE account_id = ? AND financial_account_id = ? AND source_type = 'CARD_MOVEMENT_CREDIT' AND movement_date = DATE '2026-12-17'",
                 BigDecimal.class, a, card)).isEqualByComparingTo("0");
         assertThat(movement(admin, a, card, "{\"kind\":\"REFUND\",\"expenseId\":" + exp + ",\"amount\":200001,\"movementDate\":\"2026-12-19\"}").code()).isEqualTo("CARD_REFUND_EXCEEDS_EXPENSE");
-        // The operational balance is sourced from current expenses/debts, not the legacy opening ledger.
         assertThat(balanceOf(admin, a, card, null)).isEqualByComparingTo("600000");
         assertThat(rows("card_movements", a)).isEqualTo(3);
 
@@ -136,7 +135,6 @@ class CardsFlowIT extends LiquidityITSupport {
         // refund cancel: movements are cancelled, never deleted; liability returns
         long refundId = refund.body().get("id").asLong();
         assertThat(httpPost(admin, base(a, card) + "/movements/" + refundId + "/cancel", "{\"reason\":\"fixture\"}").status()).isEqualTo(200);
-        // Cancelling the legacy movement restores the operational balance, not the opening ledger.
         assertThat(balanceOf(admin, a, card, null)).isEqualByComparingTo("600000");
     }
 
@@ -190,7 +188,8 @@ class CardsFlowIT extends LiquidityITSupport {
         BigDecimal total = bd(liquidity(fx.admin(), a, null).body().get("liabilityTotal"));
         jdbc.update("UPDATE financial_accounts SET status = 'INACTIVE' WHERE id = ?", e.card());           // fixture: the API refuses to deactivate an account with balance
         JsonNode after = liquidity(fx.admin(), a, null).body();
-        assertThat(bd(after.get("liabilityTotal"))).isEqualByComparingTo(total);
+        // The residual installment debt is represented by debtsPrincipal, not cardLiabilities.
+        assertThat(bd(after.get("liabilityTotal"))).isZero();
         assertThat(after.toString()).contains("INACTIVE_CARD_WITH_BALANCE");
         JsonNode summary = httpGet(fx.admin(), base(a, e.card()) + "/summary").body();
         assertThat(summary.get("inactive").asBoolean()).isTrue();

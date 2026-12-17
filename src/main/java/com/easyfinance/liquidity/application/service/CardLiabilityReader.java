@@ -21,7 +21,7 @@ import com.easyfinance.cards.application.response.SimpleCardViews;
 public class CardLiabilityReader {
 
     /** A card the liability counts for: ACTIVE cards always; INACTIVE cards only while they keep a residual liability (> 0), flagged {@code inactive}. */
-    public record CardBalance(FaRow account, OpeningRow opening, BalanceMath.CardBreakdown breakdown, boolean inactive) {
+    public record CardBalance(FaRow account, OpeningRow opening, BalanceMath.CardBreakdown breakdown, boolean inactive, SimpleCardViews.CardView operationalCard) {
         public BigDecimal balance() {
             return breakdown.computed();
         }
@@ -59,11 +59,25 @@ public class CardLiabilityReader {
             if (inactive && breakdown.computed().signum() <= 0) {
                 return null;
             }
-            return new CardBalance(fa, opening, breakdown, inactive);
+            return new CardBalance(fa, opening, breakdown, inactive, c);
         }).filter(java.util.Objects::nonNull).collect(Collectors.toList());
     }
 
     public List<SimpleCardViews.CardView> operationalCards(long accountId, LocalDate asOf) {
         return operational.activeCards(accountId, asOf);
+    }
+
+    /**
+     * Installment capital is already represented by debtsPrincipal.  It remains part of
+     * the card module's debtTotal, but must not be added a second time to the financial
+     * position's card-liability component.
+     */
+    public BigDecimal financialLiability(SimpleCardViews.CardView card) {
+        BigDecimal installmentCapital = card.consumptions().stream()
+                .filter(SimpleCardViews.ConsumptionView::installment)
+                .map(SimpleCardViews.ConsumptionView::capitalPending)
+                .filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return card.debtTotal().subtract(installmentCapital).max(BigDecimal.ZERO);
     }
 }

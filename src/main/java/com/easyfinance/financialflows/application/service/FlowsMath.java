@@ -35,7 +35,8 @@ public final class FlowsMath {
     }
 
     public record Totals(Consumption consumption, Income income, BigDecimal economicResult, Cash cash, NonMonetary nonMonetary, ByFlows byFlows,
-                         BigDecimal netWorthColumn, BigDecimal unassigned, BigDecimal uncovered, BigDecimal composition, BigDecimal unclassifiedCardCredits) {
+                         BigDecimal netWorthColumn, BigDecimal unassigned, BigDecimal uncovered, BigDecimal composition, BigDecimal unclassifiedCardCredits,
+                         BigDecimal paidCardExpensesWithoutOperationalLiability, BigDecimal legacyCardPaymentsWithoutOperationalLiability) {
     }
 
     private static BigDecimal sum(List<EventAgg> rows, Predicate<EventAgg> filter, java.util.function.Function<EventAgg, BigDecimal> value) {
@@ -91,8 +92,15 @@ public final class FlowsMath {
         BigDecimal unassigned = sum(rows, r -> "U".equals(r.capture()), r -> r.liquidity().subtract(r.card()));
         BigDecimal uncovered = sum(rows, r -> "V".equals(r.capture()), r -> r.liquidity().subtract(r.card()));
         BigDecimal composition = sum(rows, r -> true, r -> r.liquidity().subtract(r.card()).add(r.receivable()).subtract(r.debt()).subtract(r.netWorth()));
+        BigDecimal paidCardExpensesWithoutOperationalLiability = sum(rows,
+                r -> "EXPENSE".equals(r.sourceType()) && "CONSUMPTION".equals(r.component()) && "OPERATING".equals(r.cashSection()) && r.card().signum() > 0,
+                r -> r.amount().add(r.liquidity()));
+        BigDecimal legacyCardPaymentsWithoutOperationalLiability = sum(rows,
+                r -> "TRANSFER".equals(r.sourceType()) && "CARD_LEG".equals(r.component()),
+                r -> r.amount().negate());
         return new Totals(consumption, income, economicResult, cash, nonMonetary, byFlows, sum(rows, r -> true, EventAgg::netWorth), unassigned, uncovered, composition,
-                sum(rows, r -> "CARD_MOVEMENT".equals(r.sourceType()) && "OTHER_CREDIT".equals(r.component()) && "C".equals(r.capture()), r -> r.card().negate()));
+                sum(rows, r -> "CARD_MOVEMENT".equals(r.sourceType()) && "OTHER_CREDIT".equals(r.component()) && "C".equals(r.capture()), r -> r.card().negate()),
+                paidCardExpensesWithoutOperationalLiability, legacyCardPaymentsWithoutOperationalLiability);
     }
 
     /**
@@ -109,6 +117,12 @@ public final class FlowsMath {
         }
         if (t.unclassifiedCardCredits().signum() != 0) {
             out.add(new Explanation("UNCLASSIFIED_CARD_CREDITS", t.unclassifiedCardCredits(), "Card credits without a classification (OTHER_CREDIT) lower the card liability without being income or consumption."));
+        }
+        if (t.paidCardExpensesWithoutOperationalLiability().signum() != 0) {
+            out.add(new Explanation("PAID_CARD_EXPENSE_WITHOUT_OPERATIONAL_LIABILITY", t.paidCardExpensesWithoutOperationalLiability(), "A paid card expense has historical consumption, but no reconstructible operational liability at the snapshot date."));
+        }
+        if (t.legacyCardPaymentsWithoutOperationalLiability().signum() != 0) {
+            out.add(new Explanation("LEGACY_CARD_PAYMENT_WITHOUT_OPERATIONAL_LIABILITY", t.legacyCardPaymentsWithoutOperationalLiability(), "A historical LIABILITY_PAYMENT reduced liquidity, but no operational card obligation can be reconstructed without reinterpreting the historical record."));
         }
         if (t.composition().signum() != 0) {
             out.add(new Explanation("NON_CASH_MOVEMENTS", t.composition(), "Loans or amounts lent registered without cash effect change the debts / receivables without money."));

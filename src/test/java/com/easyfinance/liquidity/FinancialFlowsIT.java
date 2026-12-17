@@ -99,10 +99,9 @@ class FinancialFlowsIT extends LiquidityITSupport {
             explained = explained.add(bd(ex.get("amount")));
         }
         assertThat(bd(nw.get("difference"))).isEqualByComparingTo(delta.subtract(bd(nw.get("byFlows").get("total"))));
-        // A PAID card expense is consumption, but no longer an outstanding operational liability.
-        assertThat(bd(nw.get("unexplained"))).as(nw.toString()).isEqualByComparingTo("-300000");
-        assertThat(delta).isEqualByComparingTo(bd(nw.get("byFlows").get("total")).add(explained).add(bd(nw.get("unexplained"))));
-        assertThat(codes(nw.get("explanations"))).contains("UNASSIGNED_MOVEMENTS");
+        assertThat(bd(nw.get("unexplained"))).as(nw.toString()).isEqualByComparingTo("0");
+        assertThat(delta).isEqualByComparingTo(bd(nw.get("byFlows").get("total")).add(explained));
+        assertThat(codes(nw.get("explanations"))).contains("UNASSIGNED_MOVEMENTS", "PAID_CARD_EXPENSE_WITHOUT_OPERATIONAL_LIABILITY", "LEGACY_CARD_PAYMENT_WITHOUT_OPERATIONAL_LIABILITY");
 
         // the financial position agrees with the liquidity (same views and BalanceMath)
         Reply liq = liquidity(s.fx().admin(), s.fx().accountId(), "");
