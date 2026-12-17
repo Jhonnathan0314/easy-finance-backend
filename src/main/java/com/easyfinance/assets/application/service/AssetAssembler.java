@@ -5,6 +5,7 @@ import com.easyfinance.assets.application.port.out.AssetRepositoryPort.AssetRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.CapitalizationRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.DebtLinkRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.DebtRef;
+import com.easyfinance.assets.application.port.out.AssetRepositoryPort.LinkedDebtRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.OwnershipRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.ValuationRow;
 import com.easyfinance.assets.application.response.AssetViews.AcquisitionCost;
@@ -84,23 +85,24 @@ public class AssetAssembler {
         Map<Long, List<ValuationRow>> vals = repository.activeValuationsByAsset(accountId);
         Map<Long, List<OwnershipRow>> owns = repository.activeOwnershipByAsset(accountId);
         Map<Long, List<CapitalizationRow>> caps = repository.activeCapitalizationsByAsset(accountId);
-        Map<Long, DebtLinkRow> links = repository.activeDebtLinkByAsset(accountId);
-        Map<Long, DebtRef> debts = repository.debtsByIds(accountId, links.values().stream().map(DebtLinkRow::debtId).toList());
+        Map<Long, List<LinkedDebtRow>> linkedDebts = repository.activeLinkedDebtsByAsset(accountId);
+        Map<Long, DebtRef> debts = repository.debtsByIds(accountId, linkedDebts.values().stream().flatMap(List::stream).map(LinkedDebtRow::id).toList());
         List<AssetView> out = new ArrayList<>();
         for (AssetRow a : assets) {
-            DebtLinkRow link = links.get(a.id());
-            out.add(build(a, compute(a, vals.getOrDefault(a.id(), List.of()), owns.getOrDefault(a.id(), List.of()), caps.getOrDefault(a.id(), List.of()), asOf), link == null ? null : debts.get(link.debtId()), asOf));
+            List<LinkedDebtRow> rows = linkedDebts.getOrDefault(a.id(), List.of());
+            DebtRef first = rows.isEmpty() ? null : debts.get(rows.getFirst().id());
+            out.add(build(a, compute(a, vals.getOrDefault(a.id(), List.of()), owns.getOrDefault(a.id(), List.of()), caps.getOrDefault(a.id(), List.of()), asOf), first, AssetDebtBalance.pending(rows), asOf));
         }
         return out;
     }
 
-    private static AssetView build(AssetRow a, Computed c, DebtRef debt, LocalDate asOf) {
+    private static AssetView build(AssetRow a, Computed c, DebtRef debt, BigDecimal linkedPending, LocalDate asOf) {
         Value v = c.value();
         CommercialValue commercial = v.valuation() == null ? null : new CommercialValue(v.valuation().amount(), v.valuation().id(), v.valuation().date(), v.valuation().method(), "DECLARED",
                 AssetValueMath.ageMonths(v.valuation().date(), asOf), AssetValueMath.stale(v.valuation().date(), asOf));
         LinkedDebt linked = debt == null ? null : new LinkedDebt(debt.id(), debt.name(), debt.remaining());
         BigDecimal attributable = v.attributable();
-        BigDecimal equity = attributable != null && debt != null ? attributable.subtract(debt.remaining()) : null;
+        BigDecimal equity = attributable != null && !linkedPending.equals(BigDecimal.ZERO) ? attributable.subtract(linkedPending) : attributable != null && debt != null ? attributable : null;
         List<Warning> warnings = new ArrayList<>();
         if (v.valuation() == null) {
             warnings.add(new Warning("ASSET_NOT_YET_RECOGNIZED", "The asset has no declared valuation on or before the date: it is excluded from the net worth (never valued at zero).", Map.of()));
@@ -115,8 +117,8 @@ public class AssetAssembler {
             warnings.add(new Warning("LINKED_DEBT_EXCEEDS_ATTRIBUTABLE_VALUE", "The linked debt is greater than the attributable value (informative: the debt is already counted once in the financial position).",
                     Map.of("equity", equity)));
         }
-        if (a.state() == AssetState.DISPOSED && debt != null && debt.remaining().signum() > 0) {
-            warnings.add(new Warning("DISPOSED_ASSET_WITH_ACTIVE_DEBT", "The asset was disposed of but its linked debt still has a balance (informative; the debt payment is separate).", Map.of("remainingAmount", debt.remaining())));
+        if (a.state() == AssetState.DISPOSED && linkedPending.signum() > 0) {
+            warnings.add(new Warning("DISPOSED_ASSET_WITH_ACTIVE_DEBT", "The asset was disposed of but its linked debt still has a balance (informative; the debt payment is separate).", Map.of("remainingAmount", linkedPending)));
         }
         return new AssetView(a.id(), a.accountId(), a.name(), a.kind().name(), a.scope().name(), a.ownerParticipantId(), a.acquisitionDate(), a.acquisitionPrecision(), a.declaredAcquisitionCost(), a.state().name(),
                 a.notes(), a.version(), c.percent(), new AcquisitionCost(c.acquisitionCost(), c.acquisitionBasis()), c.improvements(), c.costBasis(), commercial, attributable, c.improvementsSinceValuation(),

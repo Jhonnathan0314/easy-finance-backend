@@ -55,6 +55,17 @@ public interface AssetRepositoryPort {
     record DebtRef(long id, String name, String state, BigDecimal remaining) {
     }
 
+    record LinkedDebtRow(long id, String name, String state, BigDecimal total, BigDecimal remaining,
+                         BigDecimal capitalMovementPrincipal, long capitalMovementCount) {
+    }
+
+    record DebtPaymentRef(long id, long debtId, LocalDate date, String status, BigDecimal amount, BigDecimal capital, BigDecimal interest) {
+    }
+
+    record PaymentExpenseRef(long paymentId, long expenseId, String description, boolean technical, boolean reconciled,
+                             BigDecimal excessAmount) {
+    }
+
     record Candidate(long expenseId, LocalDate date, String description, BigDecimal amount, BigDecimal effective, BigDecimal unclassified, boolean associated, Long categoryId, Long paymentMethodId,
                      long participantId, String expenseType) {
     }
@@ -170,7 +181,15 @@ public interface AssetRepositoryPort {
 
     Map<Long, DebtLinkRow> activeDebtLinkByAsset(long accountId);
 
+    Map<Long, List<LinkedDebtRow>> activeLinkedDebtsByAsset(long accountId);
+
     Map<Long, DebtRef> debtsByIds(long accountId, Collection<Long> debtIds);
+
+    List<LinkedDebtRow> activeLinkedDebts(long accountId, long assetId);
+
+    List<DebtPaymentRef> activeDebtPayments(long accountId, Collection<Long> debtIds);
+
+    List<PaymentExpenseRef> paymentExpenses(long accountId, Collection<Long> paymentIds);
 
     /** Principal of each non cancelled debt AT asOf (current balance reversed by the exact-dated changes after asOf, same rule as the EF-09 financial position). */
     Map<Long, BigDecimal> debtPrincipalAt(long accountId, LocalDate asOf);

@@ -3,7 +3,7 @@ package com.easyfinance.assets.application.service;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.AssetRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.CapitalizationRow;
-import com.easyfinance.assets.application.port.out.AssetRepositoryPort.DebtLinkRow;
+import com.easyfinance.assets.application.port.out.AssetRepositoryPort.LinkedDebtRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.OwnershipRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.ValuationRow;
 import com.easyfinance.assets.application.service.AssetAssembler.Computed;
@@ -49,13 +49,15 @@ public class AssetValuationReader {
         Map<Long, List<ValuationRow>> vals = repository.activeValuationsByAsset(accountId);
         Map<Long, List<OwnershipRow>> owns = repository.activeOwnershipByAsset(accountId);
         Map<Long, List<CapitalizationRow>> caps = repository.activeCapitalizationsByAsset(accountId);
-        Map<Long, DebtLinkRow> links = repository.activeDebtLinkByAsset(accountId);
-        Map<Long, BigDecimal> debts = links.isEmpty() ? Map.of() : repository.debtPrincipalAt(accountId, asOf);
+        Map<Long, List<LinkedDebtRow>> linkedDebts = repository.activeLinkedDebtsByAsset(accountId);
+        Map<Long, BigDecimal> debts = linkedDebts.isEmpty() ? Map.of() : repository.debtPrincipalAt(accountId, asOf);
         List<Point> out = new ArrayList<>();
         for (AssetRow a : assets) {
             Computed c = AssetAssembler.compute(a, vals.getOrDefault(a.id(), List.of()), owns.getOrDefault(a.id(), List.of()), caps.getOrDefault(a.id(), List.of()), asOf);
-            DebtLinkRow link = links.get(a.id());
-            out.add(new Point(a, c, link == null ? null : link.debtId(), link == null ? null : debts.get(link.debtId())));
+            List<LinkedDebtRow> rows = linkedDebts.getOrDefault(a.id(), List.of());
+            Long firstDebt = rows.isEmpty() ? null : rows.getFirst().id();
+            BigDecimal pending = rows.isEmpty() ? null : AssetDebtBalance.pendingAt(rows, debts);
+            out.add(new Point(a, c, firstDebt, pending));
         }
         return out;
     }

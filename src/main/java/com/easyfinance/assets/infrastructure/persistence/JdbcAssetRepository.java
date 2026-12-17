@@ -398,6 +398,20 @@ public class JdbcAssetRepository implements AssetRepositoryPort {
     }
 
     @Override
+    public Map<Long, List<LinkedDebtRow>> activeLinkedDebtsByAsset(long accountId) {
+        Map<Long, List<LinkedDebtRow>> out = new LinkedHashMap<>();
+        jdbc.query("SELECT l.asset_id, d.id, d.name, d.state, d.total_amount, d.remaining_amount, "
+                        + "COALESCE((SELECT SUM(m.amount) FROM debt_capital_movements m WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.status = 'ACTIVE'), 0) AS capital_movement_principal, "
+                        + "(SELECT COUNT(*) FROM debt_capital_movements m WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.status = 'ACTIVE') AS capital_movement_count "
+                        + "FROM asset_debt_links l JOIN debts d ON d.account_id = l.account_id AND d.id = l.debt_id "
+                        + "WHERE l.account_id = ? AND l.status = 'ACTIVE' AND d.state <> 'CANCELLED' ORDER BY l.asset_id, d.id",
+                (rs, n) -> new Object[]{rs.getLong("asset_id"), new LinkedDebtRow(rs.getLong("id"), rs.getString("name"), rs.getString("state"),
+                        rs.getBigDecimal("total_amount"), rs.getBigDecimal("remaining_amount"), rs.getBigDecimal("capital_movement_principal"), rs.getLong("capital_movement_count"))}, accountId)
+                .forEach(row -> out.computeIfAbsent((Long) row[0], ignored -> new ArrayList<>()).add((LinkedDebtRow) row[1]));
+        return out;
+    }
+
+    @Override
     public Map<Long, DebtRef> debtsByIds(long accountId, Collection<Long> debtIds) {
         Map<Long, DebtRef> out = new LinkedHashMap<>();
         if (debtIds.isEmpty()) {
@@ -409,6 +423,56 @@ public class JdbcAssetRepository implements AssetRepositoryPort {
         jdbc.query("SELECT id, name, state, remaining_amount FROM debts WHERE account_id = ? AND id IN (" + String.join(",", debtIds.stream().map(x -> "?").toList()) + ")",
                 (rs, n) -> new DebtRef(rs.getLong("id"), rs.getString("name"), rs.getString("state"), rs.getBigDecimal("remaining_amount")), args.toArray()).forEach(d -> out.put(d.id(), d));
         return out;
+    }
+
+    @Override
+    public List<LinkedDebtRow> activeLinkedDebts(long accountId, long assetId) {
+        return jdbc.query("SELECT d.id, d.name, d.state, d.total_amount, d.remaining_amount, "
+                        + "COALESCE((SELECT SUM(m.amount) FROM debt_capital_movements m WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.status = 'ACTIVE'), 0) AS capital_movement_principal, "
+                        + "(SELECT COUNT(*) FROM debt_capital_movements m WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.status = 'ACTIVE') AS capital_movement_count "
+                        + "FROM asset_debt_links l JOIN debts d ON d.account_id = l.account_id AND d.id = l.debt_id "
+                        + "WHERE l.account_id = ? AND l.asset_id = ? AND l.status = 'ACTIVE' AND d.state <> 'CANCELLED' ORDER BY d.id",
+                (rs, n) -> new LinkedDebtRow(rs.getLong("id"), rs.getString("name"), rs.getString("state"), rs.getBigDecimal("total_amount"), rs.getBigDecimal("remaining_amount"),
+                        rs.getBigDecimal("capital_movement_principal"), rs.getLong("capital_movement_count")),
+                accountId, assetId);
+    }
+
+    @Override
+    public List<DebtPaymentRef> activeDebtPayments(long accountId, Collection<Long> debtIds) {
+        if (debtIds.isEmpty()) return List.of();
+        String placeholders = String.join(",", debtIds.stream().map(x -> "?").toList());
+        List<Object> args = new ArrayList<>();
+        args.add(accountId);
+        args.addAll(debtIds);
+        return jdbc.query("SELECT id, debt_id, payment_date, status, amount, capital_amount, interest_amount FROM debt_payments "
+                        + "WHERE account_id = ? AND status = 'ACTIVE' AND debt_id IN (" + placeholders + ") ORDER BY payment_date, id",
+                (rs, n) -> new DebtPaymentRef(rs.getLong("id"), rs.getLong("debt_id"), rs.getObject("payment_date", LocalDate.class), rs.getString("status"),
+                        rs.getBigDecimal("amount"), rs.getBigDecimal("capital_amount"), rs.getBigDecimal("interest_amount")), args.toArray());
+    }
+
+    @Override
+    public List<PaymentExpenseRef> paymentExpenses(long accountId, Collection<Long> paymentIds) {
+        if (paymentIds.isEmpty()) return List.of();
+        String placeholders = String.join(",", paymentIds.stream().map(x -> "?").toList());
+        List<Object> args = new ArrayList<>();
+        args.add(accountId);
+        args.addAll(paymentIds);
+        return jdbc.query("SELECT e.id, e.description, e.source_debt_payment_id, e.reconciled_debt_payment_id, e.source_type, "
+                        + "CASE WHEN e.reconciliation_difference_treatment = 'PAYMENT_PLUS_EXCESS' "
+                        + "THEN GREATEST(e.amount - COALESCE(p.amount, 0), 0) ELSE 0 END AS excess_amount "
+                        + "FROM expenses e LEFT JOIN debt_payments p ON p.account_id = e.account_id AND p.id = e.reconciled_debt_payment_id "
+                        + "WHERE e.account_id = ? AND e.status = 'ACTIVE' AND (e.source_debt_payment_id IN (" + placeholders + ") OR e.reconciled_debt_payment_id IN (" + placeholders + ")) ORDER BY e.id",
+                (rs, n) -> {
+                    Long source = rs.getObject("source_debt_payment_id", Long.class);
+                    Long reconciled = rs.getObject("reconciled_debt_payment_id", Long.class);
+                    return new PaymentExpenseRef(reconciled != null ? reconciled : source, rs.getLong("id"), rs.getString("description"), source != null, reconciled != null, rs.getBigDecimal("excess_amount"));
+                }, concat(args, paymentIds));
+    }
+
+    private static Object[] concat(List<Object> first, Collection<Long> second) {
+        List<Object> all = new ArrayList<>(first);
+        all.addAll(second);
+        return all.toArray();
     }
 
     @Override
