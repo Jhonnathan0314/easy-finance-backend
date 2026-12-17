@@ -336,6 +336,11 @@ public class DebtPaymentManagementUseCase implements
     }
 
     private DebtPaymentResponse toPaymentResponse(DebtPayment payment) {
+        Long effectivePaymentMethodId = payment.paymentMethodId();
+        if (effectivePaymentMethodId == null && payment.id() != null) {
+            effectivePaymentMethodId = expenseReconciliationPort.findByPayment(payment.accountId(), payment.id())
+                    .map(ExpenseResponse::paymentMethodId).orElse(null);
+        }
         return new DebtPaymentResponse(
                 payment.id(),
                 payment.accountId(),
@@ -355,7 +360,7 @@ public class DebtPaymentManagementUseCase implements
                 payment.cashflowTreatment().name(),
                 payment.id() == null ? null : expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(ExpenseResponse::id).orElse(null),
                 null,
-                payment.paymentMethodId()
+                effectivePaymentMethodId
         );
     }
 

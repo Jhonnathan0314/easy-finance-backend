@@ -13,6 +13,12 @@ public record UpdateDebtPaymentCommand(
         Money capitalAmount,
         Money interestAmount,
         LocalDate paymentDate,
-        String notes
+        String notes,
+        Long paymentMethodId,
+        String expenseDescription
 ) {
+    public UpdateDebtPaymentCommand(Long accountId, Long debtId, Long paymentId, DebtPaymentType paymentType,
+                                    Money capitalAmount, Money interestAmount, LocalDate paymentDate, String notes) {
+        this(accountId, debtId, paymentId, paymentType, capitalAmount, interestAmount, paymentDate, notes, null, null);
+    }
 }

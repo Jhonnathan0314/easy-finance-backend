@@ -652,6 +652,7 @@ class DebtPaymentReconciliationIT {
         // already reduced so the edit exercises the revert/apply path rather than a malformed payment state.
         jdbc.update("UPDATE debts SET remaining_amount = ? WHERE id = ?", new BigDecimal("98300558"), fx.debtId());
         long expense = expense(fx, "1699442", PAY_DATE, fx.partA(), fx.pmA());
+        generated(fx, payment, "1699442", PAY_DATE);
         currentUser.set(fx.partA());
         asAdmin(fx);
         reconcile(fx, payment, expense, null, preview(fx, payment, expense, null), "Cuota hipotecaria");
@@ -675,9 +676,11 @@ class DebtPaymentReconciliationIT {
         // payment: financial edits flow through the payment as the single source of truth; cancellation remains blocked
         String debtBefore = row("debts", fx.debtId());
         var financialEdit = updatePaymentPort.updateDebtPayment(new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment,
-                DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394112")), Money.cop(new BigDecimal("1305331")), PAY_DATE, "n"));
+                DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394112")), Money.cop(new BigDecimal("1305331")), PAY_DATE, "n", fx.pmB(), "Descripción corregida"));
         assertThat(financialEdit.payment().amount()).isEqualByComparingTo("1699443");
         assertThat(jdbc.queryForObject("SELECT amount FROM expenses WHERE id = ?", BigDecimal.class, expense)).isEqualByComparingTo("1699443");
+        assertThat(jdbc.queryForObject("SELECT description FROM expenses WHERE id = ?", String.class, expense)).isEqualTo("Descripción corregida");
+        assertThat(jdbc.queryForObject("SELECT payment_method_id FROM expenses WHERE id = ?", Long.class, expense)).isEqualTo(fx.pmB());
         String debtAfterFinancialEdit = row("debts", fx.debtId());
         assertCode(() -> cancelPaymentPort.cancelDebtPayment(fx.accountId(), fx.debtId(), payment), "DEBT_PAYMENT_RECONCILED_CANCEL_NOT_ALLOWED");
         RequestIdempotencyContext.set("ef15-reconciled-update-01");

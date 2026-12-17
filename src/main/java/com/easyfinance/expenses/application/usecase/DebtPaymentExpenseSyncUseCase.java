@@ -39,9 +39,10 @@ public class DebtPaymentExpenseSyncUseCase implements DebtPaymentExpenseSyncPort
     @Override
     @Transactional
     public void synchronizeExpenseForDebtPayment(Long accountId, Long debtPaymentId, Money previousAmount,
-                                                 Money amount, LocalDate expenseDate, Long paymentMethodId) {
+                                                 Money amount, LocalDate expenseDate, Long paymentMethodId,
+                                                 String expenseDescription) {
         expenseRepository.findActiveBySourceDebtPaymentId(accountId, debtPaymentId).ifPresent(expense ->
-                expenseRepository.save(expense.synchronizeDebtPayment(amount, expenseDate, paymentMethodId)));
+                expenseRepository.save(expense.synchronizeDebtPayment(amount, expenseDate, paymentMethodId, expenseDescription)));
 
         expenseRepository.findByReconciledDebtPaymentId(accountId, debtPaymentId).ifPresent(expense -> {
             Money synchronizedAmount = amount;
@@ -52,7 +53,7 @@ public class DebtPaymentExpenseSyncUseCase implements DebtPaymentExpenseSyncPort
                     synchronizedAmount = amount.plus(Money.cop(excess));
                 }
             }
-            expenseRepository.save(expense.synchronizeDebtPayment(synchronizedAmount, expenseDate, paymentMethodId));
+            expenseRepository.save(expense.synchronizeDebtPayment(synchronizedAmount, expenseDate, paymentMethodId, expenseDescription));
         });
     }
 

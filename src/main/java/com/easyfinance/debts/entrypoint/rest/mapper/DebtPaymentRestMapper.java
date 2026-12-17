@@ -84,7 +84,9 @@ public final class DebtPaymentRestMapper {
                 toNonNegativeCapitalCop(request.capitalAmount()),
                 toNonNegativeInterestCop(request.resolvedInterestAmount()),
                 request.paymentDate(),
-                request.notes()
+                request.notes(),
+                request.paymentMethodId(),
+                request.expenseDescription()
         );
     }
 

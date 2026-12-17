@@ -11,7 +11,8 @@ public interface DebtPaymentExpenseSyncPort {
 
     /** Synchronizes both the technical expense and the reconciled original, preserving any real excess. */
     default void synchronizeExpenseForDebtPayment(Long accountId, Long debtPaymentId, Money previousAmount,
-                                                  Money amount, LocalDate expenseDate, Long paymentMethodId) {
+                                                  Money amount, LocalDate expenseDate, Long paymentMethodId,
+                                                  String expenseDescription) {
         updateExpenseForDebtPayment(accountId, debtPaymentId, amount, expenseDate);
     }
 
