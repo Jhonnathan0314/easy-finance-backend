@@ -37,14 +37,14 @@ class AssetFinancingUseCaseTest {
         when(assembler.view(1L, asset, LocalDate.of(2026, 12, 17))).thenReturn(assetView);
         when(assetView.attributableValue()).thenReturn(new BigDecimal("300000000"));
         when(repository.activeLinkedDebts(1L, 10L)).thenReturn(List.of(
-                new LinkedDebtRow(15, "Hipotecario Casa 82", "ACTIVE", new BigDecimal("153738000"), new BigDecimal("149472476")),
-                new LinkedDebtRow(21, "Cuota inicial", "PAID", new BigDecimal("5000000"), BigDecimal.ZERO)));
+                new LinkedDebtRow(15, "Hipotecario Casa 82", "ACTIVE", new BigDecimal("153738000"), new BigDecimal("149472476"), new BigDecimal("153738000"), 1),
+                new LinkedDebtRow(21, "Cuota inicial", "PAID", new BigDecimal("5000000"), BigDecimal.ZERO, new BigDecimal("5000000"), 1)));
         when(repository.activeDebtPayments(1L, List.of(15L, 21L))).thenReturn(List.of(
                 new DebtPaymentRef(57, 15, LocalDate.of(2026, 1, 2), "ACTIVE", new BigDecimal("1700000"), new BigDecimal("370000"), new BigDecimal("1330000")),
                 new DebtPaymentRef(80, 21, LocalDate.of(2025, 2, 2), "ACTIVE", new BigDecimal("5000000"), new BigDecimal("5000000"), BigDecimal.ZERO)));
         when(repository.paymentExpenses(1L, List.of(57L, 80L))).thenReturn(List.of(
-                new PaymentExpenseRef(57, 2852, "DEBT_PAYMENT cuota técnica", true, false),
-                new PaymentExpenseRef(57, 1714, "Hipotecario enero", false, true)));
+                new PaymentExpenseRef(57, 2852, "DEBT_PAYMENT cuota técnica", true, false, BigDecimal.ZERO),
+                new PaymentExpenseRef(57, 1714, "Hipotecario enero", false, true, new BigDecimal("50000"))));
 
         var result = new AssetFinancingUseCase(context, access, repository, assembler).get(1L, 10L);
 
@@ -52,9 +52,13 @@ class AssetFinancingUseCaseTest {
         assertThat(result.summary().capitalFinanced()).isEqualByComparingTo("158738000");
         assertThat(result.summary().capitalAmortized()).isEqualByComparingTo("5370000");
         assertThat(result.summary().interestPaid()).isEqualByComparingTo("1330000");
+        assertThat(result.summary().excessPaid()).isEqualByComparingTo("50000");
         assertThat(result.summary().capitalPending()).isEqualByComparingTo("149472476");
         assertThat(result.summary().netWorth()).isEqualByComparingTo("150527524");
         assertThat(result.debts().get(0).payments().get(0).visibleExpenseId()).isEqualTo(1714L);
         assertThat(result.debts().get(0).payments().get(0).expenses()).extracting("id").containsExactly(2852L, 1714L);
+        assertThat(result.debts().get(0).payments().get(0).excessAmount()).isEqualByComparingTo("50000");
+        assertThat(result.historicalDataComplete()).isFalse();
+        assertThat(result.historicalLimitations()).hasSize(1);
     }
 }

@@ -18,6 +18,10 @@ class AssetsFlowIT extends AssetsITSupport {
         long downPayment = debt(b.a(), admin.participantId(), "MANUAL", null, "Cuota inicial histórica", 5_000_000, "PAID");
         jdbc.update("UPDATE debts SET remaining_amount = ? WHERE account_id = ? AND id = ?", 149_630_000, b.a(), mortgage);
         jdbc.update("UPDATE debts SET remaining_amount = 0 WHERE account_id = ? AND id = ?", b.a(), downPayment);
+        jdbc.update("INSERT INTO debt_capital_movements (account_id, debt_id, movement_type, amount, date_precision, cash_effect, status) VALUES (?,?,'INITIAL_PRINCIPAL',?,'UNKNOWN','NONE','ACTIVE')",
+                b.a(), mortgage, 150_000_000);
+        jdbc.update("INSERT INTO debt_capital_movements (account_id, debt_id, movement_type, amount, date_precision, cash_effect, status) VALUES (?,?,'INITIAL_PRINCIPAL',?,'UNKNOWN','NONE','ACTIVE')",
+                b.a(), downPayment, 5_000_000);
         jdbc.update("INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, interest_amount, payment_date, status) VALUES (?,?,?,?,?,?,?,?,?)",
                 b.a(), mortgage, admin.participantId(), "INSTALLMENT", 1_700_000, 370_000, 1_330_000, java.sql.Date.valueOf("2026-01-02"), "ACTIVE");
         jdbc.update("INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, interest_amount, payment_date, status) VALUES (?,?,?,?,?,?,?,?,?)",

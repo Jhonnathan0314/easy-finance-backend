@@ -20,6 +20,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -65,16 +66,25 @@ public class AssetFinancingUseCase {
         BigDecimal capitalPaid = sum(debtViews, LinkedDebtFinance::capitalAmortized);
         BigDecimal interestPaid = sum(debtViews, LinkedDebtFinance::interestPaid);
         BigDecimal totalPaid = sum(debtViews, LinkedDebtFinance::totalPaid);
+        BigDecimal excessPaid = payments.stream().map(p -> sum(expenses.getOrDefault(p.id(), List.of()), PaymentExpenseRef::excessAmount)).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal attributable = assetView.attributableValue();
         BigDecimal netWorth = attributable == null ? null : attributable.subtract(pending);
-        return new AssetFinancingView(assetId, new FinancingSummary(financed, capitalPaid, interestPaid, totalPaid, pending, attributable, netWorth), debtViews, true);
+        List<String> limitations = new ArrayList<>();
+        linked.stream().filter(debt -> debt.capitalMovementCount() == 0
+                        || debt.capitalMovementPrincipal().compareTo(debt.total()) != 0
+                        || debt.capitalMovementPrincipal().subtract(sum(paymentsByDebt.getOrDefault(debt.id(), List.of()), DebtPaymentRef::capital))
+                        .compareTo(debt.remaining()) != 0)
+                .forEach(debt -> limitations.add("Deuda " + debt.name() + ": los movimientos de capital no permiten reconciliar completamente el capital financiado, amortizado y pendiente."));
+        return new AssetFinancingView(assetId, new FinancingSummary(financed, capitalPaid, interestPaid, totalPaid, pending, excessPaid, attributable, netWorth), debtViews,
+                limitations.isEmpty(), List.copyOf(limitations));
     }
 
     private static FinancingPayment payment(DebtPaymentRef payment, List<PaymentExpenseRef> source) {
-        List<FinancingExpense> mapped = source.stream().map(e -> new FinancingExpense(e.expenseId(), e.description(), e.technical(), e.reconciled())).toList();
+        List<FinancingExpense> mapped = source.stream().map(e -> new FinancingExpense(e.expenseId(), e.description(), e.technical(), e.reconciled(), e.excessAmount())).toList();
+        BigDecimal excess = sum(source, PaymentExpenseRef::excessAmount);
         Long visible = source.stream().filter(PaymentExpenseRef::reconciled).map(PaymentExpenseRef::expenseId).findFirst()
                 .orElseGet(() -> source.stream().map(PaymentExpenseRef::expenseId).findFirst().orElse(null));
-        return new FinancingPayment(payment.id(), payment.date(), payment.status(), payment.amount(), payment.capital(), payment.interest(), mapped, visible);
+        return new FinancingPayment(payment.id(), payment.date(), payment.status(), payment.amount(), payment.capital(), payment.interest(), excess, mapped, visible);
     }
 
     private static <T> BigDecimal sum(List<T> values, Function<T, BigDecimal> getter) {

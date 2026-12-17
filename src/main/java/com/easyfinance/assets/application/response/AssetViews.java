@@ -58,12 +58,12 @@ public final class AssetViews {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record FinancingExpense(Long id, String description, boolean technical, boolean reconciled) {
+    public record FinancingExpense(Long id, String description, boolean technical, boolean reconciled, BigDecimal excessAmount) {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record FinancingPayment(Long paymentId, LocalDate paymentDate, String status, BigDecimal amount, BigDecimal capitalAmount,
-                                   BigDecimal interestAmount, List<FinancingExpense> expenses, Long visibleExpenseId) {
+                                   BigDecimal interestAmount, BigDecimal excessAmount, List<FinancingExpense> expenses, Long visibleExpenseId) {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
@@ -73,11 +73,12 @@ public final class AssetViews {
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record FinancingSummary(BigDecimal capitalFinanced, BigDecimal capitalAmortized, BigDecimal interestPaid, BigDecimal totalPaid,
-                                   BigDecimal capitalPending, BigDecimal attributableValue, BigDecimal netWorth) {
+                                   BigDecimal capitalPending, BigDecimal excessPaid, BigDecimal attributableValue, BigDecimal netWorth) {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record AssetFinancingView(Long assetId, FinancingSummary summary, List<LinkedDebtFinance> debts, boolean historicalDataComplete) {
+    public record AssetFinancingView(Long assetId, FinancingSummary summary, List<LinkedDebtFinance> debts,
+                                     boolean historicalDataComplete, List<String> historicalLimitations) {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)

@@ -55,13 +55,15 @@ public interface AssetRepositoryPort {
     record DebtRef(long id, String name, String state, BigDecimal remaining) {
     }
 
-    record LinkedDebtRow(long id, String name, String state, BigDecimal total, BigDecimal remaining) {
+    record LinkedDebtRow(long id, String name, String state, BigDecimal total, BigDecimal remaining,
+                         BigDecimal capitalMovementPrincipal, long capitalMovementCount) {
     }
 
     record DebtPaymentRef(long id, long debtId, LocalDate date, String status, BigDecimal amount, BigDecimal capital, BigDecimal interest) {
     }
 
-    record PaymentExpenseRef(long paymentId, long expenseId, String description, boolean technical, boolean reconciled) {
+    record PaymentExpenseRef(long paymentId, long expenseId, String description, boolean technical, boolean reconciled,
+                             BigDecimal excessAmount) {
     }
 
     record Candidate(long expenseId, LocalDate date, String description, BigDecimal amount, BigDecimal effective, BigDecimal unclassified, boolean associated, Long categoryId, Long paymentMethodId,
