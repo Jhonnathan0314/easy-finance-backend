@@ -42,10 +42,10 @@ class PeriodsJwtSecurityIT extends PeriodsJwtITSupport {
                 p + "/budgets/2026/12");
     }
 
-    /** Exports are admin-only by the existing rule (ExportService). */
+    /** Exports are admin-only (informe financiero general, paquete exports). */
     private static List<String> exports(long a) {
-        return List.of(base(a) + "/exports/incomes?year=2026&month=11&periodType=FINANCIAL_CYCLE",
-                base(a) + "/exports/expenses?year=2026&month=11&periodType=RETROSPECTIVE_CYCLE&cycleStartDay=15");
+        return List.of(base(a) + "/exports/financial-report?from=2026-11-01&to=2026-11-30",
+                base(a) + "/exports/financial-report");
     }
 
     private MockHttpServletResponse call(MockHttpServletRequestBuilder req, String bearer) throws Exception {
@@ -263,18 +263,5 @@ class PeriodsJwtSecurityIT extends PeriodsJwtITSupport {
         JsonNode cfB = JSON.readTree(getAs(base(b) + "/analytics/cashflow?from=2026-12-15&to=2027-01-14&groupBy=CYCLE", user.bearer()).getContentAsString());
         assertThat(cfA.toString()).contains("2026-12-15").doesNotContain("700");
         assertThat(cfB.toString()).contains("700").doesNotContain("\"periodStart\":\"2026-12-15\",\"periodEnd\":\"2027-01-14\"");
-    }
-
-    @Test
-    void cycleExportsCarryTheCycleRangeInTheFileName() throws Exception {
-        Fx fx = fixture();
-        assertThat(putConfig(fx.accountId(), PUT_BODY, fx.admin().bearer()).getStatus()).isEqualTo(200);
-        MockHttpServletResponse r = getAs(base(fx.accountId()) + "/exports/incomes?year=2027&month=1&periodType=FINANCIAL_CYCLE", fx.admin().bearer());
-        assertThat(r.getStatus()).isEqualTo(200);
-        assertThat(r.getHeader("Content-Disposition")).contains("ciclo_20261215-20270114");
-        MockHttpServletResponse cal = getAs(base(fx.accountId()) + "/exports/incomes?year=2027&month=1", fx.admin().bearer());
-        assertThat(cal.getHeader("Content-Disposition")).doesNotContain("ciclo_");
-        assertThat(getAs(base(fx.accountId()) + "/exports/incomes?year=2027&month=1&periodType=FINANCIAL_CYCLE", fx.outsider().bearer()).getStatus()).isEqualTo(404);
-        assertThat(getAs(base(fx.accountId()) + "/exports/incomes?year=2027&month=1&periodType=FINANCIAL_CYCLE", null).getStatus()).isEqualTo(401);
     }
 }

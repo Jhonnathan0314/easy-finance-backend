@@ -89,3 +89,11 @@ easy-finance:
     expenses:
       max-file-size-bytes: ${EXPENSE_IMPORT_MAX_FILE_SIZE_BYTES:5242880}
       max-rows: ${EXPENSE_IMPORT_MAX_ROWS:1500}
+  exports:
+    max-concurrent: ${EASYFINANCE_EXPORTS_MAX_CONCURRENT:2}
+    max-concurrent-per-account: ${EASYFINANCE_EXPORTS_MAX_CONCURRENT_PER_ACCOUNT:1}
+  backup:
+    enabled: ${EASYFINANCE_BACKUP_ENABLED:false}
+    pg-dump-path: ${EASYFINANCE_BACKUP_PG_DUMP_PATH:pg_dump}
+    timeout: ${EASYFINANCE_BACKUP_TIMEOUT:PT15M}
+    temp-dir: ${EASYFINANCE_BACKUP_TEMP_DIR:${java.io.tmpdir}}

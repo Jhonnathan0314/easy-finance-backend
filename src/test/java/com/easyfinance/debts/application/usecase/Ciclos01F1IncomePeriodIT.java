@@ -3,7 +3,6 @@ package com.easyfinance.debts.application.usecase;
 import com.easyfinance.analytics.application.port.in.GetMonthlySummaryPort;
 import com.easyfinance.analytics.application.query.CashflowSummaryQuery;
 import com.easyfinance.analytics.application.query.MonthlyAnalyticsQuery;
-import com.easyfinance.imports.application.ExportService;
 import com.easyfinance.imports.application.port.in.ImportBatchPort;
 import com.easyfinance.imports.application.response.ImportBatchView;
 import com.easyfinance.imports.domain.model.ImportType;
@@ -60,7 +59,6 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
     @Autowired CancelIncomePort cancelIncomePort;
     @Autowired AssignIncomePeriodPort assignPort;
     @Autowired GetMonthlySummaryPort monthlySummaryPort;
-    @Autowired ExportService exportService;
     @Autowired ImportBatchPort importBatchPort;
 
     @AfterEach
@@ -435,7 +433,7 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
     // ------------------------------------------------------------------------------------------ export / import
 
     @Test
-    void exportCarriesTheAssignmentAndImportReadsItBackWithoutInference() throws Exception {
+    void importReadsTheAssignmentWithoutInference() throws Exception {
         Fx fx = fixture();
         asAdmin(fx, fx.partA());
         IncomeResponse explicit = income(fx, "1500000.45", LocalDate.of(2026, 12, 14), null);
@@ -443,20 +441,6 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
         income(fx, "800000", LocalDate.of(2026, 12, 20), null);
 
         currentUser.set(fx.partA());
-        byte[] file = exportService.export(fx.accountId(), "incomes", 2027, 1).content();
-        List<List<String>> rows = sheet(file);
-        assertThat(rows.getFirst()).containsSubsequence("Fecha (yyyy-MM-dd)", "Descripcion", "Categoria", "Monto", "Participante", "Estado", "Anio periodo", "Mes periodo");
-        assertThat(rows).as("header + the income assigned to 2027-01 although received in December").hasSize(2);
-        assertThat(rows.get(1).get(0)).contains("2026-12-14");
-        assertThat(rows.get(1).get(6)).isEqualTo("2027");
-        assertThat(rows.get(1).get(7)).isEqualTo("1");
-
-        List<List<String>> december = sheet(exportService.export(fx.accountId(), "incomes", 2026, 12).content());
-        assertThat(december).as("header + the automatic income only; the assigned one is exported under its period").hasSize(2);
-        assertThat(december.get(1).get(6)).isEmpty();
-
-        List<List<String>> everything = sheet(exportService.export(fx.accountId(), "incomes", null, null).content());
-        assertThat(everything).hasSize(4); // fixture income + 2
 
         // import: complete pair = explicit, empty pair = automatic, half or invalid pair = row error, old templates (no columns) still work
         long before = count("incomes WHERE account_id = " + fx.accountId());
