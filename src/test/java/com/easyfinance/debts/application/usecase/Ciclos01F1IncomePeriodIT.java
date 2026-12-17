@@ -3,7 +3,6 @@ package com.easyfinance.debts.application.usecase;
 import com.easyfinance.analytics.application.port.in.GetMonthlySummaryPort;
 import com.easyfinance.analytics.application.query.CashflowSummaryQuery;
 import com.easyfinance.analytics.application.query.MonthlyAnalyticsQuery;
-import com.easyfinance.imports.application.ExportService;
 import com.easyfinance.imports.application.command.ImportIncomeCommand;
 import com.easyfinance.imports.application.port.in.ImportIncomePort;
 import com.easyfinance.imports.application.port.in.PreviewIncomeImportPort;
@@ -61,7 +60,6 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
     @Autowired CancelIncomePort cancelIncomePort;
     @Autowired AssignIncomePeriodPort assignPort;
     @Autowired GetMonthlySummaryPort monthlySummaryPort;
-    @Autowired ExportService exportService;
     @Autowired ImportIncomePort importIncomePort;
     @Autowired PreviewIncomeImportPort previewIncomePort;
 

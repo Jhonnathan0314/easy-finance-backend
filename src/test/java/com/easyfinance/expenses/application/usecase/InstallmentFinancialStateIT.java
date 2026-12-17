@@ -7,7 +7,6 @@ import com.easyfinance.expenses.application.response.ExpenseResponse;
 import com.easyfinance.expenses.domain.model.ExpenseStatus;
 import com.easyfinance.expenses.domain.model.ExpenseType;
 import com.easyfinance.expenses.domain.model.InstallmentFinancialState;
-import com.easyfinance.imports.application.ExportService;
 import com.easyfinance.imports.application.command.PreviewExpenseImportCommand;
 import com.easyfinance.imports.infrastructure.excel.ApachePoiExpenseImportParser;
 import com.easyfinance.shared.application.CurrentUser;
@@ -65,8 +64,6 @@ class InstallmentFinancialStateIT {
     private JdbcTemplate jdbc;
     @Autowired
     private TestCurrentUserProvider currentUser;
-    @Autowired
-    private ExportService exportService;
 
     private record Payment(String capital, String interest, String status) {
     }
