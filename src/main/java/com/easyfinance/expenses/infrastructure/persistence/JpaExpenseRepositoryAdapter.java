@@ -14,6 +14,8 @@ import com.easyfinance.expenses.infrastructure.persistence.jpa.ExpenseSourceType
 import com.easyfinance.expenses.infrastructure.persistence.jpa.ExpenseStatusJpa;
 import com.easyfinance.expenses.infrastructure.persistence.jpa.ExpenseTypeJpa;
 import com.easyfinance.expenses.infrastructure.persistence.jpa.SpringDataExpenseRepository;
+import com.easyfinance.debts.infrastructure.persistence.jpa.DebtJpaEntity;
+import com.easyfinance.debts.infrastructure.persistence.jpa.DebtPaymentJpaEntity;
 import com.easyfinance.shared.domain.ConflictException;
 import com.easyfinance.shared.domain.NotFoundException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -221,7 +223,43 @@ public class JpaExpenseRepositoryAdapter implements ExpenseRepositoryPort {
                 predicate = builder.and(predicate, builder.equal(root.get("expenseType"), ExpenseTypeJpa.valueOf(query.expenseType().name())));
             }
             if (query.search() != null) {
-                predicate = builder.and(predicate, builder.like(builder.lower(root.get("description")), likePattern(query.search()), '\\'));
+                String searchPattern = likePattern(query.search());
+                var associatedDescription = criteriaQuery.subquery(Long.class);
+                var associated = associatedDescription.from(ExpenseJpaEntity.class);
+                associatedDescription.select(associated.get("id"));
+                associatedDescription.where(
+                        builder.equal(associated.get("accountId"), root.get("accountId")),
+                        builder.equal(associated.get("status"), ExpenseStatusJpa.ACTIVE),
+                        builder.like(builder.lower(associated.get("description")), searchPattern, '\\'),
+                        builder.or(
+                                builder.and(root.get("sourceDebtPaymentId").isNotNull(),
+                                        builder.equal(associated.get("reconciledDebtPaymentId"), root.get("sourceDebtPaymentId"))),
+                                builder.and(root.get("reconciledDebtPaymentId").isNotNull(),
+                                        builder.equal(associated.get("sourceDebtPaymentId"), root.get("reconciledDebtPaymentId")))
+                        )
+                );
+
+                var debtName = criteriaQuery.subquery(Long.class);
+                var payment = debtName.from(DebtPaymentJpaEntity.class);
+                var debt = debtName.from(DebtJpaEntity.class);
+                debtName.select(debt.get("id"));
+                debtName.where(
+                        builder.equal(payment.get("accountId"), root.get("accountId")),
+                        builder.equal(debt.get("accountId"), root.get("accountId")),
+                        builder.equal(payment.get("debtId"), debt.get("id")),
+                        builder.or(
+                                builder.and(root.get("sourceDebtPaymentId").isNotNull(),
+                                        builder.equal(payment.get("id"), root.get("sourceDebtPaymentId"))),
+                                builder.and(root.get("reconciledDebtPaymentId").isNotNull(),
+                                        builder.equal(payment.get("id"), root.get("reconciledDebtPaymentId")))
+                        ),
+                        builder.like(builder.lower(debt.get("name")), searchPattern, '\\')
+                );
+                predicate = builder.and(predicate, builder.or(
+                        builder.like(builder.lower(root.get("description")), searchPattern, '\\'),
+                        builder.exists(associatedDescription),
+                        builder.exists(debtName)
+                ));
             }
             if (query.financialStates() != null) {
                 predicate = builder.and(predicate, InstallmentFinancialStateSpecification.matchesAny(builder, criteriaQuery, root, query.financialStates()));
