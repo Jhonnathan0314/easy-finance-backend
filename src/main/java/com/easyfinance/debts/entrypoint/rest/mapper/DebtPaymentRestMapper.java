@@ -71,7 +71,8 @@ public final class DebtPaymentRestMapper {
                 response.cashflowTreatment(),
                 response.reconciledExpenseId(),
                 response.paymentKind(),
-                response.paymentMethodId()
+                response.paymentMethodId(),
+                response.expenseDescription()
         );
     }
 
@@ -86,7 +87,8 @@ public final class DebtPaymentRestMapper {
                 request.paymentDate(),
                 request.notes(),
                 request.paymentMethodId(),
-                request.expenseDescription()
+                request.expenseDescription(),
+                request.paymentMethodAction()
         );
     }
 

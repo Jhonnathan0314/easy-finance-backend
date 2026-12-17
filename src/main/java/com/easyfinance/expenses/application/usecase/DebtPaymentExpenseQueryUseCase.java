@@ -19,4 +19,11 @@ public class DebtPaymentExpenseQueryUseCase implements DebtPaymentExpenseQueryPo
     public boolean hasActiveExpenseForDebtPayment(Long accountId, Long debtPaymentId) {
         return expenseRepository.existsActiveBySourceDebtPaymentId(accountId, debtPaymentId);
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.Optional<com.easyfinance.expenses.application.response.ExpenseResponse> findActiveExpenseForDebtPayment(Long accountId, Long debtPaymentId) {
+        return expenseRepository.findActiveBySourceDebtPaymentId(accountId, debtPaymentId)
+                .map(ExpenseReconciliationUseCase::toResponse);
+    }
 }
