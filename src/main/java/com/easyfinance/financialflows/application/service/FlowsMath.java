@@ -94,7 +94,7 @@ public final class FlowsMath {
         BigDecimal composition = sum(rows, r -> true, r -> r.liquidity().subtract(r.card()).add(r.receivable()).subtract(r.debt()).subtract(r.netWorth()));
         BigDecimal paidCardExpensesWithoutOperationalLiability = sum(rows,
                 r -> "EXPENSE".equals(r.sourceType()) && "CONSUMPTION".equals(r.component()) && "OPERATING".equals(r.cashSection()) && r.card().signum() > 0,
-                r -> r.amount().add(r.liquidity()));
+                EventAgg::card);
         BigDecimal legacyCardPaymentsWithoutOperationalLiability = sum(rows,
                 r -> "TRANSFER".equals(r.sourceType()) && "CARD_LEG".equals(r.component()),
                 r -> r.amount().negate());

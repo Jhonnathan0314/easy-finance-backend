@@ -188,8 +188,8 @@ class CardsFlowIT extends LiquidityITSupport {
         BigDecimal total = bd(liquidity(fx.admin(), a, null).body().get("liabilityTotal"));
         jdbc.update("UPDATE financial_accounts SET status = 'INACTIVE' WHERE id = ?", e.card());           // fixture: the API refuses to deactivate an account with balance
         JsonNode after = liquidity(fx.admin(), a, null).body();
-        // The residual installment debt is represented by debtsPrincipal, not cardLiabilities.
-        assertThat(bd(after.get("liabilityTotal"))).isZero();
+        // Cuentas Financieras keeps the complete operational card debt, including installments.
+        assertThat(bd(after.get("liabilityTotal"))).isEqualByComparingTo("600000");
         assertThat(after.toString()).contains("INACTIVE_CARD_WITH_BALANCE");
         JsonNode summary = httpGet(fx.admin(), base(a, e.card()) + "/summary").body();
         assertThat(summary.get("inactive").asBoolean()).isTrue();

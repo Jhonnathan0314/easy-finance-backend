@@ -109,7 +109,9 @@ class FinancialFlowsIT extends LiquidityITSupport {
         assertThat(pos.status()).isEqualTo(200);
         JsonNode c = pos.body().get("components");
         assertThat(bd(c.get("liquidity"))).isEqualByComparingTo(bd(liq.body().get("liquidTotal")));
-        assertThat(bd(c.get("cardLiabilities"))).isEqualByComparingTo(bd(liq.body().get("liabilityTotal")));
+        // Financial position is patrimonial: installment capital is already represented by debtsPrincipal.
+        // The Cuentas Financieras liabilityTotal intentionally exposes the complete operational card debt.
+        assertThat(bd(c.get("cardLiabilities"))).isEqualByComparingTo("0");
         assertThat(bd(c.get("receivablesPrincipal"))).isEqualByComparingTo("200000");
         assertThat(pos.body().get("totalNetWorth").isNull()).isTrue();
         assertThat(c.get("otherAssets").isNull()).isTrue();

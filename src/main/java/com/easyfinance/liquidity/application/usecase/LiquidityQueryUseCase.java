@@ -158,7 +158,7 @@ public class LiquidityQueryUseCase implements Queries {
             if (usable) {
                 balance = fa.kind().isLiquid()
                         ? BalanceMath.liquid(opening.amount(), liquid.getOrDefault(fa.id(), Map.of())).computed()
-                        : cardReader.financialLiability(cardBalances.get(fa.id()).operationalCard());
+                : cardBalances.get(fa.id()).operationalCard().debtTotal();
             }
             AccountLine line = new AccountLine(fa.id(), fa.name(), fa.kind().name(), fa.ownerParticipantId(), status, opening == null ? null : opening.balanceDate(), balance);
             boolean mine = owner == null || owner.equals(fa.ownerParticipantId());
@@ -201,9 +201,9 @@ public class LiquidityQueryUseCase implements Queries {
         List<Long> inactiveWithBalance = new ArrayList<>();
         for (CardLiabilityReader.CardBalance cb : cardBalances.values()) {
             if (cb.inactive() && (owner == null || owner.equals(cb.account().ownerParticipantId()))) {
-                BigDecimal financialLiability = cardReader.financialLiability(cb.operationalCard());
-                cardLines.add(new AccountLine(cb.account().id(), cb.account().name(), cb.account().kind().name(), cb.account().ownerParticipantId(), "OK", cb.opening() == null ? null : cb.opening().balanceDate(), financialLiability));
-                liabilityTotal = liabilityTotal.add(financialLiability);
+                BigDecimal operationalDebt = cb.operationalCard().debtTotal();
+                cardLines.add(new AccountLine(cb.account().id(), cb.account().name(), cb.account().kind().name(), cb.account().ownerParticipantId(), "OK", cb.opening() == null ? null : cb.opening().balanceDate(), operationalDebt));
+                liabilityTotal = liabilityTotal.add(operationalDebt);
                 inactiveWithBalance.add(cb.account().id());
             }
         }

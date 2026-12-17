@@ -41,9 +41,10 @@ class LiquidityFlowIT extends LiquidityITSupport {
         assertThat(liq.status()).isEqualTo(200);
         JsonNode b = liq.body();
         assertThat(bd(b.get("liquidTotal"))).isEqualByComparingTo("2130000");
-        // Installment capital is represented by debtsPrincipal, not cardLiabilities.
-        assertThat(bd(b.get("liabilityTotal"))).isEqualByComparingTo("0");
-        assertThat(bd(b.get("financialNetPosition"))).isEqualByComparingTo("2130000");
+        // Cuentas Financieras exposes the complete operational card debt, including installment capital.
+        // The patrimonial snapshot applies the exclusion separately where debtsPrincipal is also present.
+        assertThat(bd(b.get("liabilityTotal"))).isEqualByComparingTo("600000");
+        assertThat(bd(b.get("financialNetPosition"))).isEqualByComparingTo("1530000");
         assertThat(bd(b.get("householdTotal"))).isEqualByComparingTo("130000");
         // structural (EF-09) and data (unassigned) warnings are DIFFERENT things
         // EF-09: completeness is COMPLETE|PARTIAL with concrete limitations; the EF-08 "pending" structural notice is gone
@@ -450,7 +451,7 @@ class LiquidityFlowIT extends LiquidityITSupport {
         assertThat(cycle.status()).as(cycle.body().toString()).isEqualTo(200);
         assertThat(cycle.body().get("asOf").asText()).isEqualTo("2026-12-14");
         assertThat(bd(cycle.body().get("liquidTotal"))).isEqualByComparingTo("1100000");
-        // Card opening balances are not part of the operational debt model.
+        // The retrospective date predates the operational card obligation in this fixture.
         assertThat(bd(cycle.body().get("liabilityTotal"))).isEqualByComparingTo("0");
         // an open period is clamped to today
         Reply open = liquidity(fx.admin(), a, "periodType=RETROSPECTIVE_CYCLE&cycleStartDay=15&year=2027&month=1");
@@ -462,7 +463,7 @@ class LiquidityFlowIT extends LiquidityITSupport {
         Reply mine = liquidity(fx.admin(), a, "view=INDIVIDUAL&participantId=" + e.legacy().p1());
         assertThat(bd(mine.body().get("liquidTotal"))).isEqualByComparingTo("2000000");
         assertThat(bd(mine.body().get("householdTotal"))).isEqualByComparingTo("130000");
-        assertThat(bd(mine.body().get("liabilityTotal"))).isEqualByComparingTo("0");
+        assertThat(bd(mine.body().get("liabilityTotal"))).isEqualByComparingTo("600000");
         Reply other = liquidity(fx.admin(), a, "view=INDIVIDUAL&participantId=" + e.legacy().p2());
         assertThat(bd(other.body().get("liquidTotal"))).isEqualByComparingTo("0");
         assertThat(liquidity(fx.admin(), a, "view=INDIVIDUAL&participantId=" + fx.outsider().participantId()).code()).isEqualTo("LIQUIDITY_PARTICIPANT_INVALID");
