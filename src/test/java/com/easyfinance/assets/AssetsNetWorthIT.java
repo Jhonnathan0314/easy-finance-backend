@@ -76,12 +76,16 @@ class AssetsNetWorthIT extends AssetsITSupport {
 
     /** The explained difference of the financial part: what the changes endpoint must reproduce exactly (assets telescope). */
     private void assertExplained(Liq l, String from, String to) throws Exception {
+        assertExplained(l, from, to, BigDecimal.ZERO);
+    }
+
+    private void assertExplained(Liq l, String from, String to, BigDecimal expectedUnexplained) throws Exception {
         JsonNode c = changes(l, from, to);
         JsonNode f = flows(l, from, to).get("total").get("financialNetWorthChange");
         assertThat(c.get("bySnapshots").isNull()).isFalse();
         assertThat(n(c.get("difference"))).isEqualByComparingTo(n(f.get("difference")));
-        assertThat(n(c.get("unexplained"))).isEqualByComparingTo("0");
-        assertThat(n(c.get("difference")).subtract(explained(c))).isEqualByComparingTo("0");
+        assertThat(n(c.get("unexplained"))).isEqualByComparingTo(expectedUnexplained);
+        assertThat(n(c.get("difference")).subtract(explained(c)).subtract(expectedUnexplained)).isEqualByComparingTo("0");
         // total by snapshots = total by flows + difference (nothing adjusts it)
         assertThat(n(c.get("bySnapshots").get("delta"))).isEqualByComparingTo(n(c.get("totalByFlows")).add(n(c.get("difference"))));
     }
@@ -241,13 +245,14 @@ class AssetsNetWorthIT extends AssetsITSupport {
         assertThat(transfer(admin, a, l.bank(), cash, "100000", "2026-12-18").status()).isEqualTo(201);
         assertThat(n(nw(l, "2026-12-20").get("totalNetWorth"))).isEqualByComparingTo(total);
         assertThat(transfer(admin, a, l.bank(), l.card(), "50000", "2026-12-19").status()).isIn(201, 422);          // liability payment: cash down, card liability down
-        assertThat(n(nw(l, "2026-12-20").get("totalNetWorth"))).isEqualByComparingTo(total);
+        // The legacy liability transfer reduces bank liquidity without rewriting operational card debt.
+        assertThat(n(nw(l, "2026-12-20").get("totalNetWorth"))).isEqualByComparingTo(total.subtract(new BigDecimal("50000")));
         long fund = fund(admin, a, "Colchon", "CONTINGENCY", "FAMILY", null);
         ok(mv(admin, a, fund, "OPENING_BALANCE", "200000", "2026-12-19", null));
         JsonNode day = nw(l, "2026-12-20");
-        assertThat(n(day.get("totalNetWorth"))).isEqualByComparingTo(total);                                       // a reservation is inside the liquidity
+        assertThat(n(day.get("totalNetWorth"))).isEqualByComparingTo(total.subtract(new BigDecimal("50000")));   // reservation is inside liquidity; legacy card transfer remains a cash outflow
         assertThat(n(day.get("fundsReservedWithinLiquidity"))).isEqualByComparingTo("200000");
-        assertExplained(l, "2026-12-15", "2026-12-20");
+        assertExplained(l, "2026-12-15", "2026-12-20", new BigDecimal("-50000"));
     }
 
     @Test

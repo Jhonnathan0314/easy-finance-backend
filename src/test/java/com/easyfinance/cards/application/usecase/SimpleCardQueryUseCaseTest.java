@@ -27,6 +27,13 @@ class SimpleCardQueryUseCaseTest {
     }
 
     @Test
+    void usesDaysAfterCutWhenTheLegacyDueDayIsNull() {
+        var cycle = SimpleCardQueryUseCase.cycle(LocalDate.of(2026, 12, 20), 15, null, "DAYS_AFTER_CUT", 20);
+        assertThat(cycle.nextCut()).isEqualTo(LocalDate.of(2027, 1, 15));
+        assertThat(cycle.paymentDate()).isEqualTo(LocalDate.of(2027, 2, 4));
+    }
+
+    @Test
     void clampsTheCycleAndPaymentToShortMonths() {
         var cycle = SimpleCardQueryUseCase.cycle(LocalDate.of(2027, 2, 28), 31, 30);
         assertThat(cycle.start()).isEqualTo(LocalDate.of(2027, 2, 28));

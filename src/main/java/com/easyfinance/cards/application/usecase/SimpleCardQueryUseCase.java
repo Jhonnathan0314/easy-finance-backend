@@ -32,6 +32,16 @@ public class SimpleCardQueryUseCase {
     @Transactional(readOnly = true)
     public Overview overview(long accountId, LocalDate asOf) {
         access.reader(accountId);
+        return overviewInternal(accountId, asOf);
+    }
+
+    /** Internal read path for scheduled/system calculations; the caller has already established account scope. */
+    @Transactional(readOnly = true)
+    public Overview overviewForSystem(long accountId, LocalDate asOf) {
+        return overviewInternal(accountId, asOf);
+    }
+
+    private Overview overviewInternal(long accountId, LocalDate asOf) {
         LocalDate day = asOf == null ? LocalDate.now(BOGOTA) : asOf;
         List<CardRow> cards = jdbc.query("""
                 SELECT pm.id payment_method_id, pm.name, l.financial_account_id,
@@ -162,16 +172,17 @@ public class SimpleCardQueryUseCase {
     }
 
     static Cycle cycle(LocalDate asOf, Integer cutDay, Integer paymentDay, String dueRule, Integer dueDays) {
-        if (cutDay == null || paymentDay == null) return new Cycle(null,null,null,null);
+        boolean daysAfterCut = "DAYS_AFTER_CUT".equals(dueRule) && dueDays != null;
+        if (cutDay == null || (!daysAfterCut && paymentDay == null)) return new Cycle(null,null,null,null);
         YearMonth month = YearMonth.from(asOf);
         LocalDate cut = month.atDay(Math.min(cutDay, month.lengthOfMonth()));
         LocalDate start = asOf.compareTo(cut) >= 0 ? cut : month.minusMonths(1).atDay(Math.min(cutDay, month.minusMonths(1).lengthOfMonth()));
         LocalDate nextCut = start.plusMonths(1).withDayOfMonth(Math.min(cutDay, start.plusMonths(1).lengthOfMonth()));
         YearMonth payMonth = YearMonth.from(nextCut);
-        if (paymentDay <= cutDay) payMonth = payMonth.plusMonths(1);
+        if (!daysAfterCut && paymentDay <= cutDay) payMonth = payMonth.plusMonths(1);
         LocalDate paymentDate;
         LocalDate previousPaymentDate;
-        if ("DAYS_AFTER_CUT".equals(dueRule) && dueDays != null) {
+        if (daysAfterCut) {
             paymentDate = nextCut.plusDays(dueDays);
             previousPaymentDate = start.plusDays(dueDays);
         } else {

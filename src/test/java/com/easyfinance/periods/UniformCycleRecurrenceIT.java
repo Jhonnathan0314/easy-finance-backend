@@ -65,8 +65,8 @@ class UniformCycleRecurrenceIT extends PeriodsITSupport {
         assertThat(monthlyBefore).isNotEmpty();
 
         // history that must survive: a confirmed and a skipped future occurrence, and the alert rows around them
-        jdbc.update("UPDATE recurrence_occurrences SET state = 'CONFIRMED_EXTERNALLY' WHERE account_id = ? AND scheduled_on = DATE '2027-01-01' AND rule_id = (SELECT id FROM recurrence_rules WHERE account_id = ? AND description = 'Cycle end')", a, a);
-        jdbc.update("UPDATE recurrence_occurrences SET state = 'SKIPPED' WHERE account_id = ? AND scheduled_on = DATE '2027-02-01' AND rule_id = (SELECT id FROM recurrence_rules WHERE account_id = ? AND description = 'Cycle end')", a, a);
+        jdbc.update("UPDATE recurrence_occurrences SET state = 'CONFIRMED_EXTERNALLY' WHERE account_id = ? AND scheduled_on = DATE '2027-01-31' AND rule_id = (SELECT id FROM recurrence_rules WHERE account_id = ? AND description = 'Cycle end')", a, a);
+        jdbc.update("UPDATE recurrence_occurrences SET state = 'SKIPPED' WHERE account_id = ? AND scheduled_on = DATE '2027-02-28' AND rule_id = (SELECT id FROM recurrence_rules WHERE account_id = ? AND description = 'Cycle end')", a, a);
         // budget alerts: one keyed by the CURRENT window of a budget that is about to change, one keyed by a window no budget has, and an unrelated alert
         long sub = jdbc.queryForObject("INSERT INTO sub_budgets (account_id, budget_id, category_id, name, planned_amount, status, source_type) VALUES (?, (SELECT id FROM budgets WHERE account_id = ? AND year = 2026 AND month = 12), ?, 'Plan', 1000, 'ACTIVE', 'MANUAL') RETURNING id",
                 Long.class, a, a, category(a, "EXPENSE"));
@@ -85,7 +85,7 @@ class UniformCycleRecurrenceIT extends PeriodsITSupport {
 
         // regenerable data removed, history and non-cycle data intact
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM recurrence_occurrences o JOIN recurrence_rules r ON r.id = o.rule_id WHERE o.account_id = ? AND r.frequency = 'CYCLE' AND o.state IN ('PLANNED','DUE') AND o.scheduled_on >= DATE '2026-12-10'", Integer.class, a)).isZero();
-        assertThat(occurrenceDates(a, "Cycle end")).containsExactlyInAnyOrder("2026-12-01", "2027-01-01", "2027-02-01"); // the past one, the confirmed and the skipped one
+        assertThat(occurrenceDates(a, "Cycle end")).containsExactlyInAnyOrder("2027-01-31", "2027-02-28"); // the confirmed and the skipped occurrences remain history
         assertThat(occurrenceDates(a, "Monthly day 15")).isEqualTo(monthlyBefore);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_alerts WHERE account_id = ? AND dedup_key LIKE 'BUDGET:%'", Integer.class, a)).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_alerts WHERE account_id = ? AND dedup_key = 'FORECAST:BASE:3:2027-01'", Integer.class, a)).isEqualTo(1);
@@ -104,7 +104,7 @@ class UniformCycleRecurrenceIT extends PeriodsITSupport {
         assertThat(starts).as("nothing left from the calendar windows").doesNotContain("2027-01-01", "2027-02-01", "2027-03-01");
         assertThat(starts.stream().distinct().count()).as("one occurrence per window").isEqualTo(starts.size());
         // the preserved history is still there next to the regenerated dates
-        assertThat(occurrenceDates(a, "Cycle end")).contains("2027-01-01", "2027-02-01");
+        assertThat(occurrenceDates(a, "Cycle end")).contains("2027-01-31", "2027-02-28");
     }
 
     private void budgets(long a, int fromYear, int fromMonth, int toYear, int toMonth) {

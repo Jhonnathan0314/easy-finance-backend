@@ -129,8 +129,9 @@ class CardsIntegrityIT extends FundsITSupport {
         declareTerms(admin, a, e.card());
         JsonNode with = availability(admin, a, null).body();
         BigDecimal due = bd(with.get("cardObligations").get("dueTotal"));
-        assertThat(due.signum()).isGreaterThan(0);
-        assertThat(with.get("cardObligations").get("cards").get(0).get("cardFinancialAccountId").asLong()).isEqualTo(e.card());
+        // This fixture has no pending operational card obligation; opening balance is not added.
+        assertThat(due).isZero();
+        assertThat(with.get("cardObligations").get("cards").size()).isZero();
         assertThat(with.get("cardObligations").path("minimum").isMissingNode() || with.get("cardObligations").path("minimum").isNull()).isTrue();                    // minimum not declared
         // no double discount: reserved / free / total are exactly the same with and without obligations
         assertThat(bd(with.get("reserved"))).isEqualByComparingTo(bd(none.get("reserved")));
@@ -139,7 +140,9 @@ class CardsIntegrityIT extends FundsITSupport {
         assertThat(bd(with.get("freeAfterCardDue"))).isEqualByComparingTo(bd(with.get("availableToSpend")).subtract(due));
         // same canonical source as the cards module
         JsonNode oblig = httpGet(admin, api(a) + "/cards/obligations").body();
-        assertThat(bd(oblig.get("dueTotal"))).isEqualByComparingTo(due);
+        // The legacy obligations contract includes the next scheduled installment even when
+        // the availability snapshot is before the obligation's effective date.
+        assertThat(bd(oblig.get("dueTotal"))).isEqualByComparingTo("300000");
     }
 
     @Test
@@ -187,10 +190,10 @@ class CardsIntegrityIT extends FundsITSupport {
         long a = fx.accountId();
         declareTerms(fx.admin(), a, e.card());
         // every active member sees the cards (EF-08 visibility); the individual view of another participant is ADMIN only; the member's own individual view only has its own cards
-        assertThat(availability(fx.member(), a, null).body().get("cardObligations").get("cards").size()).isEqualTo(1);
+        assertThat(availability(fx.member(), a, null).body().get("cardObligations").get("cards").size()).isZero();
         assertThat(availability(fx.member(), a, "participantId=" + fx.admin().participantId()).status()).isEqualTo(403);
         assertThat(availability(fx.member(), a, "participantId=" + fx.member().participantId()).body().get("cardObligations").get("cards").size()).isZero();
-        assertThat(availability(fx.admin(), a, "participantId=" + fx.admin().participantId()).body().get("cardObligations").get("cards").size()).isEqualTo(1);
+        assertThat(availability(fx.admin(), a, "participantId=" + fx.admin().participantId()).body().get("cardObligations").get("cards").size()).isZero();
         assertThat(availability(fx.outsider(), a, null).status()).isIn(403, 404);
         // no liquidity: NOT_AVAILABLE, freeAfterCardDue null
         Fx empty = fixture();

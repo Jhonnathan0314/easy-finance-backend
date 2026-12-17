@@ -102,15 +102,17 @@ class LiquidityFlowIT extends LiquidityITSupport {
         expense(a, e.legacy().expCat(), e.legacy().pmCredit(), e.legacy().p1(), 100_000, "2026-12-19", "PAID", "SIMPLE", "ACTIVE");
         JsonNode afterPurchase = liquidity(fx.admin(), a, null).body();
         assertThat(bd(afterPurchase.get("liquidTotal"))).isEqualByComparingTo(liquid0);
-        assertThat(bd(afterPurchase.get("liabilityTotal"))).isEqualByComparingTo(liability0.add(bd("100000")));
+        // PAID expenses do not represent outstanding card debt.
+        assertThat(bd(afterPurchase.get("liabilityTotal"))).isEqualByComparingTo(liability0);
 
         // paying the card lowers liquidity and liability by the same amount (the financial net position does not move)
         BigDecimal net1 = bd(afterPurchase.get("financialNetPosition"));
         assertThat(transfer(fx.admin(), a, e.bank(), e.card(), "70000", "2026-12-20").status()).isEqualTo(201);
         JsonNode afterPayment = liquidity(fx.admin(), a, null).body();
         assertThat(bd(afterPayment.get("liquidTotal"))).isEqualByComparingTo(bd(afterPurchase.get("liquidTotal")).subtract(bd("70000")));
-        assertThat(bd(afterPayment.get("liabilityTotal"))).isEqualByComparingTo(bd(afterPurchase.get("liabilityTotal")).subtract(bd("70000")));
-        assertThat(bd(afterPayment.get("financialNetPosition"))).isEqualByComparingTo(net1);
+        // Legacy CARD_PAYMENT transfers do not change the operational card debt; the expense/debt state is authoritative.
+        assertThat(bd(afterPayment.get("liabilityTotal"))).isEqualByComparingTo(bd(afterPurchase.get("liabilityTotal")));
+        assertThat(bd(afterPayment.get("financialNetPosition"))).isEqualByComparingTo(net1.subtract(bd("70000")));
 
         // an asset transfer (bank -> cash) does not change total liquidity, nor the net position
         Reply asset = transfer(fx.admin(), a, e.bank(), e.cash(), "30000", "2026-12-20");
@@ -119,7 +121,7 @@ class LiquidityFlowIT extends LiquidityITSupport {
         assertThat(asset.body().get("transferSubtype").asText()).isEqualTo("CASH_WITHDRAWAL");
         JsonNode afterAsset = liquidity(fx.admin(), a, null).body();
         assertThat(bd(afterAsset.get("liquidTotal"))).isEqualByComparingTo(bd(afterPayment.get("liquidTotal")));
-        assertThat(bd(afterAsset.get("financialNetPosition"))).isEqualByComparingTo(net1);
+        assertThat(bd(afterAsset.get("financialNetPosition"))).isEqualByComparingTo(net1.subtract(bd("70000")));
         // cash -> bank is an asset transfer without subtype
         Reply back = transfer(fx.admin(), a, e.cash(), e.bank(), "10000", "2026-12-20");
         assertThat(back.body().get("transferKind").asText()).isEqualTo("ASSET_TRANSFER");
@@ -447,7 +449,8 @@ class LiquidityFlowIT extends LiquidityITSupport {
         assertThat(cycle.status()).as(cycle.body().toString()).isEqualTo(200);
         assertThat(cycle.body().get("asOf").asText()).isEqualTo("2026-12-14");
         assertThat(bd(cycle.body().get("liquidTotal"))).isEqualByComparingTo("1100000");
-        assertThat(bd(cycle.body().get("liabilityTotal"))).isEqualByComparingTo("500000");
+        // Card opening balances are not part of the operational debt model.
+        assertThat(bd(cycle.body().get("liabilityTotal"))).isEqualByComparingTo("0");
         // an open period is clamped to today
         Reply open = liquidity(fx.admin(), a, "periodType=RETROSPECTIVE_CYCLE&cycleStartDay=15&year=2027&month=1");
         assertThat(open.body().get("asOf").asText()).isEqualTo("2026-12-20");

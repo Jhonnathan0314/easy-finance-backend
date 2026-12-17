@@ -17,6 +17,6 @@ public class OperationalCardDebtReader {
     }
 
     public List<SimpleCardViews.CardView> activeCards(long accountId, LocalDate asOf) {
-        return cards.overview(accountId, asOf).cards();
+        return cards.overviewForSystem(accountId, asOf).cards();
     }
 }
