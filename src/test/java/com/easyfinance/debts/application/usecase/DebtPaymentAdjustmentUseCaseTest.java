@@ -121,7 +121,7 @@ class DebtPaymentAdjustmentUseCaseTest {
         useCase.updateDebtPayment(new UpdateDebtPaymentCommand(
                 1L, 5L, 50L, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("25000")), Money.cop(new BigDecimal("1000")), LocalDate.of(2026, 6, 1), null));
 
-        verify(expenseSyncPort).updateExpenseForDebtPayment(1L, 50L, Money.cop(new BigDecimal("26000")), LocalDate.of(2026, 6, 1));
+        verify(expenseSyncPort).synchronizeExpenseForDebtPayment(1L, 50L, Money.cop(new BigDecimal("40000")), Money.cop(new BigDecimal("26000")), LocalDate.of(2026, 6, 1), null);
     }
 
     @Test

@@ -12,6 +12,8 @@ public interface DebtPaymentRepositoryPort {
 
     Optional<DebtPayment> findByAccountIdAndDebtIdAndId(Long accountId, Long debtId, Long paymentId);
 
+    Optional<DebtPayment> findByAccountIdAndId(Long accountId, Long paymentId);
+
     boolean existsActiveByAccountIdAndDebtId(Long accountId, Long debtId);
 
     PageResponse<DebtPayment> findAll(ListDebtPaymentsQuery query);

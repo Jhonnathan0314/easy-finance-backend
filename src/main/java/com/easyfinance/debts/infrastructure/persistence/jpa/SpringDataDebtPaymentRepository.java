@@ -9,5 +9,7 @@ public interface SpringDataDebtPaymentRepository extends JpaRepository<DebtPayme
 
     Optional<DebtPaymentJpaEntity> findByAccountIdAndDebtIdAndId(Long accountId, Long debtId, Long id);
 
+    Optional<DebtPaymentJpaEntity> findByAccountIdAndId(Long accountId, Long id);
+
     boolean existsByAccountIdAndDebtIdAndStatus(Long accountId, Long debtId, DebtPaymentStatusJpa status);
 }

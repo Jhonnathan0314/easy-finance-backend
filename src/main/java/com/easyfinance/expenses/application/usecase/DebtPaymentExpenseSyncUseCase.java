@@ -4,6 +4,7 @@ import com.easyfinance.expenses.application.port.in.DebtPaymentExpenseSyncPort;
 import com.easyfinance.expenses.application.port.out.ExpenseRepositoryPort;
 import com.easyfinance.expenses.domain.model.Expense;
 import com.easyfinance.shared.domain.Money;
+import com.easyfinance.expenses.domain.model.ReconciliationDifferenceTreatment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +33,26 @@ public class DebtPaymentExpenseSyncUseCase implements DebtPaymentExpenseSyncPort
                     expense.paymentState()
             );
             expenseRepository.save(updated);
+        });
+    }
+
+    @Override
+    @Transactional
+    public void synchronizeExpenseForDebtPayment(Long accountId, Long debtPaymentId, Money previousAmount,
+                                                 Money amount, LocalDate expenseDate, Long paymentMethodId) {
+        expenseRepository.findActiveBySourceDebtPaymentId(accountId, debtPaymentId).ifPresent(expense ->
+                expenseRepository.save(expense.synchronizeDebtPayment(amount, expenseDate, paymentMethodId)));
+
+        expenseRepository.findByReconciledDebtPaymentId(accountId, debtPaymentId).ifPresent(expense -> {
+            Money synchronizedAmount = amount;
+            if (expense.reconciliation() != null
+                    && expense.reconciliation().differenceTreatment() == ReconciliationDifferenceTreatment.PAYMENT_PLUS_EXCESS) {
+                var excess = expense.amount().amount().subtract(previousAmount.amount());
+                if (excess.signum() > 0) {
+                    synchronizedAmount = amount.plus(Money.cop(excess));
+                }
+            }
+            expenseRepository.save(expense.synchronizeDebtPayment(synchronizedAmount, expenseDate, paymentMethodId));
         });
     }
 

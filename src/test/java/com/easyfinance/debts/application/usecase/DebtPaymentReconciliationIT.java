@@ -648,6 +648,9 @@ class DebtPaymentReconciliationIT {
     void everyMutationPathIsBlockedWhileReconciledAndAllowedAfterUnlinking() {
         Fx fx = fixture(false);
         long payment = payment(fx, "394111", "1305331", PAY_DATE, fx.partA());
+        // The fixture inserts the payment directly; mirror the persisted debt balance that a real registration has
+        // already reduced so the edit exercises the revert/apply path rather than a malformed payment state.
+        jdbc.update("UPDATE debts SET remaining_amount = ? WHERE id = ?", new BigDecimal("98300558"), fx.debtId());
         long expense = expense(fx, "1699442", PAY_DATE, fx.partA(), fx.pmA());
         currentUser.set(fx.partA());
         asAdmin(fx);
@@ -669,22 +672,23 @@ class DebtPaymentReconciliationIT {
         assertThat(renamed.reconciledDebtPaymentId()).isEqualTo(payment);
         assertThat(expenseCore(expense)).isEqualTo(expenseBefore);
 
-        // payment: financial edit / cancel blocked; notes allowed
+        // payment: financial edits flow through the payment as the single source of truth; cancellation remains blocked
         String debtBefore = row("debts", fx.debtId());
-        assertCode(() -> updatePaymentPort.updateDebtPayment(new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394112")), Money.cop(new BigDecimal("1305331")), PAY_DATE, "n")), "DEBT_PAYMENT_RECONCILED_FINANCIAL_EDIT_NOT_ALLOWED");
-        assertCode(() -> updatePaymentPort.updateDebtPayment(new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394111")), Money.cop(new BigDecimal("1305330")), PAY_DATE, "n")), "DEBT_PAYMENT_RECONCILED_FINANCIAL_EDIT_NOT_ALLOWED");
-        assertCode(() -> updatePaymentPort.updateDebtPayment(new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394111")), Money.cop(new BigDecimal("1305331")), PAY_DATE.plusDays(1), "n")), "DEBT_PAYMENT_RECONCILED_FINANCIAL_EDIT_NOT_ALLOWED");
-        assertCode(() -> updatePaymentPort.updateDebtPayment(new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment, DebtPaymentType.CAPITAL_PAYMENT, Money.cop(new BigDecimal("394111")), Money.cop(new BigDecimal("1305331")), PAY_DATE, "n")), "DEBT_PAYMENT_RECONCILED_FINANCIAL_EDIT_NOT_ALLOWED");
+        var financialEdit = updatePaymentPort.updateDebtPayment(new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment,
+                DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394112")), Money.cop(new BigDecimal("1305331")), PAY_DATE, "n"));
+        assertThat(financialEdit.payment().amount()).isEqualByComparingTo("1699443");
+        assertThat(jdbc.queryForObject("SELECT amount FROM expenses WHERE id = ?", BigDecimal.class, expense)).isEqualByComparingTo("1699443");
+        String debtAfterFinancialEdit = row("debts", fx.debtId());
         assertCode(() -> cancelPaymentPort.cancelDebtPayment(fx.accountId(), fx.debtId(), payment), "DEBT_PAYMENT_RECONCILED_CANCEL_NOT_ALLOWED");
         RequestIdempotencyContext.set("ef15-reconciled-update-01");
-        var notesCommand = new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394111")), Money.cop(new BigDecimal("1305331")), PAY_DATE, "Solo notas");
+        var notesCommand = new UpdateDebtPaymentCommand(fx.accountId(), fx.debtId(), payment, DebtPaymentType.INSTALLMENT, Money.cop(new BigDecimal("394112")), Money.cop(new BigDecimal("1305331")), PAY_DATE, "Solo notas");
         var notes = updatePaymentPort.updateDebtPayment(notesCommand);
         var notesReplay = updatePaymentPort.updateDebtPayment(notesCommand);
         assertThat(notes.payment().notes()).isEqualTo("Solo notas");
         assertThat(notes.payment().reconciledExpenseId()).isEqualTo(expense);
         assertThat(notesReplay.payment().notes()).isEqualTo("Solo notas");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE aggregate_type = 'DEBT_PAYMENT' AND aggregate_id = ? AND event_type = 'DEBT_PAYMENT_UPDATED'", Long.class, payment)).isEqualTo(1);
-        assertThat(row("debts", fx.debtId())).isEqualTo(debtBefore);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE aggregate_type = 'DEBT_PAYMENT' AND aggregate_id = ? AND event_type = 'DEBT_PAYMENT_UPDATED'", Long.class, payment)).isEqualTo(2);
+        assertThat(row("debts", fx.debtId())).isEqualTo(debtAfterFinancialEdit);
 
         // debt cancellation and the EF-02 reclassification
         assertCode(() -> cancelDebtPort.cancelDebt(fx.accountId(), fx.debtId()), "DEBT_RECONCILED_CANCEL_NOT_ALLOWED");
@@ -1092,6 +1096,24 @@ class DebtPaymentReconciliationIT {
         assertThat(ids.apply(false)).containsExactly(manual);
         assertThat(ids.apply(true)).containsExactly(generatedExpense);
         assertThat(ids.apply(null)).containsExactlyInAnyOrder(manual, generatedExpense);
+    }
+
+    @Test
+    void listExpensesUsesOneCanonicalRowForAReconciledPaymentBeforePagination() {
+        Fx fx = fixture(false);
+        currentUser.set(fx.partA());
+        long payment = payment(fx, "10", "0", PAY_DATE, fx.partA());
+        long generatedExpense = generated(fx, payment, "10", PAY_DATE);
+        long originalExpense = expense(fx, "10", PAY_DATE, fx.partA(), fx.pmA());
+        reconcile(fx, payment, originalExpense, null, preview(fx, payment, originalExpense, null), "Pago conciliado");
+
+        var page = listExpensesPort.listExpenses(new com.easyfinance.expenses.application.query.ListExpensesQuery(
+                fx.accountId(), null, null, null, null, null, null, null, null, null, null,
+                new com.easyfinance.shared.application.PageQuery(0, 1), null));
+
+        assertThat(page.totalElements()).isEqualTo(1);
+        assertThat(page.content()).extracting(e -> e.id()).containsExactly(originalExpense);
+        assertThat(page.content()).extracting(e -> e.id()).doesNotContain(generatedExpense);
     }
 
     // ------------------------------------------------------------------------------------------ review: stale unlink

@@ -45,6 +45,11 @@ public class JpaDebtPaymentRepositoryAdapter implements DebtPaymentRepositoryPor
     }
 
     @Override
+    public Optional<DebtPayment> findByAccountIdAndId(Long accountId, Long paymentId) {
+        return repository.findByAccountIdAndId(accountId, paymentId).map(mapper::toDomain);
+    }
+
+    @Override
     public boolean existsActiveByAccountIdAndDebtId(Long accountId, Long debtId) {
         return repository.existsByAccountIdAndDebtIdAndStatus(accountId, debtId, DebtPaymentStatusJpa.ACTIVE);
     }

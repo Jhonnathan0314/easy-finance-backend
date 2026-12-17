@@ -112,9 +112,6 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         DebtPayment payment = requireAdjustablePayment(command.accountId(), command.debtId(), command.paymentId());
         requireOwnFinancialAccount(access, payment, payment.paymentDate());
         requireOwnFinancialAccount(access, payment, command.paymentDate());
-        if (expenseReconciliationPort.findByPayment(command.accountId(), command.paymentId()).isPresent()) {
-            return updateReconciledPaymentNotes(debt, payment, command, claim);
-        }
         requireRevertible(debt);
 
         Debt reverted = revert(debt, payment);
@@ -128,11 +125,13 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         Debt updatedDebt = reverted.applyPayment(updatedPayment.capitalAmount());
         DebtPayment savedPayment = paymentRepository.save(updatedPayment);
         Debt savedDebt = debtRepository.save(updatedDebt);
-        debtPaymentExpenseSyncPort.updateExpenseForDebtPayment(
+        debtPaymentExpenseSyncPort.synchronizeExpenseForDebtPayment(
                 savedPayment.accountId(),
                 savedPayment.id(),
+                payment.amount(),
                 savedPayment.amount(),
-                savedPayment.paymentDate()
+                savedPayment.paymentDate(),
+                savedPayment.paymentMethodId()
         );
         if (savedDebt.originExpenseId() != null || savedDebt.includeInBudget()) {
             budgetDebtImpactPort.applyDebtPaymentToImpacts(new ApplyDebtPaymentImpactCommand(
