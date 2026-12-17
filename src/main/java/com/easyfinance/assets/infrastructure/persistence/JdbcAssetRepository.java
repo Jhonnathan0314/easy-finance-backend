@@ -39,7 +39,7 @@ public class JdbcAssetRepository implements AssetRepositoryPort {
     private static final String ASSET_COLS = "id, account_id, name, kind, scope, owner_participant_id, acquisition_date, acquisition_date_precision, declared_acquisition_cost, state, notes, version, request_hash, created_at, updated_at";
     private static final String OWNERSHIP_COLS = "id, asset_id, effective_from, percent, origin, disposal_id, reason, status, cancel_reason, replaces_version_id, request_hash, created_at, created_by";
     private static final String VALUATION_COLS = "id, asset_id, valuation_date, amount, method, source_note, status, cancel_reason, replaces_valuation_id, request_hash, created_at, created_by";
-    private static final String LINK_COLS = "id, asset_id, debt_id, status, cancel_reason, request_hash, created_at";
+    private static final String LINK_COLS = "id, asset_id, debt_id, allocation_percent, status, cancel_reason, request_hash, created_at";
     private static final String CAP_COLS = "id, asset_id, treatment, expense_id, amount, capitalization_date, reason, status, cancel_reason, replaces_capitalization_id, request_hash, created_at, created_by";
     private static final String DISPOSAL_COLS = "id, asset_id, disposal_date, percent_before, disposed_percent, valuation_id, valuation_amount, carrying_value, proceeds_amount, recovery_of_value, gain_loss, notes, status, cancel_reason, request_hash, created_at, created_by";
 
@@ -72,7 +72,7 @@ public class JdbcAssetRepository implements AssetRepositoryPort {
     private static final RowMapper<ValuationRow> VALUATION = (rs, n) -> new ValuationRow(rs.getLong("id"), rs.getLong("asset_id"), date(rs, "valuation_date"), rs.getBigDecimal("amount"), rs.getString("method"),
             rs.getString("source_note"), rs.getString("status"), rs.getString("cancel_reason"), nullableLong(rs, "replaces_valuation_id"), rs.getString("request_hash"), rs.getTimestamp("created_at").toInstant(),
             nullableLong(rs, "created_by"));
-    private static final RowMapper<DebtLinkRow> LINK = (rs, n) -> new DebtLinkRow(rs.getLong("id"), rs.getLong("asset_id"), rs.getLong("debt_id"), rs.getString("status"), rs.getString("cancel_reason"),
+    private static final RowMapper<DebtLinkRow> LINK = (rs, n) -> new DebtLinkRow(rs.getLong("id"), rs.getLong("asset_id"), rs.getLong("debt_id"), rs.getBigDecimal("allocation_percent"), rs.getString("status"), rs.getString("cancel_reason"),
             rs.getString("request_hash"), rs.getTimestamp("created_at").toInstant());
     private static final RowMapper<CapitalizationRow> CAP = (rs, n) -> new CapitalizationRow(rs.getLong("id"), rs.getLong("asset_id"), rs.getString("treatment"), rs.getLong("expense_id"), rs.getBigDecimal("amount"),
             date(rs, "capitalization_date"), rs.getString("reason"), rs.getString("status"), rs.getString("cancel_reason"), nullableLong(rs, "replaces_capitalization_id"), rs.getString("request_hash"),
@@ -220,8 +220,22 @@ public class JdbcAssetRepository implements AssetRepositoryPort {
 
     // ------------------------------------------------------------------------------------------------ debt links
     @Override
-    public DebtLinkRow insertDebtLink(long accountId, long assetId, long debtId, String key, String hash, Long by) {
-        return jdbc.queryForObject("INSERT INTO asset_debt_links (account_id, asset_id, debt_id, idempotency_key, request_hash, created_by) VALUES (?,?,?,?,?,?) RETURNING " + LINK_COLS, LINK, accountId, assetId, debtId, key, hash, by);
+    public DebtLinkRow insertDebtLink(long accountId, long assetId, long debtId, BigDecimal allocationPercent, String key, String hash, Long by) {
+        return jdbc.queryForObject("INSERT INTO asset_debt_links (account_id, asset_id, debt_id, allocation_percent, idempotency_key, request_hash, created_by) VALUES (?,?,?,?,?,?,?) RETURNING " + LINK_COLS, LINK, accountId, assetId, debtId, allocationPercent, key, hash, by);
+    }
+
+    @Override
+    public BigDecimal activeDebtAllocationPercent(long accountId, long debtId, Long excludingLinkId) {
+        return jdbc.queryForObject("SELECT COALESCE(SUM(allocation_percent), 0) FROM asset_debt_links WHERE account_id = ? AND debt_id = ? AND status = 'ACTIVE' AND (CAST(? AS bigint) IS NULL OR id <> ?)",
+                BigDecimal.class, accountId, debtId, excludingLinkId, excludingLinkId);
+    }
+
+    @Override
+    public List<DebtAllocationRow> debtAllocationOptions(long accountId, Long excludingAssetId) {
+        return jdbc.query("SELECT d.id, d.name, d.state, d.total_amount, d.remaining_amount, COALESCE(SUM(l.allocation_percent), 0) AS allocated_percent "
+                        + "FROM debts d LEFT JOIN asset_debt_links l ON l.account_id = d.account_id AND l.debt_id = d.id AND l.status = 'ACTIVE' "
+                        + "AND (CAST(? AS bigint) IS NULL OR l.asset_id <> ?) WHERE d.account_id = ? AND d.state <> 'CANCELLED' GROUP BY d.id, d.name, d.state, d.total_amount, d.remaining_amount ORDER BY d.start_date DESC, d.id DESC",
+                (rs, n) -> new DebtAllocationRow(rs.getLong("id"), rs.getString("name"), rs.getString("state"), rs.getBigDecimal("total_amount"), rs.getBigDecimal("remaining_amount"), rs.getBigDecimal("allocated_percent")), excludingAssetId, excludingAssetId, accountId);
     }
 
     @Override
@@ -400,13 +414,13 @@ public class JdbcAssetRepository implements AssetRepositoryPort {
     @Override
     public Map<Long, List<LinkedDebtRow>> activeLinkedDebtsByAsset(long accountId) {
         Map<Long, List<LinkedDebtRow>> out = new LinkedHashMap<>();
-        jdbc.query("SELECT l.asset_id, d.id, d.name, d.state, d.total_amount, d.remaining_amount, "
+        jdbc.query("SELECT l.asset_id, d.id, d.name, d.state, d.total_amount, d.remaining_amount, l.allocation_percent, "
                         + "COALESCE((SELECT SUM(m.amount) FROM debt_capital_movements m WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.status = 'ACTIVE'), 0) AS capital_movement_principal, "
                         + "(SELECT COUNT(*) FROM debt_capital_movements m WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.status = 'ACTIVE') AS capital_movement_count "
                         + "FROM asset_debt_links l JOIN debts d ON d.account_id = l.account_id AND d.id = l.debt_id "
                         + "WHERE l.account_id = ? AND l.status = 'ACTIVE' AND d.state <> 'CANCELLED' ORDER BY l.asset_id, d.id",
                 (rs, n) -> new Object[]{rs.getLong("asset_id"), new LinkedDebtRow(rs.getLong("id"), rs.getString("name"), rs.getString("state"),
-                        rs.getBigDecimal("total_amount"), rs.getBigDecimal("remaining_amount"), rs.getBigDecimal("capital_movement_principal"), rs.getLong("capital_movement_count"))}, accountId)
+                        rs.getBigDecimal("total_amount"), rs.getBigDecimal("remaining_amount"), rs.getBigDecimal("allocation_percent"), rs.getBigDecimal("capital_movement_principal"), rs.getLong("capital_movement_count"))}, accountId)
                 .forEach(row -> out.computeIfAbsent((Long) row[0], ignored -> new ArrayList<>()).add((LinkedDebtRow) row[1]));
         return out;
     }
@@ -427,12 +441,12 @@ public class JdbcAssetRepository implements AssetRepositoryPort {
 
     @Override
     public List<LinkedDebtRow> activeLinkedDebts(long accountId, long assetId) {
-        return jdbc.query("SELECT d.id, d.name, d.state, d.total_amount, d.remaining_amount, "
+        return jdbc.query("SELECT d.id, d.name, d.state, d.total_amount, d.remaining_amount, l.allocation_percent, "
                         + "COALESCE((SELECT SUM(m.amount) FROM debt_capital_movements m WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.status = 'ACTIVE'), 0) AS capital_movement_principal, "
                         + "(SELECT COUNT(*) FROM debt_capital_movements m WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.status = 'ACTIVE') AS capital_movement_count "
                         + "FROM asset_debt_links l JOIN debts d ON d.account_id = l.account_id AND d.id = l.debt_id "
                         + "WHERE l.account_id = ? AND l.asset_id = ? AND l.status = 'ACTIVE' AND d.state <> 'CANCELLED' ORDER BY d.id",
-                (rs, n) -> new LinkedDebtRow(rs.getLong("id"), rs.getString("name"), rs.getString("state"), rs.getBigDecimal("total_amount"), rs.getBigDecimal("remaining_amount"),
+                (rs, n) -> new LinkedDebtRow(rs.getLong("id"), rs.getString("name"), rs.getString("state"), rs.getBigDecimal("total_amount"), rs.getBigDecimal("remaining_amount"), rs.getBigDecimal("allocation_percent"),
                         rs.getBigDecimal("capital_movement_principal"), rs.getLong("capital_movement_count")),
                 accountId, assetId);
     }

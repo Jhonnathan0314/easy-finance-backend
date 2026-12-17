@@ -55,19 +55,20 @@ public class AssetFinancingUseCase {
 
         List<LinkedDebtFinance> debtViews = linked.stream().map(debt -> {
             List<DebtPaymentRef> debtPayments = paymentsByDebt.getOrDefault(debt.id(), List.of());
-            BigDecimal capitalPaid = sum(debtPayments, DebtPaymentRef::capital);
-            BigDecimal interestPaid = sum(debtPayments, DebtPaymentRef::interest);
-            BigDecimal totalPaid = sum(debtPayments, DebtPaymentRef::amount);
-            List<FinancingPayment> paymentViews = debtPayments.stream().map(payment -> payment(payment, expenses.getOrDefault(payment.id(), List.of()))).toList();
-            return new LinkedDebtFinance(debt.id(), debt.name(), debt.state(), debt.total(), capitalPaid, interestPaid, totalPaid, debt.remaining(), paymentViews);
+            List<FinancingPayment> paymentViews = debtPayments.stream().map(payment -> payment(payment, expenses.getOrDefault(payment.id(), List.of()), debt.allocationPercent())).toList();
+            BigDecimal capitalPaid = sum(paymentViews, FinancingPayment::capitalAmount);
+            BigDecimal interestPaid = sum(paymentViews, FinancingPayment::interestAmount);
+            BigDecimal totalPaid = sum(paymentViews, FinancingPayment::amount);
+            return new LinkedDebtFinance(debt.id(), debt.name(), debt.state(), allocated(debt.total(), debt.allocationPercent()), capitalPaid, interestPaid, totalPaid,
+                    allocated(debt.remaining(), debt.allocationPercent()), paymentViews);
         }).toList();
 
-        BigDecimal financed = sum(linked, LinkedDebtRow::total);
+        BigDecimal financed = linked.stream().map(debt -> allocated(debt.total(), debt.allocationPercent())).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal pending = AssetDebtBalance.pending(linked);
         BigDecimal capitalPaid = sum(debtViews, LinkedDebtFinance::capitalAmortized);
         BigDecimal interestPaid = sum(debtViews, LinkedDebtFinance::interestPaid);
         BigDecimal totalPaid = sum(debtViews, LinkedDebtFinance::totalPaid);
-        BigDecimal excessPaid = payments.stream().map(p -> sum(expenses.getOrDefault(p.id(), List.of()), PaymentExpenseRef::excessAmount)).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal excessPaid = debtViews.stream().flatMap(d -> d.payments().stream()).map(FinancingPayment::excessAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal attributable = assetView.attributableValue();
         BigDecimal netWorth = attributable == null ? null : attributable.subtract(pending);
         List<String> limitations = new ArrayList<>();
@@ -77,12 +78,17 @@ public class AssetFinancingUseCase {
                 limitations.isEmpty(), List.copyOf(limitations));
     }
 
-    private static FinancingPayment payment(DebtPaymentRef payment, List<PaymentExpenseRef> source) {
+    private static FinancingPayment payment(DebtPaymentRef payment, List<PaymentExpenseRef> source, BigDecimal allocationPercent) {
         List<FinancingExpense> mapped = source.stream().map(e -> new FinancingExpense(e.expenseId(), e.description(), e.technical(), e.reconciled(), e.excessAmount())).toList();
         BigDecimal excess = sum(source, PaymentExpenseRef::excessAmount);
         Long visible = source.stream().filter(PaymentExpenseRef::reconciled).map(PaymentExpenseRef::expenseId).findFirst()
                 .orElseGet(() -> source.stream().map(PaymentExpenseRef::expenseId).findFirst().orElse(null));
-        return new FinancingPayment(payment.id(), payment.date(), payment.status(), payment.amount(), payment.capital(), payment.interest(), excess, mapped, visible);
+        return new FinancingPayment(payment.id(), payment.date(), payment.status(), payment.amount(), allocated(payment.amount(), allocationPercent), allocated(payment.capital(), allocationPercent),
+                allocated(payment.interest(), allocationPercent), allocated(excess, allocationPercent), mapped, visible);
+    }
+
+    private static BigDecimal allocated(BigDecimal value, BigDecimal percent) {
+        return AssetDebtBalance.allocated(value, percent);
     }
 
     /**

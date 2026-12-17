@@ -27,7 +27,10 @@ public interface AssetRepositoryPort {
                         Instant createdAt, Long createdBy) {
     }
 
-    record DebtLinkRow(long id, long assetId, long debtId, String status, String cancelReason, String requestHash, Instant createdAt) {
+    record DebtLinkRow(long id, long assetId, long debtId, BigDecimal allocationPercent, String status, String cancelReason, String requestHash, Instant createdAt) {
+        public DebtLinkRow(long id, long assetId, long debtId, String status, String cancelReason, String requestHash, Instant createdAt) {
+            this(id, assetId, debtId, BigDecimal.valueOf(100), status, cancelReason, requestHash, createdAt);
+        }
     }
 
     record CapitalizationRow(long id, long assetId, String treatment, long expenseId, BigDecimal amount, LocalDate date, String reason, String status, String cancelReason, Long replacesCapitalizationId,
@@ -55,8 +58,14 @@ public interface AssetRepositoryPort {
     record DebtRef(long id, String name, String state, BigDecimal remaining) {
     }
 
-    record LinkedDebtRow(long id, String name, String state, BigDecimal total, BigDecimal remaining,
+    record DebtAllocationRow(long id, String name, String state, BigDecimal total, BigDecimal remaining, BigDecimal allocatedPercent) {
+    }
+
+    record LinkedDebtRow(long id, String name, String state, BigDecimal total, BigDecimal remaining, BigDecimal allocationPercent,
                          BigDecimal capitalMovementPrincipal, long capitalMovementCount) {
+        public LinkedDebtRow(long id, String name, String state, BigDecimal total, BigDecimal remaining, BigDecimal capitalMovementPrincipal, long capitalMovementCount) {
+            this(id, name, state, total, remaining, BigDecimal.valueOf(100), capitalMovementPrincipal, capitalMovementCount);
+        }
     }
 
     record DebtPaymentRef(long id, long debtId, LocalDate date, String status, BigDecimal amount, BigDecimal capital, BigDecimal interest) {
@@ -123,7 +132,11 @@ public interface AssetRepositoryPort {
     void cancelValuation(long accountId, long id, String reason, Long by);
 
     // ------------------------------------------------------------------------------------------------ debt links
-    DebtLinkRow insertDebtLink(long accountId, long assetId, long debtId, String key, String hash, Long by);
+    DebtLinkRow insertDebtLink(long accountId, long assetId, long debtId, BigDecimal allocationPercent, String key, String hash, Long by);
+
+    BigDecimal activeDebtAllocationPercent(long accountId, long debtId, Long excludingLinkId);
+
+    List<DebtAllocationRow> debtAllocationOptions(long accountId, Long excludingAssetId);
 
     List<DebtLinkRow> debtLinks(long accountId, long assetId, String status);
 

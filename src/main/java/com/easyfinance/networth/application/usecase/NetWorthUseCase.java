@@ -87,11 +87,8 @@ public class NetWorthUseCase {
 
         // the debts linked to an asset are informative: they are ALREADY inside debtsPrincipal (counted once)
         BigDecimal linked = BigDecimal.ZERO;
-        java.util.Set<Long> seen = new java.util.HashSet<>();
         for (Point pt : points) {
-            if (pt.linkedDebtId() != null && pt.linkedDebtRemaining() != null && seen.add(pt.linkedDebtId())) {
-                linked = linked.add(pt.linkedDebtRemaining());
-            }
+            linked = linked.add(pt.linkedDebtBalances().values().stream().reduce(BigDecimal.ZERO, BigDecimal::add));
         }
         DebtsPrincipal debts = new DebtsPrincipal(linked, p.debts().subtract(linked), p.debts());
         Components components = new Components(liquidity, p.receivables(), nonFinancial, debts, card, BigDecimal.ZERO, "NOT_MODELED_BY_DESIGN");

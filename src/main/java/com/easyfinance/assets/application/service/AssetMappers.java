@@ -29,7 +29,7 @@ public final class AssetMappers {
     }
 
     public static DebtLinkView debtLink(DebtLinkRow l) {
-        return new DebtLinkView(l.id(), l.assetId(), l.debtId(), l.status(), l.cancelReason(), l.createdAt());
+        return new DebtLinkView(l.id(), l.assetId(), l.debtId(), l.allocationPercent(), l.status(), l.cancelReason(), l.createdAt());
     }
 
     public static CapitalizationView capitalization(CapitalizationRow c) {

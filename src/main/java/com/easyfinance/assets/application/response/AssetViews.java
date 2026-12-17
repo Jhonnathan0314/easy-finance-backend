@@ -54,7 +54,7 @@ public final class AssetViews {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record DebtLinkView(Long id, Long assetId, Long debtId, String status, String cancelReason, Instant createdAt) {
+    public record DebtLinkView(Long id, Long assetId, Long debtId, BigDecimal allocationPercent, String status, String cancelReason, Instant createdAt) {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
@@ -62,7 +62,7 @@ public final class AssetViews {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record FinancingPayment(Long paymentId, LocalDate paymentDate, String status, BigDecimal amount, BigDecimal capitalAmount,
+    public record FinancingPayment(Long paymentId, LocalDate paymentDate, String status, BigDecimal originalAmount, BigDecimal amount, BigDecimal capitalAmount,
                                    BigDecimal interestAmount, BigDecimal excessAmount, List<FinancingExpense> expenses, Long visibleExpenseId) {
     }
 
@@ -83,6 +83,11 @@ public final class AssetViews {
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record DebtLinkResult(DebtLinkView debtLink, AssetView asset, boolean replayed) {
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record DebtAllocationOption(Long debtId, String name, String state, BigDecimal financedCapital, BigDecimal remainingCapital,
+                                       BigDecimal allocatedPercent, BigDecimal availablePercent, BigDecimal availableCapital) {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)

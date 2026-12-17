@@ -29,7 +29,7 @@ public final class AssetRequests {
     public record OwnershipRequest(LocalDate effectiveFrom, BigDecimal percent, String reason, String idempotencyKey) {
     }
 
-    public record DebtLinkRequest(Long debtId, String idempotencyKey) {
+    public record DebtLinkRequest(Long debtId, BigDecimal allocationPercent, String reason, String idempotencyKey) {
     }
 
     public record CapitalizationRequest(String treatment, Long expenseId, BigDecimal amount, String reason, String idempotencyKey) {

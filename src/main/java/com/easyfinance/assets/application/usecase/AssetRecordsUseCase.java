@@ -4,12 +4,14 @@ import com.easyfinance.assets.application.port.out.AssetRepositoryPort;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.AssetRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.DebtLinkRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.DebtRef;
+import com.easyfinance.assets.application.port.out.AssetRepositoryPort.DebtAllocationRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.DisposalRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.OwnershipRow;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.ValuationRow;
 import com.easyfinance.assets.application.response.AssetViews.AssetView;
 import com.easyfinance.assets.application.response.AssetViews.DebtLinkResult;
 import com.easyfinance.assets.application.response.AssetViews.DebtLinkView;
+import com.easyfinance.assets.application.response.AssetViews.DebtAllocationOption;
 import com.easyfinance.assets.application.response.AssetViews.OwnershipResult;
 import com.easyfinance.assets.application.response.AssetViews.OwnershipView;
 import com.easyfinance.assets.application.response.AssetViews.ValuationResult;
@@ -30,6 +32,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -305,20 +308,23 @@ public class AssetRecordsUseCase {
 
     // ================================================================================================ debt links
     @Transactional
-    public DebtLinkResult createDebtLink(Long accountId, Long assetId, Long debtId, String idempotencyKey) {
+    public DebtLinkResult createDebtLink(Long accountId, Long assetId, Long debtId, BigDecimal requestedPercent, String idempotencyKey) {
         Actor actor = access.writer(accountId);
         String key = LiquidityContext.requireKey(idempotencyKey);
         if (debtId == null) {
             throw new BusinessRuleViolationException("ASSET_DEBT_INVALID", "debtId is required.");
         }
-        String hash = Hashes.sha256("debtlink|" + assetId + '|' + debtId);
-        ctx.lockAccountShared(accountId);
+        BigDecimal allocationPercent = allocationPercent(requestedPercent);
+        String hash = Hashes.sha256("debtlink|" + assetId + '|' + debtId + '|' + allocationPercent.toPlainString());
+        ctx.lockAccountExclusive(accountId);
         repository.lockIdempotencyKey(accountId, "ASSET_DEBT_LINK:" + assetId, key);
         AssetRow asset = access.locked(accountId, assetId);
         AssetAccess.requireManage(actor, asset);
         DebtLinkRow existing = repository.debtLinkByKey(accountId, assetId, key).orElse(null);
         if (existing != null) {
-            if (!existing.requestHash().equals(hash)) {
+            String legacyHash = Hashes.sha256("debtlink|" + assetId + '|' + debtId);
+            boolean legacyReplay = existing.requestHash().equals(legacyHash) && allocationPercent.compareTo(BigDecimal.valueOf(100)) == 0;
+            if (!existing.requestHash().equals(hash) && !legacyReplay) {
                 throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "The idempotencyKey was already used with a different request.");
             }
             return new DebtLinkResult(AssetMappers.debtLink(existing), view(accountId, assetId), true);
@@ -326,12 +332,55 @@ public class AssetRecordsUseCase {
         requireWritable(asset);
         DebtRef debt = repository.findDebt(accountId, debtId, true).filter(d -> !"CANCELLED".equals(d.state()))
                 .orElseThrow(() -> new BusinessRuleViolationException("ASSET_DEBT_INVALID", "The debt does not exist in this account or is cancelled."));
-        if (repository.debtLinkedElsewhere(accountId, debt.id())) {
-            throw new BusinessRuleViolationException("ASSET_DEBT_ALREADY_LINKED", "The debt already has an active link to an asset: cancel it first.");
+        if (repository.debtLinks(accountId, assetId, "ACTIVE").stream().anyMatch(l -> l.debtId() == debt.id())) {
+            throw new BusinessRuleViolationException("ASSET_DEBT_ALREADY_LINKED", "The debt already has an active link to this asset.");
         }
-        DebtLinkRow created = repository.insertDebtLink(accountId, assetId, debt.id(), key, hash, actor.userId());
-        ctx.audit("ASSET_DEBT_LINKED", "ASSET_DEBT_LINK", created.id(), accountId, map("assetId", assetId, "debtId", debt.id()), null, map("status", created.status()));
+        requireAvailableAllocation(repository.activeDebtAllocationPercent(accountId, debt.id(), null), allocationPercent);
+        DebtLinkRow created = repository.insertDebtLink(accountId, assetId, debt.id(), allocationPercent, key, hash, actor.userId());
+        ctx.audit("ASSET_DEBT_LINKED", "ASSET_DEBT_LINK", created.id(), accountId, map("assetId", assetId, "debtId", debt.id()), null, map("status", created.status(), "allocationPercent", allocationPercent));
         return new DebtLinkResult(AssetMappers.debtLink(created), view(accountId, assetId), false);
+    }
+
+    @Transactional
+    public DebtLinkResult replaceDebtLink(Long accountId, Long assetId, Long linkId, Long debtId, BigDecimal requestedPercent, String reasonText, String idempotencyKey) {
+        Actor actor = access.writer(accountId);
+        String key = LiquidityContext.requireKey(idempotencyKey);
+        String reason = AssetValidation.requiredReason(reasonText);
+        BigDecimal allocationPercent = allocationPercent(requestedPercent);
+        String hash = Hashes.sha256("debtlink-replace|" + assetId + '|' + linkId + '|' + debtId + '|' + allocationPercent.toPlainString() + '|' + reason);
+        ctx.lockAccountExclusive(accountId);
+        repository.lockIdempotencyKey(accountId, "ASSET_DEBT_LINK:" + assetId, key);
+        AssetRow asset = access.locked(accountId, assetId);
+        AssetAccess.requireManage(actor, asset);
+        DebtLinkRow replay = repository.debtLinkByKey(accountId, assetId, key).orElse(null);
+        if (replay != null) {
+            if (!replay.requestHash().equals(hash)) throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "The idempotencyKey was already used with a different request.");
+            return new DebtLinkResult(AssetMappers.debtLink(replay), view(accountId, assetId), true);
+        }
+        requireWritable(asset);
+        DebtLinkRow current = repository.findDebtLink(accountId, assetId, linkId).filter(l -> "ACTIVE".equals(l.status()))
+                .orElseThrow(() -> new NotFoundException("ASSET_DEBT_LINK_NOT_FOUND", "Active debt link was not found."));
+        DebtRef debt = repository.findDebt(accountId, debtId, true).filter(d -> d.id() == current.debtId() && !"CANCELLED".equals(d.state()))
+                .orElseThrow(() -> new BusinessRuleViolationException("ASSET_DEBT_INVALID", "The replacement must keep the linked debt."));
+        requireAvailableAllocation(repository.activeDebtAllocationPercent(accountId, debt.id(), current.id()), allocationPercent);
+        repository.cancelDebtLink(accountId, current.id(), reason, actor.userId());
+        DebtLinkRow created = repository.insertDebtLink(accountId, assetId, debt.id(), allocationPercent, key, hash, actor.userId());
+        ctx.audit("ASSET_DEBT_LINK_REPLACED", "ASSET_DEBT_LINK", created.id(), accountId, map("assetId", assetId, "debtId", debt.id(), "reason", reason), map("status", current.status(), "allocationPercent", current.allocationPercent()), map("status", created.status(), "allocationPercent", allocationPercent));
+        return new DebtLinkResult(AssetMappers.debtLink(created), view(accountId, assetId), false);
+    }
+
+    private static BigDecimal allocationPercent(BigDecimal value) {
+        BigDecimal percent = value == null ? BigDecimal.valueOf(100) : value;
+        if (percent.signum() <= 0 || percent.compareTo(BigDecimal.valueOf(100)) > 0) {
+            throw new BusinessRuleViolationException("ASSET_DEBT_ALLOCATION_INVALID", "The allocation percentage must be greater than 0 and no more than 100.");
+        }
+        return percent.setScale(9, RoundingMode.HALF_UP).stripTrailingZeros();
+    }
+
+    private static void requireAvailableAllocation(BigDecimal used, BigDecimal requested) {
+        if (used.add(requested).compareTo(BigDecimal.valueOf(100)) > 0) {
+            throw new BusinessRuleViolationException("ASSET_DEBT_ALLOCATION_EXCEEDS_100", "The active allocations of this debt cannot exceed 100%.");
+        }
     }
 
     @Transactional
@@ -357,5 +406,15 @@ public class AssetRecordsUseCase {
         access.reader(accountId);
         access.visible(accountId, assetId);
         return repository.debtLinks(accountId, assetId, status(status)).stream().map(AssetMappers::debtLink).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<DebtAllocationOption> debtAllocationOptions(Long accountId, Long excludingAssetId) {
+        access.reader(accountId);
+        return repository.debtAllocationOptions(accountId, excludingAssetId).stream().map(d -> {
+            BigDecimal available = BigDecimal.valueOf(100).subtract(d.allocatedPercent());
+            return new DebtAllocationOption(d.id(), d.name(), d.state(), d.total(), d.remaining(), d.allocatedPercent(), available,
+                    d.total().multiply(available).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP));
+        }).filter(d -> d.availablePercent().signum() > 0).toList();
     }
 }

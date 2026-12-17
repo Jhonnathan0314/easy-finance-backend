@@ -87,7 +87,7 @@ class AssetsFlowIT extends AssetsITSupport {
         long otherAsset = asset(admin, a, "Otro", "FAMILY", null);
         Reply twice = httpPost(admin, assets(a) + "/" + otherAsset + "/debt-links", "{\"debtId\":" + debt + ",\"idempotencyKey\":\"" + key() + "\"}");
         assertThat(twice.status()).isEqualTo(422);
-        assertThat(twice.code()).isEqualTo("ASSET_DEBT_ALREADY_LINKED");
+        assertThat(twice.code()).isEqualTo("ASSET_DEBT_ALLOCATION_EXCEEDS_100");
 
         // capitalization: the improvement is information, NEVER value
         long expense = exp(b, 12_000_000, "2026-12-10");
@@ -142,6 +142,55 @@ class AssetsFlowIT extends AssetsITSupport {
                 + ",\"amount\":1000000,\"reason\":\"fecha anterior\",\"idempotencyKey\":\"" + key() + "\"}");
         assertThat(replacement.status()).as(replacement.body().toString()).isEqualTo(409);
         assertThat(replacement.code()).isEqualTo("ASSET_HAS_ACTIVE_DISPOSAL");
+    }
+
+    @Test
+    void allocatesOneDebtAcrossTwoAssetsAndKeepsTheSinglePaymentHistory() throws Exception {
+        Base b = base();
+        Actor admin = b.fx().admin();
+        long car = asset(admin, b.a(), "Carro don Victor", "FAMILY", null);
+        long house = asset(admin, b.a(), "Casa 82", "FAMILY", null);
+        valuationOk(admin, b.a(), car, "2026-01-01", "30000000");
+        valuationOk(admin, b.a(), house, "2026-01-01", "20000000");
+        long debt = debt(b.a(), admin.participantId(), "MANUAL", null, "Préstamo don Víctor", 50_000_000, "ACTIVE");
+        jdbc.update("UPDATE debts SET remaining_amount = ? WHERE account_id = ? AND id = ?", 50_000_000, b.a(), debt);
+        jdbc.update("INSERT INTO debt_capital_movements (account_id, debt_id, movement_type, amount, date_precision, cash_effect, status) VALUES (?,?,'INITIAL_PRINCIPAL',?,'UNKNOWN','NONE','ACTIVE')", b.a(), debt, 50_000_000);
+        jdbc.update("INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, interest_amount, payment_date, status) VALUES (?,?,?,?,?,?,?,?,?)",
+                b.a(), debt, admin.participantId(), "INSTALLMENT", 1_000_000, 600_000, 400_000, java.sql.Date.valueOf("2026-02-02"), "ACTIVE");
+
+        Reply carLink = httpPost(admin, assets(b.a()) + "/" + car + "/debt-links", "{\"debtId\":" + debt + ",\"allocationPercent\":60,\"idempotencyKey\":\"" + key() + "\"}");
+        Reply houseLink = httpPost(admin, assets(b.a()) + "/" + house + "/debt-links", "{\"debtId\":" + debt + ",\"allocationPercent\":40,\"idempotencyKey\":\"" + key() + "\"}");
+        assertThat(carLink.status()).isEqualTo(201);
+        assertThat(houseLink.status()).isEqualTo(201);
+
+        JsonNode carFinancing = httpGet(admin, assets(b.a()) + "/" + car + "/financing").body();
+        JsonNode houseFinancing = httpGet(admin, assets(b.a()) + "/" + house + "/financing").body();
+        assertThat(num(carFinancing.get("summary").get("capitalFinanced"))).isEqualByComparingTo("30000000");
+        assertThat(num(houseFinancing.get("summary").get("capitalFinanced"))).isEqualByComparingTo("20000000");
+        assertThat(num(carFinancing.get("summary").get("capitalAmortized"))).isEqualByComparingTo("360000");
+        assertThat(num(houseFinancing.get("summary").get("capitalAmortized"))).isEqualByComparingTo("240000");
+        assertThat(carFinancing.get("debts").get(0).get("payments")).hasSize(1);
+        assertThat(houseFinancing.get("debts").get(0).get("payments")).hasSize(1);
+        long carLinkId = carLink.body().get("debtLink").get("id").asLong();
+        long houseLinkId = houseLink.body().get("debtLink").get("id").asLong();
+        Reply replaced = httpPost(admin, assets(b.a()) + "/" + car + "/debt-links/" + carLinkId + "/replace", "{\"debtId\":" + debt + ",\"allocationPercent\":55,\"reason\":\"Ajuste carro\",\"idempotencyKey\":\"" + key() + "\"}");
+        assertThat(replaced.status()).isEqualTo(201);
+        assertThat(httpPost(admin, assets(b.a()) + "/" + house + "/debt-links/" + houseLinkId + "/cancel", "{\"reason\":\"Financiación reasignada\"}").status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM debt_payments WHERE account_id = ? AND debt_id = ?", Long.class, b.a(), debt)).isEqualTo(1L);
+    }
+
+    @Test
+    void legacyLinkReplayWithDifferentAllocationIsRejected() throws Exception {
+        Base b = base();
+        Actor admin = b.fx().admin();
+        long asset = asset(admin, b.a(), "Activo legado", "FAMILY", null);
+        long debt = debt(b.a(), admin.participantId(), "MANUAL", null, "Deuda legado", 1000, "ACTIVE");
+        String legacyKey = key();
+        String legacyHash = com.easyfinance.funds.domain.Hashes.sha256("debtlink|" + asset + "|" + debt);
+        jdbc.update("INSERT INTO asset_debt_links (account_id, asset_id, debt_id, allocation_percent, idempotency_key, request_hash, created_by) VALUES (?,?,?,?,?,?,?)",
+                b.a(), asset, debt, 100, legacyKey, legacyHash, admin.userId());
+        Reply changed = httpPost(admin, assets(b.a()) + "/" + asset + "/debt-links", "{\"debtId\":" + debt + ",\"allocationPercent\":60,\"idempotencyKey\":\"" + legacyKey + "\"}");
+        assertThat(changed.code()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
     }
 
     @Test

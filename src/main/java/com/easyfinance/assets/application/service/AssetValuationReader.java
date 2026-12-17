@@ -16,6 +16,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashMap;
 
 /**
  * Read-only reader of the value of the non-financial assets of an account at a date (and of how that value changed between two dates). The ONLY source of the asset component of the net worth
@@ -25,7 +26,7 @@ import java.util.Map;
 public class AssetValuationReader {
 
     /** One asset at a date. linkedDebtId / linkedDebtRemaining: the informative debt link and the principal of that debt AT the date (null without link). */
-    public record Point(AssetRow asset, Computed computed, Long linkedDebtId, BigDecimal linkedDebtRemaining) {
+    public record Point(AssetRow asset, Computed computed, Long linkedDebtId, BigDecimal linkedDebtRemaining, Map<Long, BigDecimal> linkedDebtBalances) {
         public BigDecimal attributable() {
             return computed.value().attributable();
         }
@@ -57,7 +58,7 @@ public class AssetValuationReader {
             List<LinkedDebtRow> rows = linkedDebts.getOrDefault(a.id(), List.of());
             Long firstDebt = rows.isEmpty() ? null : rows.getFirst().id();
             BigDecimal pending = rows.isEmpty() ? null : AssetDebtBalance.pendingAt(rows, debts);
-            out.add(new Point(a, c, firstDebt, pending));
+            out.add(new Point(a, c, firstDebt, pending, new LinkedHashMap<>(AssetDebtBalance.pendingByDebt(rows, debts))));
         }
         return out;
     }

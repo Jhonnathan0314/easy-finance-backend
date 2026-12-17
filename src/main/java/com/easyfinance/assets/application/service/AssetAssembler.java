@@ -90,10 +90,15 @@ public class AssetAssembler {
         List<AssetView> out = new ArrayList<>();
         for (AssetRow a : assets) {
             List<LinkedDebtRow> rows = linkedDebts.getOrDefault(a.id(), List.of());
-            DebtRef first = rows.isEmpty() ? null : debts.get(rows.getFirst().id());
+            DebtRef first = rows.isEmpty() ? null : attributed(debts.get(rows.getFirst().id()), rows.getFirst().allocationPercent());
             out.add(build(a, compute(a, vals.getOrDefault(a.id(), List.of()), owns.getOrDefault(a.id(), List.of()), caps.getOrDefault(a.id(), List.of()), asOf), first, AssetDebtBalance.pending(rows), asOf));
         }
         return out;
+    }
+
+    private static DebtRef attributed(DebtRef debt, BigDecimal allocationPercent) {
+        if (debt == null) return null;
+        return new DebtRef(debt.id(), debt.name(), debt.state(), AssetDebtBalance.allocated(debt.remaining(), allocationPercent));
     }
 
     private static AssetView build(AssetRow a, Computed c, DebtRef debt, BigDecimal linkedPending, LocalDate asOf) {
