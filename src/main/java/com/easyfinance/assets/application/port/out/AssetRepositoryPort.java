@@ -181,6 +181,8 @@ public interface AssetRepositoryPort {
 
     Map<Long, DebtLinkRow> activeDebtLinkByAsset(long accountId);
 
+    Map<Long, List<LinkedDebtRow>> activeLinkedDebtsByAsset(long accountId);
+
     Map<Long, DebtRef> debtsByIds(long accountId, Collection<Long> debtIds);
 
     List<LinkedDebtRow> activeLinkedDebts(long accountId, long assetId);

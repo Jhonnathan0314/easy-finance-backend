@@ -398,6 +398,20 @@ public class JdbcAssetRepository implements AssetRepositoryPort {
     }
 
     @Override
+    public Map<Long, List<LinkedDebtRow>> activeLinkedDebtsByAsset(long accountId) {
+        Map<Long, List<LinkedDebtRow>> out = new LinkedHashMap<>();
+        jdbc.query("SELECT l.asset_id, d.id, d.name, d.state, d.total_amount, d.remaining_amount, "
+                        + "COALESCE((SELECT SUM(m.amount) FROM debt_capital_movements m WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.status = 'ACTIVE'), 0) AS capital_movement_principal, "
+                        + "(SELECT COUNT(*) FROM debt_capital_movements m WHERE m.account_id = d.account_id AND m.debt_id = d.id AND m.status = 'ACTIVE') AS capital_movement_count "
+                        + "FROM asset_debt_links l JOIN debts d ON d.account_id = l.account_id AND d.id = l.debt_id "
+                        + "WHERE l.account_id = ? AND l.status = 'ACTIVE' AND d.state <> 'CANCELLED' ORDER BY l.asset_id, d.id",
+                (rs, n) -> new Object[]{rs.getLong("asset_id"), new LinkedDebtRow(rs.getLong("id"), rs.getString("name"), rs.getString("state"),
+                        rs.getBigDecimal("total_amount"), rs.getBigDecimal("remaining_amount"), rs.getBigDecimal("capital_movement_principal"), rs.getLong("capital_movement_count"))}, accountId)
+                .forEach(row -> out.computeIfAbsent((Long) row[0], ignored -> new ArrayList<>()).add((LinkedDebtRow) row[1]));
+        return out;
+    }
+
+    @Override
     public Map<Long, DebtRef> debtsByIds(long accountId, Collection<Long> debtIds) {
         Map<Long, DebtRef> out = new LinkedHashMap<>();
         if (debtIds.isEmpty()) {

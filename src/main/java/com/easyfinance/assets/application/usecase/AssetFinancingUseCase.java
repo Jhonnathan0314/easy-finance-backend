@@ -11,6 +11,7 @@ import com.easyfinance.assets.application.response.AssetViews.FinancingSummary;
 import com.easyfinance.assets.application.response.AssetViews.LinkedDebtFinance;
 import com.easyfinance.assets.application.service.AssetAccess;
 import com.easyfinance.assets.application.service.AssetAssembler;
+import com.easyfinance.assets.application.service.AssetDebtBalance;
 import com.easyfinance.assets.application.port.out.AssetRepositoryPort.AssetRow;
 import com.easyfinance.liquidity.application.service.LiquidityContext;
 import org.springframework.stereotype.Service;
@@ -62,7 +63,7 @@ public class AssetFinancingUseCase {
         }).toList();
 
         BigDecimal financed = sum(linked, LinkedDebtRow::total);
-        BigDecimal pending = sum(linked, LinkedDebtRow::remaining);
+        BigDecimal pending = AssetDebtBalance.pending(linked);
         BigDecimal capitalPaid = sum(debtViews, LinkedDebtFinance::capitalAmortized);
         BigDecimal interestPaid = sum(debtViews, LinkedDebtFinance::interestPaid);
         BigDecimal totalPaid = sum(debtViews, LinkedDebtFinance::totalPaid);
