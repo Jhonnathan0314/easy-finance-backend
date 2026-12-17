@@ -323,7 +323,8 @@ public class AssetRecordsUseCase {
         DebtLinkRow existing = repository.debtLinkByKey(accountId, assetId, key).orElse(null);
         if (existing != null) {
             String legacyHash = Hashes.sha256("debtlink|" + assetId + '|' + debtId);
-            if (!existing.requestHash().equals(hash) && !existing.requestHash().equals(legacyHash)) {
+            boolean legacyReplay = existing.requestHash().equals(legacyHash) && allocationPercent.compareTo(BigDecimal.valueOf(100)) == 0;
+            if (!existing.requestHash().equals(hash) && !legacyReplay) {
                 throw new ConflictException("IDEMPOTENCY_KEY_REUSED", "The idempotencyKey was already used with a different request.");
             }
             return new DebtLinkResult(AssetMappers.debtLink(existing), view(accountId, assetId), true);

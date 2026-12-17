@@ -40,6 +40,21 @@ class AssetsConcurrencyIT extends AssetsITSupport {
     }
 
     @Test
+    void concurrentDebtAllocationsNeverExceedOneHundredPercent() throws Exception {
+        Base b = base();
+        Actor admin = b.fx().admin();
+        long first = asset(admin, b.a(), "Activo A", "FAMILY", null);
+        long second = asset(admin, b.a(), "Activo B", "FAMILY", null);
+        long debt = debt(b.a(), admin.participantId(), "MANUAL", null, "Deuda compartida", 1_000_000, "ACTIVE");
+        List<Reply> replies = parallel(2, i -> () -> httpPost(admin, assets(b.a()) + "/" + (i == 0 ? first : second) + "/debt-links",
+                "{\"debtId\":" + debt + ",\"allocationPercent\":60,\"idempotencyKey\":\"" + key() + "\"}"));
+        assertThat(count(replies, 201)).isEqualTo(1);
+        assertThat(replies.stream().filter(r -> r.status() == 422).map(Reply::code)).containsOnly("ASSET_DEBT_ALLOCATION_EXCEEDS_100");
+        assertThat(jdbc.queryForObject("SELECT COALESCE(SUM(allocation_percent),0) FROM asset_debt_links WHERE account_id = ? AND debt_id = ? AND status = 'ACTIVE'", java.math.BigDecimal.class, b.a(), debt))
+                .isEqualByComparingTo("60");
+    }
+
+    @Test
     void twoCapitalizationsOfTheSameExpenseNeverExceedIt() throws Exception {
         for (int round = 0; round < 3; round++) {
             Base b = base();

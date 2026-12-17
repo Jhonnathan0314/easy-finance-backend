@@ -62,7 +62,7 @@ public final class AssetViews {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record FinancingPayment(Long paymentId, LocalDate paymentDate, String status, BigDecimal amount, BigDecimal capitalAmount,
+    public record FinancingPayment(Long paymentId, LocalDate paymentDate, String status, BigDecimal originalAmount, BigDecimal amount, BigDecimal capitalAmount,
                                    BigDecimal interestAmount, BigDecimal excessAmount, List<FinancingExpense> expenses, Long visibleExpenseId) {
     }
 

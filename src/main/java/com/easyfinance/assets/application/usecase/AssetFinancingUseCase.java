@@ -55,10 +55,10 @@ public class AssetFinancingUseCase {
 
         List<LinkedDebtFinance> debtViews = linked.stream().map(debt -> {
             List<DebtPaymentRef> debtPayments = paymentsByDebt.getOrDefault(debt.id(), List.of());
-            BigDecimal capitalPaid = allocated(sum(debtPayments, DebtPaymentRef::capital), debt.allocationPercent());
-            BigDecimal interestPaid = allocated(sum(debtPayments, DebtPaymentRef::interest), debt.allocationPercent());
-            BigDecimal totalPaid = allocated(sum(debtPayments, DebtPaymentRef::amount), debt.allocationPercent());
             List<FinancingPayment> paymentViews = debtPayments.stream().map(payment -> payment(payment, expenses.getOrDefault(payment.id(), List.of()), debt.allocationPercent())).toList();
+            BigDecimal capitalPaid = sum(paymentViews, FinancingPayment::capitalAmount);
+            BigDecimal interestPaid = sum(paymentViews, FinancingPayment::interestAmount);
+            BigDecimal totalPaid = sum(paymentViews, FinancingPayment::amount);
             return new LinkedDebtFinance(debt.id(), debt.name(), debt.state(), allocated(debt.total(), debt.allocationPercent()), capitalPaid, interestPaid, totalPaid,
                     allocated(debt.remaining(), debt.allocationPercent()), paymentViews);
         }).toList();
@@ -68,9 +68,7 @@ public class AssetFinancingUseCase {
         BigDecimal capitalPaid = sum(debtViews, LinkedDebtFinance::capitalAmortized);
         BigDecimal interestPaid = sum(debtViews, LinkedDebtFinance::interestPaid);
         BigDecimal totalPaid = sum(debtViews, LinkedDebtFinance::totalPaid);
-        BigDecimal excessPaid = linked.stream().map(debt -> paymentsByDebt.getOrDefault(debt.id(), List.of()).stream()
-                .map(p -> allocated(sum(expenses.getOrDefault(p.id(), List.of()), PaymentExpenseRef::excessAmount), debt.allocationPercent()))
-                .reduce(BigDecimal.ZERO, BigDecimal::add)).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal excessPaid = debtViews.stream().flatMap(d -> d.payments().stream()).map(FinancingPayment::excessAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal attributable = assetView.attributableValue();
         BigDecimal netWorth = attributable == null ? null : attributable.subtract(pending);
         List<String> limitations = new ArrayList<>();
@@ -85,7 +83,7 @@ public class AssetFinancingUseCase {
         BigDecimal excess = sum(source, PaymentExpenseRef::excessAmount);
         Long visible = source.stream().filter(PaymentExpenseRef::reconciled).map(PaymentExpenseRef::expenseId).findFirst()
                 .orElseGet(() -> source.stream().map(PaymentExpenseRef::expenseId).findFirst().orElse(null));
-        return new FinancingPayment(payment.id(), payment.date(), payment.status(), allocated(payment.amount(), allocationPercent), allocated(payment.capital(), allocationPercent),
+        return new FinancingPayment(payment.id(), payment.date(), payment.status(), payment.amount(), allocated(payment.amount(), allocationPercent), allocated(payment.capital(), allocationPercent),
                 allocated(payment.interest(), allocationPercent), allocated(excess, allocationPercent), mapped, visible);
     }
 

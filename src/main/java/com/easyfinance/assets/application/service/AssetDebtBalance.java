@@ -26,7 +26,7 @@ public final class AssetDebtBalance {
     }
 
     public static BigDecimal allocated(BigDecimal value, BigDecimal percent) {
-        return value.multiply(percent).divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
+        return value.max(BigDecimal.ZERO).multiply(percent).divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP);
     }
 
     public static Map<Long, BigDecimal> pendingByDebt(Collection<LinkedDebtRow> debts, Map<Long, BigDecimal> balancesAtDate) {

@@ -180,6 +180,20 @@ class AssetsFlowIT extends AssetsITSupport {
     }
 
     @Test
+    void legacyLinkReplayWithDifferentAllocationIsRejected() throws Exception {
+        Base b = base();
+        Actor admin = b.fx().admin();
+        long asset = asset(admin, b.a(), "Activo legado", "FAMILY", null);
+        long debt = debt(b.a(), admin.participantId(), "MANUAL", null, "Deuda legado", 1000, "ACTIVE");
+        String legacyKey = key();
+        String legacyHash = com.easyfinance.funds.domain.Hashes.sha256("debtlink|" + asset + "|" + debt);
+        jdbc.update("INSERT INTO asset_debt_links (account_id, asset_id, debt_id, allocation_percent, idempotency_key, request_hash, created_by) VALUES (?,?,?,?,?,?,?)",
+                b.a(), asset, debt, 100, legacyKey, legacyHash, admin.userId());
+        Reply changed = httpPost(admin, assets(b.a()) + "/" + asset + "/debt-links", "{\"debtId\":" + debt + ",\"allocationPercent\":60,\"idempotencyKey\":\"" + legacyKey + "\"}");
+        assertThat(changed.code()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
+    }
+
+    @Test
     void partialSaleKeepsTheAssetAndCreatesAnOwnershipVersion() throws Exception {
         Base b = base();
         long a = b.a();
