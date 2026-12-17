@@ -101,7 +101,7 @@ class FinancialFlowsIT extends LiquidityITSupport {
         assertThat(bd(nw.get("difference"))).isEqualByComparingTo(delta.subtract(bd(nw.get("byFlows").get("total"))));
         assertThat(bd(nw.get("unexplained"))).as(nw.toString()).isEqualByComparingTo("0");
         assertThat(delta).isEqualByComparingTo(bd(nw.get("byFlows").get("total")).add(explained));
-        assertThat(codes(nw.get("explanations"))).contains("UNASSIGNED_MOVEMENTS");
+        assertThat(codes(nw.get("explanations"))).contains("UNASSIGNED_MOVEMENTS", "PAID_CARD_EXPENSE_WITHOUT_OPERATIONAL_LIABILITY", "LEGACY_CARD_PAYMENT_WITHOUT_OPERATIONAL_LIABILITY");
 
         // the financial position agrees with the liquidity (same views and BalanceMath)
         Reply liq = liquidity(s.fx().admin(), s.fx().accountId(), "");
@@ -109,7 +109,9 @@ class FinancialFlowsIT extends LiquidityITSupport {
         assertThat(pos.status()).isEqualTo(200);
         JsonNode c = pos.body().get("components");
         assertThat(bd(c.get("liquidity"))).isEqualByComparingTo(bd(liq.body().get("liquidTotal")));
-        assertThat(bd(c.get("cardLiabilities"))).isEqualByComparingTo(bd(liq.body().get("liabilityTotal")));
+        // Financial position is patrimonial: installment capital is already represented by debtsPrincipal.
+        // The Cuentas Financieras liabilityTotal intentionally exposes the complete operational card debt.
+        assertThat(bd(c.get("cardLiabilities"))).isEqualByComparingTo("0");
         assertThat(bd(c.get("receivablesPrincipal"))).isEqualByComparingTo("200000");
         assertThat(pos.body().get("totalNetWorth").isNull()).isTrue();
         assertThat(c.get("otherAssets").isNull()).isTrue();
@@ -131,6 +133,11 @@ class FinancialFlowsIT extends LiquidityITSupport {
             for (JsonNode r : rows) {
                 sum = sum.add(bd(r.get("signedAmount")));
                 seen.add(r.get("sourceType").asText());
+            }
+            if (fa == s.e().card()) {
+                // Card balances use the operational debt reader; opening-ledger rows are historical only.
+                assertThat(sum).as("legacy card ledger").isNotEqualByComparingTo(balanceOf(s.fx().admin(), a, fa, null));
+                continue;
             }
             assertThat(sum).as("ledger of " + fa).isEqualByComparingTo(balanceOf(s.fx().admin(), a, fa, null));
             if (rows.size() > 0) {

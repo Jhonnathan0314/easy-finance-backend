@@ -212,7 +212,7 @@ public class ForecastUseCase {
 
     private static BigDecimal nullableZero(BigDecimal value) { return value == null ? ZERO : value; }
     private static boolean isSameBudgetSource(RecurrencePlan plan, BudgetLine line) {
-        return "MANUAL".equals(line.sourceType()) && line.coveredCategoryIds().contains(plan.categoryId()) && Objects.equals(plan.participantId(), line.participantId());
+        return "MANUAL".equals(line.sourceType()) && plan.categoryId() != null && line.coveredCategoryIds() != null && line.coveredCategoryIds().contains(plan.categoryId()) && Objects.equals(plan.participantId(), line.participantId());
     }
     private static BigDecimal consumeCorrespondingBudget(List<RecurrencePlan> plans, BudgetExecution budget) {
         Map<Long, BigDecimal> remaining = new HashMap<>(budget.pendingByLine());

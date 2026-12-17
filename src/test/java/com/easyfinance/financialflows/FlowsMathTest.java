@@ -135,4 +135,37 @@ class FlowsMathTest {
         assertThat(t.byFlows().total()).isEqualByComparingTo("60");
         assertThat(FlowsMath.bridge(rows)).extracting(l -> l.code()).doesNotContain("ASSET_CAPITALIZED");
     }
+
+    @Test
+    void doesNotClassifyAnOrdinaryBankExpenseAsPaidCardExpense() {
+        var rows = List.of(ev("EXPENSE", "CONSUMPTION", "CONSUMPTION", "OPERATING", true, "C",
+                100_000, 100_000, 0, -100_000, 0, 0, 0, -100_000));
+
+        var explanations = FlowsMath.explain(Z, FlowsMath.totals(rows, true));
+
+        assertThat(explanations).extracting(e -> e.code())
+                .doesNotContain("PAID_CARD_EXPENSE_WITHOUT_OPERATIONAL_LIABILITY");
+    }
+
+    @Test
+    void doesNotClassifyAnUnpaidCardExpenseAsPaidCardExpense() {
+        var rows = List.of(ev("EXPENSE", "CONSUMPTION", "CONSUMPTION", "NONE", true, "C",
+                100_000, 100_000, 0, 0, 100_000, 0, 0, -100_000));
+
+        var explanations = FlowsMath.explain(Z, FlowsMath.totals(rows, true));
+
+        assertThat(explanations).extracting(e -> e.code())
+                .doesNotContain("PAID_CARD_EXPENSE_WITHOUT_OPERATIONAL_LIABILITY");
+    }
+
+    @Test
+    void doesNotClassifyAnOrdinaryAssetTransferAsLegacyCardPayment() {
+        var rows = List.of(ev("TRANSFER", "ASSET", "TRANSFER", "TRANSFER", true, "C",
+                200_000, 0, 0, 0, 0, 0, 0, 0));
+
+        var explanations = FlowsMath.explain(Z, FlowsMath.totals(rows, true));
+
+        assertThat(explanations).extracting(e -> e.code())
+                .doesNotContain("LEGACY_CARD_PAYMENT_WITHOUT_OPERATIONAL_LIABILITY");
+    }
 }

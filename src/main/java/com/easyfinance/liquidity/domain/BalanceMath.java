@@ -14,7 +14,7 @@ import java.util.Set;
 public final class BalanceMath {
 
     /** Source types of v_liquidity_movements. */
-    public static final Set<String> LIQUID_SOURCE_TYPES = Set.of("INCOME", "EXPENSE", "DEBT_PAYMENT", "TRANSFER_IN", "TRANSFER_OUT",
+    public static final Set<String> LIQUID_SOURCE_TYPES = Set.of("INCOME", "EXPENSE", "DEBT_PAYMENT", "TRANSFER_IN", "TRANSFER_OUT", "CARD_SETTLEMENT",
             "LOAN_DISBURSEMENT", "RECEIVABLE_DISBURSEMENT", "RECEIVABLE_COLLECTION");
 
     /** The ONE card liability view (EF-11): every consumer of the card liability reads it. v_card_liability_movements (EF-08 / EF-09) is OBSOLETE: it only serves the previous application image. */
@@ -60,7 +60,7 @@ public final class BalanceMath {
     public static Breakdown liquid(BigDecimal opening, Map<String, BigDecimal> signedBySource) {
         requireKnown(signedBySource, LIQUID_SOURCE_TYPES, "v_liquidity_movements");
         BigDecimal inflows = of(signedBySource, "INCOME");
-        BigDecimal outflows = of(signedBySource, "EXPENSE").add(of(signedBySource, "DEBT_PAYMENT")).negate();
+        BigDecimal outflows = of(signedBySource, "EXPENSE").add(of(signedBySource, "DEBT_PAYMENT")).add(of(signedBySource, "CARD_SETTLEMENT")).negate();
         BigDecimal in = of(signedBySource, "TRANSFER_IN");
         BigDecimal out = of(signedBySource, "TRANSFER_OUT").negate();
         BigDecimal loans = of(signedBySource, "LOAN_DISBURSEMENT");

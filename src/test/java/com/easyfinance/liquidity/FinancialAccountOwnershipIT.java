@@ -251,11 +251,15 @@ class FinancialAccountOwnershipIT extends LiquidityITSupport {
         assertThat(bd(liq.body().get("liquidNetPosition"))).isEqualByComparingTo(bd(liq.body().get("liquidTotal")).subtract(bd(liq.body().get("liabilityTotal"))));
         JsonNode rec = pos.body().get("reconciliationToLiquidity");
         JsonNode c = pos.body().get("components");
-        assertThat(bd(rec.get("liquidNetPosition"))).isEqualByComparingTo(bd(liq.body().get("liquidNetPosition")));
+        // The reconciliation is patrimonial: installment capital is excluded from cardLiabilities
+        // because it is already represented by debtsPrincipal. Cuentas Financieras intentionally
+        // exposes the complete operational card debt in its own liquidNetPosition.
+        assertThat(bd(rec.get("liquidNetPosition"))).isEqualByComparingTo(
+                bd(rec.get("liquidity")).subtract(bd(rec.get("cardLiabilities"))));
         assertThat(bd(rec.get("liquidity"))).isEqualByComparingTo(bd(liq.body().get("liquidTotal")));
-        assertThat(bd(rec.get("cardLiabilities"))).isEqualByComparingTo(bd(liq.body().get("liabilityTotal")));
+        assertThat(bd(rec.get("cardLiabilities"))).isEqualByComparingTo(bd(c.get("cardLiabilities")));
         // liquidity - cards + receivables - debts = financial net position (and it differs from the liquidity figure because debts exist)
-        var expected = bd(liq.body().get("liquidNetPosition")).add(bd(c.get("receivablesPrincipal"))).subtract(bd(c.get("debtsPrincipal")));
+        var expected = bd(rec.get("liquidNetPosition")).add(bd(c.get("receivablesPrincipal"))).subtract(bd(c.get("debtsPrincipal")));
         assertThat(bd(pos.body().get("financialNetPosition"))).isEqualByComparingTo(expected);
         assertThat(bd(rec.get("financialNetPosition"))).isEqualByComparingTo(expected);
         assertThat(bd(c.get("debtsPrincipal")).signum()).isPositive();

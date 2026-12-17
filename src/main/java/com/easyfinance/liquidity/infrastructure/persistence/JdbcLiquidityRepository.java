@@ -27,7 +27,7 @@ import java.util.TreeSet;
 @Repository
 public class JdbcLiquidityRepository implements LiquidityRepositoryPort {
 
-    private static final String LIQUIDITY_VIEW = "v_liquidity_movements";
+    private static final String LIQUIDITY_VIEW = "v_liquidity_movements_v2";
     private static final String CARD_VIEW = com.easyfinance.liquidity.domain.BalanceMath.CARD_LIABILITY_VIEW;
 
     private final JdbcTemplate jdbc;
@@ -278,8 +278,9 @@ public class JdbcLiquidityRepository implements LiquidityRepositoryPort {
             + "LEFT JOIN debts dmdebt ON dmdebt.account_id = dm.account_id AND dmdebt.id = dm.debt_id "
             + "LEFT JOIN receivable_movements rm ON f.source_type IN ('RECEIVABLE_DISBURSEMENT', 'RECEIVABLE_COLLECTION', 'RECEIVABLE_DISBURSEMENT_CHARGE', 'RECEIVABLE_COLLECTION_PAYMENT') AND rm.account_id = f.account_id AND rm.id = f.source_id "
             + "LEFT JOIN receivables rmr ON rmr.account_id = rm.account_id AND rmr.id = rm.receivable_id "
-            + "LEFT JOIN card_movements dcm ON f.source_type IN ('CARD_MOVEMENT_CHARGE', 'CARD_MOVEMENT_CREDIT') AND dcm.account_id = f.account_id AND dcm.id = f.source_id ";
-    private static final String DESCRIPTION = "COALESCE(di.description, de.description, CASE WHEN dd.id IS NOT NULL THEN 'Debt payment: ' || ddebt.name END, dt.description, "
+            + "LEFT JOIN card_movements dcm ON f.source_type IN ('CARD_MOVEMENT_CHARGE', 'CARD_MOVEMENT_CREDIT') AND dcm.account_id = f.account_id AND dcm.id = f.source_id "
+            + "LEFT JOIN card_settlements dcs ON f.source_type = 'CARD_SETTLEMENT' AND dcs.account_id = f.account_id AND dcs.id = f.source_id ";
+    private static final String DESCRIPTION = "COALESCE(di.description, de.description, CASE WHEN dd.id IS NOT NULL THEN 'Debt payment: ' || ddebt.name END, dt.description, CASE WHEN dcs.id IS NOT NULL THEN 'Card closing: ' || dcs.amount END, "
             + "CASE WHEN dm.id IS NOT NULL THEN 'Loan received: ' || dmdebt.name END, "
             + "CASE WHEN rm.id IS NOT NULL THEN (CASE rm.movement_type WHEN 'DISBURSEMENT' THEN 'Money lent: ' ELSE 'Collection: ' END) || rmr.name END, "
             + "CASE WHEN dcm.id IS NOT NULL THEN 'Card ' || lower(dcm.kind) || COALESCE(': ' || dcm.description, '') END) AS description";

@@ -35,6 +35,8 @@ import com.easyfinance.liquidity.application.response.LiquidityViews.Warning;
 import com.easyfinance.liquidity.application.service.CompletenessService;
 import com.easyfinance.liquidity.application.service.LiquidityContext;
 import com.easyfinance.periods.domain.ResolvedPeriod;
+import com.easyfinance.periods.application.service.PeriodResolutionService;
+import com.easyfinance.periods.domain.PeriodType;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
 import com.easyfinance.shared.domain.ForbiddenOperationException;
 import com.easyfinance.shared.domain.NotFoundException;
@@ -60,6 +62,7 @@ public class FundQueryUseCase {
     private final FundAssembler assembler;
     private final FundLiquidityReader liquidity;
     private final CompletenessService completeness;
+    private final PeriodResolutionService periods;
     private com.easyfinance.shared.application.CardObligationsPort cardObligations;
 
     /** EF-11: informative card obligations in the availability. Absent in plain unit tests. */
@@ -68,13 +71,14 @@ public class FundQueryUseCase {
         this.cardObligations = cardObligations;
     }
 
-    public FundQueryUseCase(LiquidityContext ctx, FundAccess access, FundRepositoryPort repository, FundAssembler assembler, FundLiquidityReader liquidity, CompletenessService completeness) {
+    public FundQueryUseCase(LiquidityContext ctx, FundAccess access, FundRepositoryPort repository, FundAssembler assembler, FundLiquidityReader liquidity, CompletenessService completeness, PeriodResolutionService periods) {
         this.ctx = ctx;
         this.access = access;
         this.repository = repository;
         this.assembler = assembler;
         this.liquidity = liquidity;
         this.completeness = completeness;
+        this.periods = periods;
     }
 
     private LocalDate requireAsOf(LocalDate asOf) {
@@ -136,8 +140,22 @@ public class FundQueryUseCase {
      */
     @Transactional(readOnly = true)
     public FundAvailabilityView availability(Long accountId, LocalDate asOfParam, Long participantId) {
+        return availability(accountId, asOfParam, participantId, null, null, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public FundAvailabilityView availability(Long accountId, LocalDate asOfParam, Long participantId, String periodType, Integer year, Integer month, Integer cycleStartDay) {
         Actor actor = access.reader(accountId);
-        LocalDate asOf = requireAsOf(asOfParam);
+        LocalDate asOf;
+        if (periodType != null || year != null || month != null || cycleStartDay != null) {
+            if (asOfParam != null) throw new BusinessRuleViolationException("ASOF_AND_PERIOD_EXCLUSIVE", "Send asOf or a period, not both.");
+            if (year == null || month == null) throw new BusinessRuleViolationException("PERIOD_YEAR_MONTH_REQUIRED", "A period requires year and month.");
+            PeriodType type = periodType == null ? PeriodType.CALENDAR_MONTH : PeriodType.valueOf(periodType.toUpperCase());
+            ResolvedPeriod period = periods.resolve(accountId, type, cycleStartDay, java.time.YearMonth.of(year, month));
+            asOf = requireAsOf(period.end().isAfter(ctx.today()) ? ctx.today() : period.end());
+        } else {
+            asOf = requireAsOf(asOfParam);
+        }
         if (participantId != null) {
             if (!actor.admin() && participantId != actor.participantId()) {
                 throw new ForbiddenOperationException(FundAccess.OPERATION_NOT_ALLOWED, "Only an administrator can read the availability of another participant.");

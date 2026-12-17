@@ -241,11 +241,13 @@ class AssetsNetWorthIT extends AssetsITSupport {
         assertThat(transfer(admin, a, l.bank(), cash, "100000", "2026-12-18").status()).isEqualTo(201);
         assertThat(n(nw(l, "2026-12-20").get("totalNetWorth"))).isEqualByComparingTo(total);
         assertThat(transfer(admin, a, l.bank(), l.card(), "50000", "2026-12-19").status()).isIn(201, 422);          // liability payment: cash down, card liability down
-        assertThat(n(nw(l, "2026-12-20").get("totalNetWorth"))).isEqualByComparingTo(total);
+        // Historical LIABILITY_PAYMENT reduces bank liquidity; with no reconstructible
+        // operational obligation, no card-liability counter-entry is invented.
+        assertThat(n(nw(l, "2026-12-20").get("totalNetWorth"))).isEqualByComparingTo(total.subtract(new BigDecimal("50000")));
         long fund = fund(admin, a, "Colchon", "CONTINGENCY", "FAMILY", null);
         ok(mv(admin, a, fund, "OPENING_BALANCE", "200000", "2026-12-19", null));
         JsonNode day = nw(l, "2026-12-20");
-        assertThat(n(day.get("totalNetWorth"))).isEqualByComparingTo(total);                                       // a reservation is inside the liquidity
+        assertThat(n(day.get("totalNetWorth"))).isEqualByComparingTo(total.subtract(new BigDecimal("50000")));   // a reservation is inside the liquidity
         assertThat(n(day.get("fundsReservedWithinLiquidity"))).isEqualByComparingTo("200000");
         assertExplained(l, "2026-12-15", "2026-12-20");
     }

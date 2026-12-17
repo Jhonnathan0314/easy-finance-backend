@@ -11,6 +11,9 @@ public record CreditCardClosingRequest(
         @NotNull LocalDate to,
         List<Long> categoryIds,
         ExpensePaymentStateDto targetState,
-        List<Long> expenseIds
+        List<Long> expenseIds,
+        Long sourceFinancialAccountId,
+        String idempotencyKey,
+        LocalDate settlementDate
 ) {
 }

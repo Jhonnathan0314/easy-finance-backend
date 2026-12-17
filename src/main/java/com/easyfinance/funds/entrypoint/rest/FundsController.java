@@ -71,8 +71,9 @@ public class FundsController {
     @GetMapping("/availability")
     @Operation(summary = "Liquidez total / reservada / libre. free conserva su signo (puede ser negativo: dataWarnings OVER_RESERVED); availableToSpend = max(free,0); reserved NO es dinero disponible. "
             + "Sin liquidez calculable availability=NOT_AVAILABLE. participantId: vista individual (solo administrador o el propio participante). Hereda completeness/limitations de EF-08.")
-    public FundAvailabilityView availability(@PathVariable Long accountId, @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf, @RequestParam(required = false) Long participantId) {
-        return queries.availability(accountId, asOf, participantId);
+    public FundAvailabilityView availability(@PathVariable Long accountId, @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf, @RequestParam(required = false) Long participantId,
+                                             @RequestParam(required = false) String periodType, @RequestParam(required = false) Integer year, @RequestParam(required = false) Integer month, @RequestParam(required = false) Integer cycleStartDay) {
+        return queries.availability(accountId, asOf, participantId, periodType, year, month, cycleStartDay);
     }
 
     @GetMapping("/summary")

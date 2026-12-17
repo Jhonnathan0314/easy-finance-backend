@@ -32,10 +32,20 @@ public class SimpleCardQueryUseCase {
     @Transactional(readOnly = true)
     public Overview overview(long accountId, LocalDate asOf) {
         access.reader(accountId);
+        return overviewInternal(accountId, asOf);
+    }
+
+    /** Internal read path for scheduled/system calculations; the caller has already established account scope. */
+    @Transactional(readOnly = true)
+    public Overview overviewForSystem(long accountId, LocalDate asOf) {
+        return overviewInternal(accountId, asOf);
+    }
+
+    private Overview overviewInternal(long accountId, LocalDate asOf) {
         LocalDate day = asOf == null ? LocalDate.now(BOGOTA) : asOf;
         List<CardRow> cards = jdbc.query("""
                 SELECT pm.id payment_method_id, pm.name, l.financial_account_id,
-                       fa.owner_participant_id, p.display_name owner_name, t.credit_limit, t.cut_day, t.due_day
+                       fa.owner_participant_id, p.display_name owner_name, t.credit_limit, t.cut_day, t.due_day, t.due_rule, t.due_days
                 FROM payment_methods pm
                 LEFT JOIN LATERAL (
                     SELECT l.financial_account_id FROM payment_method_account_links l
@@ -45,14 +55,14 @@ public class SimpleCardQueryUseCase {
                 LEFT JOIN financial_accounts fa ON fa.account_id=pm.account_id AND fa.id=l.financial_account_id
                 LEFT JOIN participants p ON p.id=fa.owner_participant_id
                 LEFT JOIN LATERAL (
-                    SELECT credit_limit, cut_day, due_day FROM card_terms t
+                    SELECT credit_limit, cut_day, due_day, due_rule, due_days FROM card_terms t
                     WHERE t.account_id=pm.account_id AND t.status='ACTIVE' AND t.effective_to IS NULL
                       AND ((t.payment_method_id=pm.id) OR (t.payment_method_id IS NULL AND t.financial_account_id=l.financial_account_id))
                     ORDER BY CASE WHEN t.payment_method_id=pm.id THEN 0 ELSE 1 END, t.effective_from DESC, t.id DESC LIMIT 1
                 ) t ON TRUE
                 WHERE pm.account_id=? AND pm.type='CREDIT_CARD' AND pm.status='ACTIVE'
                 ORDER BY pm.id""", (rs, n) -> new CardRow(rs.getLong("payment_method_id"), rs.getString("name"), nullable(rs, "financial_account_id"),
-                nullable(rs, "owner_participant_id"), rs.getString("owner_name"), rs.getBigDecimal("credit_limit"), rs.getObject("cut_day", Integer.class), rs.getObject("due_day", Integer.class)), accountId);
+                nullable(rs, "owner_participant_id"), rs.getString("owner_name"), rs.getBigDecimal("credit_limit"), rs.getObject("cut_day", Integer.class), rs.getObject("due_day", Integer.class), rs.getString("due_rule"), rs.getObject("due_days", Integer.class)), accountId);
         return new Overview(day, cards.stream().map(c -> view(accountId, c, day)).toList());
     }
 
@@ -62,8 +72,8 @@ public class SimpleCardQueryUseCase {
         if (limit == null || limit.signum() <= 0 || cutDay < 1 || cutDay > 31 || paymentDay < 1 || paymentDay > 31) {
             throw new BusinessRuleViolationException("CARD_CONFIGURATION_INVALID", "Cupo y días de corte/pago deben ser válidos.");
         }
-        CardRow card = jdbc.query("SELECT pm.id payment_method_id, pm.name, l.financial_account_id, fa.owner_participant_id, p.display_name owner_name, NULL::numeric credit_limit, NULL::smallint cut_day, NULL::smallint due_day FROM payment_methods pm LEFT JOIN LATERAL (SELECT financial_account_id FROM payment_method_account_links WHERE account_id=pm.account_id AND payment_method_id=pm.id AND status='ACTIVE' AND effective_to IS NULL ORDER BY id DESC LIMIT 1) l ON TRUE LEFT JOIN financial_accounts fa ON fa.account_id=pm.account_id AND fa.id=l.financial_account_id LEFT JOIN participants p ON p.id=fa.owner_participant_id WHERE pm.account_id=? AND pm.id=? AND pm.type='CREDIT_CARD' AND pm.status='ACTIVE'",
-                (rs, n) -> new CardRow(rs.getLong(1), rs.getString(2), nullable(rs, "financial_account_id"), nullable(rs, "owner_participant_id"), rs.getString("owner_name"), null, null, null), accountId, paymentMethodId).stream().findFirst()
+        CardRow card = jdbc.query("SELECT pm.id payment_method_id, pm.name, l.financial_account_id, fa.owner_participant_id, p.display_name owner_name, NULL::numeric credit_limit, NULL::smallint cut_day, NULL::smallint due_day, NULL::text due_rule, NULL::smallint due_days FROM payment_methods pm LEFT JOIN LATERAL (SELECT financial_account_id FROM payment_method_account_links WHERE account_id=pm.account_id AND payment_method_id=pm.id AND status='ACTIVE' AND effective_to IS NULL ORDER BY id DESC LIMIT 1) l ON TRUE LEFT JOIN financial_accounts fa ON fa.account_id=pm.account_id AND fa.id=l.financial_account_id LEFT JOIN participants p ON p.id=fa.owner_participant_id WHERE pm.account_id=? AND pm.id=? AND pm.type='CREDIT_CARD' AND pm.status='ACTIVE'",
+                (rs, n) -> new CardRow(rs.getLong(1), rs.getString(2), nullable(rs, "financial_account_id"), nullable(rs, "owner_participant_id"), rs.getString("owner_name"), null, null, null, null, null), accountId, paymentMethodId).stream().findFirst()
                 .orElseThrow(() -> new BusinessRuleViolationException("CARD_PAYMENT_METHOD_NOT_FOUND", "El medio de pago no es una tarjeta activa."));
         if (!actor.admin() && (card.ownerParticipantId == null || !java.util.Objects.equals(card.ownerParticipantId, actor.participantId()))) {
             throw new ForbiddenOperationException(CardAccess.NOT_ALLOWED, "Solo el administrador o el titular de la tarjeta puede configurarla.");
@@ -96,12 +106,13 @@ public class SimpleCardQueryUseCase {
                        COALESCE((SELECT SUM(dp.capital_amount) FROM debt_payments dp WHERE dp.account_id=d.account_id AND dp.debt_id=d.id AND dp.status='ACTIVE'),0) capital_paid
                 FROM expenses e LEFT JOIN debts d ON d.account_id=e.account_id AND d.origin_expense_id=e.id
                 WHERE e.account_id=? AND e.payment_method_id=?
+                  AND e.expense_date <= ?
                   AND (e.status='ACTIVE' OR (d.id IS NOT NULL AND d.state NOT IN ('PAID','CANCELLED')))
-                ORDER BY e.expense_date,e.id""", (rs,n) -> new ExpenseRow(rs.getLong("id"),rs.getString("description"),rs.getBigDecimal("amount"),rs.getString("payment_state"),rs.getString("expense_type"),rs.getObject("expense_date", LocalDate.class),nullable(rs,"debt_id"),rs.getObject("installment_count",Integer.class),rs.getBigDecimal("capital_pending"),rs.getBigDecimal("next_installment"),rs.getString("debt_state"),rs.getObject("debt_start",LocalDate.class),rs.getObject("debt_end",LocalDate.class),rs.getBigDecimal("capital_paid")), accountId,c.paymentMethodId);
-        Cycle cycle = cycle(asOf, c.cutDay, c.dueDay);
+                ORDER BY e.expense_date,e.id""", (rs,n) -> new ExpenseRow(rs.getLong("id"),rs.getString("description"),rs.getBigDecimal("amount"),rs.getString("payment_state"),rs.getString("expense_type"),rs.getObject("expense_date", LocalDate.class),nullable(rs,"debt_id"),rs.getObject("installment_count",Integer.class),rs.getBigDecimal("capital_pending"),rs.getBigDecimal("next_installment"),rs.getString("debt_state"),rs.getObject("debt_start", LocalDate.class),rs.getObject("debt_end",LocalDate.class),rs.getBigDecimal("capital_paid")), accountId,c.paymentMethodId, Date.valueOf(asOf));
+        Cycle cycle = cycle(asOf, c.cutDay, c.dueDay, c.dueRule, c.dueDays);
         List<Long> debtIds = rows.stream().map(ExpenseRow::debtId).filter(java.util.Objects::nonNull).distinct().toList();
         java.util.Map<Long,List<PaymentRow>> payments = new java.util.HashMap<>();
-        for (Long debtId : debtIds) payments.put(debtId, jdbc.query("SELECT payment_date,payment_type,amount FROM debt_payments WHERE account_id=? AND debt_id=? AND status='ACTIVE' ORDER BY payment_date,id", (rs,n) -> new PaymentRow(rs.getObject("payment_date", LocalDate.class), rs.getString("payment_type"), rs.getBigDecimal("amount")), accountId, debtId));
+        for (Long debtId : debtIds) payments.put(debtId, jdbc.query("SELECT payment_date,payment_type,amount FROM debt_payments WHERE account_id=? AND debt_id=? AND status='ACTIVE' AND payment_date <= ? ORDER BY payment_date,id", (rs,n) -> new PaymentRow(rs.getObject("payment_date", LocalDate.class), rs.getString("payment_type"), rs.getBigDecimal("amount")), accountId, debtId, Date.valueOf(asOf)));
         BigDecimal debt = BigDecimal.ZERO, reserved = BigDecimal.ZERO, pending = BigDecimal.ZERO, next = cycle.paymentDate == null ? null : BigDecimal.ZERO, openCycle = cycle.paymentDate == null ? null : BigDecimal.ZERO;
         List<ConsumptionView> out = new ArrayList<>();
         for (ExpenseRow r : rows) {
@@ -122,7 +133,9 @@ public class SimpleCardQueryUseCase {
             out.add(new ConsumptionView(r.id,r.description,r.amount,r.state,installment,r.capital,r.nextInstallment,r.date));
         }
         LocalDate nextPaymentDate = next == null || next.signum() == 0 ? null : cycle.previousPaymentDate;
-        return new CardView(c.paymentMethodId,c.financialAccountId,c.name,c.ownerParticipantId,c.ownerName,c.limit,debt,reserved,pending,next,nextPaymentDate,openCycle,cycle.nextCut,cycle.paymentDate,cycle.start,cycle.nextCut == null ? null : cycle.nextCut.minusDays(1),c.cutDay,c.dueDay,c.cutDay!=null&&c.dueDay!=null,out);
+        boolean historicalExact = asOf.equals(LocalDate.now(BOGOTA));
+        List<String> limitations = historicalExact ? List.of() : List.of("La deuda operativa usa el estado actual de las deudas; no existe reconstrucción histórica exacta para la fecha consultada.");
+        return new CardView(c.paymentMethodId,c.financialAccountId,c.name,c.ownerParticipantId,c.ownerName,c.limit,debt,reserved,pending,next,nextPaymentDate,openCycle,cycle.nextCut,cycle.paymentDate,cycle.start,cycle.nextCut == null ? null : cycle.nextCut.minusDays(1),c.cutDay,c.dueDay,c.cutDay!=null&&c.dueDay!=null,out,historicalExact,limitations);
     }
 
     private Obligation obligationFor(ExpenseRow r, LocalDate asOf, Cycle cycle, List<PaymentRow> payments) {
@@ -155,20 +168,33 @@ public class SimpleCardQueryUseCase {
     }
 
     static Cycle cycle(LocalDate asOf, Integer cutDay, Integer paymentDay) {
-        if (cutDay == null || paymentDay == null) return new Cycle(null,null,null,null);
+        return cycle(asOf, cutDay, paymentDay, null, null);
+    }
+
+    static Cycle cycle(LocalDate asOf, Integer cutDay, Integer paymentDay, String dueRule, Integer dueDays) {
+        boolean daysAfterCut = "DAYS_AFTER_CUT".equals(dueRule) && dueDays != null;
+        if (cutDay == null || (!daysAfterCut && paymentDay == null)) return new Cycle(null,null,null,null);
         YearMonth month = YearMonth.from(asOf);
         LocalDate cut = month.atDay(Math.min(cutDay, month.lengthOfMonth()));
         LocalDate start = asOf.compareTo(cut) >= 0 ? cut : month.minusMonths(1).atDay(Math.min(cutDay, month.minusMonths(1).lengthOfMonth()));
         LocalDate nextCut = start.plusMonths(1).withDayOfMonth(Math.min(cutDay, start.plusMonths(1).lengthOfMonth()));
         YearMonth payMonth = YearMonth.from(nextCut);
-        if (paymentDay <= cutDay) payMonth = payMonth.plusMonths(1);
-        LocalDate paymentDate = payMonth.atDay(Math.min(paymentDay,payMonth.lengthOfMonth()));
-        return new Cycle(start,nextCut,paymentDate,paymentDate.minusMonths(1));
+        if (!daysAfterCut && paymentDay <= cutDay) payMonth = payMonth.plusMonths(1);
+        LocalDate paymentDate;
+        LocalDate previousPaymentDate;
+        if (daysAfterCut) {
+            paymentDate = nextCut.plusDays(dueDays);
+            previousPaymentDate = start.plusDays(dueDays);
+        } else {
+            paymentDate = payMonth.atDay(Math.min(paymentDay,payMonth.lengthOfMonth()));
+            previousPaymentDate = paymentDate.minusMonths(1);
+        }
+        return new Cycle(start,nextCut,paymentDate,previousPaymentDate);
     }
 
     private Long linkedFinancialAccount(long accountId, long paymentMethodId) { return jdbc.query("SELECT financial_account_id FROM payment_method_account_links WHERE account_id=? AND payment_method_id=? AND status='ACTIVE' AND effective_to IS NULL ORDER BY id DESC LIMIT 1", rs -> rs.next() ? rs.getLong(1) : null, accountId,paymentMethodId); }
     private static Long nullable(java.sql.ResultSet rs, String col) throws java.sql.SQLException { long x=rs.getLong(col); return rs.wasNull()?null:x; }
-    record CardRow(long paymentMethodId,String name,Long financialAccountId,Long ownerParticipantId,String ownerName,BigDecimal limit,Integer cutDay,Integer dueDay) {}
+    record CardRow(long paymentMethodId,String name,Long financialAccountId,Long ownerParticipantId,String ownerName,BigDecimal limit,Integer cutDay,Integer dueDay,String dueRule,Integer dueDays) {}
     record ExistingTerms(long id,LocalDate effectiveFrom,BigDecimal limit,int cutDay,int dueDay) {}
     record ExpenseRow(long id,String description,BigDecimal amount,String state,String type,LocalDate date,Long debtId,Integer installmentCount,BigDecimal capital,BigDecimal nextInstallment,String debtState,LocalDate debtStart,LocalDate debtEnd,BigDecimal capitalPaid) {}
     record PaymentRow(LocalDate date,String type,BigDecimal amount) {}

@@ -70,10 +70,18 @@ public class LiquiditySnapshotService {
         List<Long> inactiveCards = new ArrayList<>();
         for (CardLiabilityReader.CardBalance c : cards.usableCards(accountId, asOf)) {
             cardAvailable = true;
-            liabilities = liabilities.add(c.balance());
+            liabilities = liabilities.add(cards.financialLiability(c.operationalCard()));
             if (c.inactive()) {
                 usable++;
                 inactiveCards.add(c.account().id());
+            }
+        }
+        // Operational cards without a financial-account link still contribute to the liability
+        // snapshot; they have no bank balance and therefore must not be imputed to an account.
+        for (var c : cards.operationalCards(accountId, asOf)) {
+            if (c.financialAccountId() == null && c.debtTotal().signum() > 0) {
+                cardAvailable = true;
+                liabilities = liabilities.add(cards.financialLiability(c));
             }
         }
         return new Snapshot(asOf, liquidity, liabilities, liquidityAvailable, cardAvailable, accounts.size(), usable, notYet, uninitialized, inactiveCards);

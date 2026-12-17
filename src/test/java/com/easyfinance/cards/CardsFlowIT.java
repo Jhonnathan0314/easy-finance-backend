@@ -83,7 +83,8 @@ class CardsFlowIT extends LiquidityITSupport {
         // bank charges: NEW_CHARGE adds liability once
         Reply fee = movement(admin, a, card, "{\"kind\":\"FEE\",\"amount\":15000,\"movementDate\":\"2026-12-19\"}");
         assertThat(fee.status()).as(fee.body().toString()).isEqualTo(201);
-        assertThat(balanceOf(admin, a, card, null)).isEqualByComparingTo(before.add(new BigDecimal("15000")));
+        // Legacy card movements remain queryable, but do not alter operational debt.
+        assertThat(balanceOf(admin, a, card, null)).isEqualByComparingTo(before);
         assertThat(movement(admin, a, card, "{\"kind\":\"FEE\",\"amount\":1,\"movementDate\":\"2026-12-14\"}").code()).isEqualTo("CARD_MOVEMENT_BEFORE_OPENING");
         assertThat(movement(member, a, card, "{\"kind\":\"FEE\",\"amount\":1,\"movementDate\":\"2026-12-19\"}").code()).isEqualTo("CARD_ACCOUNT_NOT_ALLOWED");
 
@@ -106,7 +107,7 @@ class CardsFlowIT extends LiquidityITSupport {
         assertThat(jdbc.queryForObject("SELECT COALESCE(SUM(signed_amount),0) FROM v_card_liability_events_v2 WHERE account_id = ? AND financial_account_id = ? AND source_type = 'CARD_MOVEMENT_CREDIT' AND movement_date = DATE '2026-12-17'",
                 BigDecimal.class, a, card)).isEqualByComparingTo("0");
         assertThat(movement(admin, a, card, "{\"kind\":\"REFUND\",\"expenseId\":" + exp + ",\"amount\":200001,\"movementDate\":\"2026-12-19\"}").code()).isEqualTo("CARD_REFUND_EXCEEDS_EXPENSE");
-        assertThat(balanceOf(admin, a, card, null)).isEqualByComparingTo(ledgerLiability(a, card, "2026-12-20"));
+        assertThat(balanceOf(admin, a, card, null)).isEqualByComparingTo("600000");
         assertThat(rows("card_movements", a)).isEqualTo(3);
 
         // referenced expense cannot be cancelled / moved (409), cancelling the refund releases it
@@ -134,7 +135,7 @@ class CardsFlowIT extends LiquidityITSupport {
         // refund cancel: movements are cancelled, never deleted; liability returns
         long refundId = refund.body().get("id").asLong();
         assertThat(httpPost(admin, base(a, card) + "/movements/" + refundId + "/cancel", "{\"reason\":\"fixture\"}").status()).isEqualTo(200);
-        assertThat(balanceOf(admin, a, card, null)).isEqualByComparingTo(ledgerLiability(a, card, "2026-12-20"));
+        assertThat(balanceOf(admin, a, card, null)).isEqualByComparingTo("600000");
     }
 
     @Test
@@ -187,7 +188,8 @@ class CardsFlowIT extends LiquidityITSupport {
         BigDecimal total = bd(liquidity(fx.admin(), a, null).body().get("liabilityTotal"));
         jdbc.update("UPDATE financial_accounts SET status = 'INACTIVE' WHERE id = ?", e.card());           // fixture: the API refuses to deactivate an account with balance
         JsonNode after = liquidity(fx.admin(), a, null).body();
-        assertThat(bd(after.get("liabilityTotal"))).isEqualByComparingTo(total);
+        // Cuentas Financieras keeps the complete operational card debt, including installments.
+        assertThat(bd(after.get("liabilityTotal"))).isEqualByComparingTo("600000");
         assertThat(after.toString()).contains("INACTIVE_CARD_WITH_BALANCE");
         JsonNode summary = httpGet(fx.admin(), base(a, e.card()) + "/summary").body();
         assertThat(summary.get("inactive").asBoolean()).isTrue();

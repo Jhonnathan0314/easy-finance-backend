@@ -86,6 +86,15 @@ public class BalanceService {
 
     public BalanceView view(long accountId, FaRow fa, LocalDate asOf) {
         OpeningRow opening = repository.activeOpening(accountId, fa.id()).orElse(null);
+        if (!fa.kind().isLiquid()) {
+            var card = cards.operationalCards(accountId, asOf).stream().filter(c -> java.util.Objects.equals(c.financialAccountId(), fa.id())).findFirst();
+            if (card.isPresent()) {
+                var c = card.get();
+                return new BalanceView(fa.id(), fa.name(), fa.kind().name(), fa.kind().accountClass(), asOf, null, null,
+                        null, null, null, null, null, null, c.debtTotal(), "OK", "COMPLETE", List.of(), List.of(),
+                        new UnassignedView(0, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO), List.of(), null, null, null, BalanceMath.CARD_LIABILITY_BASIS);
+            }
+        }
         if (opening == null) {
             var c = completeness.forFinancialAccount(accountId, fa, null, asOf);
             return new BalanceView(fa.id(), fa.name(), fa.kind().name(), fa.kind().accountClass(), asOf, null, null, null, null, null, null, null, null, null, "NOT_INITIALIZED", c.status(),
