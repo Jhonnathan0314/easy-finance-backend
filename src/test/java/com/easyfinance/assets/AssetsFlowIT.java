@@ -9,6 +9,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AssetsFlowIT extends AssetsITSupport {
 
     @Test
+    void financingConsolidatesActiveAndPaidLinkedDebtsWithoutCreatingRecords() throws Exception {
+        Base b = base();
+        Actor admin = b.fx().admin();
+        long asset = asset(admin, b.a(), "Casa financiada", "FAMILY", null);
+        valuationOk(admin, b.a(), asset, "2026-01-01", "300000000");
+        long mortgage = debt(b.a(), admin.participantId(), "MANUAL", null, "Hipoteca", 150_000_000, "ACTIVE");
+        long downPayment = debt(b.a(), admin.participantId(), "MANUAL", null, "Cuota inicial histórica", 5_000_000, "PAID");
+        jdbc.update("UPDATE debts SET remaining_amount = ? WHERE account_id = ? AND id = ?", 149_630_000, b.a(), mortgage);
+        jdbc.update("UPDATE debts SET remaining_amount = 0 WHERE account_id = ? AND id = ?", b.a(), downPayment);
+        jdbc.update("INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, interest_amount, payment_date, status) VALUES (?,?,?,?,?,?,?,?,?)",
+                b.a(), mortgage, admin.participantId(), "INSTALLMENT", 1_700_000, 370_000, 1_330_000, java.sql.Date.valueOf("2026-01-02"), "ACTIVE");
+        jdbc.update("INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount, interest_amount, payment_date, status) VALUES (?,?,?,?,?,?,?,?,?)",
+                b.a(), downPayment, admin.participantId(), "CAPITAL_PAYMENT", 5_000_000, 5_000_000, 0, java.sql.Date.valueOf("2025-02-02"), "ACTIVE");
+        assertThat(httpPost(admin, assets(b.a()) + "/" + asset + "/debt-links", "{\"debtId\":" + mortgage + ",\"idempotencyKey\":\"" + key() + "\"}").status()).isEqualTo(201);
+        assertThat(httpPost(admin, assets(b.a()) + "/" + asset + "/debt-links", "{\"debtId\":" + downPayment + ",\"idempotencyKey\":\"" + key() + "\"}").status()).isEqualTo(201);
+
+        JsonNode financing = httpGet(admin, assets(b.a()) + "/" + asset + "/financing").body();
+        assertThat(financing.get("debts")).hasSize(2);
+        assertThat(num(financing.get("summary").get("capitalFinanced"))).isEqualByComparingTo("155000000");
+        assertThat(num(financing.get("summary").get("capitalAmortized"))).isEqualByComparingTo("5370000");
+        assertThat(num(financing.get("summary").get("interestPaid"))).isEqualByComparingTo("1330000");
+        assertThat(num(financing.get("summary").get("capitalPending"))).isEqualByComparingTo("149630000");
+        assertThat(financing.get("debts").findValuesAsText("state")).contains("ACTIVE", "PAID");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM expenses WHERE account_id = ?", Long.class, b.a())).isEqualTo(0L);
+    }
+
+    @Test
     void fullFlowWithATotalDisposal() throws Exception {
         Base b = base();
         long a = b.a();

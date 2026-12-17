@@ -58,6 +58,29 @@ public final class AssetViews {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record FinancingExpense(Long id, String description, boolean technical, boolean reconciled) {
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record FinancingPayment(Long paymentId, LocalDate paymentDate, String status, BigDecimal amount, BigDecimal capitalAmount,
+                                   BigDecimal interestAmount, List<FinancingExpense> expenses, Long visibleExpenseId) {
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record LinkedDebtFinance(Long debtId, String name, String state, BigDecimal financedCapital, BigDecimal capitalAmortized,
+                                    BigDecimal interestPaid, BigDecimal totalPaid, BigDecimal capitalPending, List<FinancingPayment> payments) {
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record FinancingSummary(BigDecimal capitalFinanced, BigDecimal capitalAmortized, BigDecimal interestPaid, BigDecimal totalPaid,
+                                   BigDecimal capitalPending, BigDecimal attributableValue, BigDecimal netWorth) {
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record AssetFinancingView(Long assetId, FinancingSummary summary, List<LinkedDebtFinance> debts, boolean historicalDataComplete) {
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
     public record DebtLinkResult(DebtLinkView debtLink, AssetView asset, boolean replayed) {
     }
 

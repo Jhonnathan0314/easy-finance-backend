@@ -5,6 +5,7 @@ import com.easyfinance.assets.application.response.AssetViews.AssetView;
 import com.easyfinance.assets.application.response.AssetViews.CapitalizationCandidateView;
 import com.easyfinance.assets.application.response.AssetViews.DebtLinkResult;
 import com.easyfinance.assets.application.response.AssetViews.DebtLinkView;
+import com.easyfinance.assets.application.response.AssetViews.AssetFinancingView;
 import com.easyfinance.assets.application.response.AssetViews.OwnershipResult;
 import com.easyfinance.assets.application.response.AssetViews.OwnershipView;
 import com.easyfinance.assets.application.response.AssetViews.ValuationResult;
@@ -14,6 +15,7 @@ import com.easyfinance.assets.application.usecase.AssetRecordsUseCase;
 import com.easyfinance.assets.application.usecase.AssetRecordsUseCase.OwnershipCommand;
 import com.easyfinance.assets.application.usecase.AssetRecordsUseCase.ValuationCommand;
 import com.easyfinance.assets.application.usecase.AssetUseCase;
+import com.easyfinance.assets.application.usecase.AssetFinancingUseCase;
 import com.easyfinance.assets.application.usecase.AssetUseCase.CreateAsset;
 import com.easyfinance.assets.application.usecase.AssetUseCase.UpdateAsset;
 import com.easyfinance.assets.entrypoint.rest.dto.AssetRequests.AssetReasonRequest;
@@ -55,11 +57,13 @@ public class AssetsController {
     private final AssetUseCase assets;
     private final AssetRecordsUseCase records;
     private final AssetCapitalizationUseCase capitalizations;
+    private final AssetFinancingUseCase financing;
 
-    public AssetsController(AssetUseCase assets, AssetRecordsUseCase records, AssetCapitalizationUseCase capitalizations) {
+    public AssetsController(AssetUseCase assets, AssetRecordsUseCase records, AssetCapitalizationUseCase capitalizations, AssetFinancingUseCase financing) {
         this.assets = assets;
         this.records = records;
         this.capitalizations = capitalizations;
+        this.financing = financing;
     }
 
     private static <T> ResponseEntity<T> created(T body, boolean replayed) {
@@ -93,6 +97,12 @@ public class AssetsController {
     @Operation(summary = "Detalle de un activo")
     public AssetView get(@PathVariable Long accountId, @PathVariable Long assetId) {
         return assets.get(accountId, assetId);
+    }
+
+    @GetMapping("/{assetId}/financing")
+    @Operation(summary = "Consultar financiación histórica y obligaciones del activo; solo lectura, sin crear movimientos")
+    public AssetFinancingView financing(@PathVariable Long accountId, @PathVariable Long assetId) {
+        return financing.get(accountId, assetId);
     }
 
     @PatchMapping("/{assetId}")

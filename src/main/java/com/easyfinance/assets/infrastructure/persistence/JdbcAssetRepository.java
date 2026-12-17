@@ -412,6 +412,50 @@ public class JdbcAssetRepository implements AssetRepositoryPort {
     }
 
     @Override
+    public List<LinkedDebtRow> activeLinkedDebts(long accountId, long assetId) {
+        return jdbc.query("SELECT d.id, d.name, d.state, d.total_amount, d.remaining_amount "
+                        + "FROM asset_debt_links l JOIN debts d ON d.account_id = l.account_id AND d.id = l.debt_id "
+                        + "WHERE l.account_id = ? AND l.asset_id = ? AND l.status = 'ACTIVE' AND d.state <> 'CANCELLED' ORDER BY d.id",
+                (rs, n) -> new LinkedDebtRow(rs.getLong("id"), rs.getString("name"), rs.getString("state"), rs.getBigDecimal("total_amount"), rs.getBigDecimal("remaining_amount")),
+                accountId, assetId);
+    }
+
+    @Override
+    public List<DebtPaymentRef> activeDebtPayments(long accountId, Collection<Long> debtIds) {
+        if (debtIds.isEmpty()) return List.of();
+        String placeholders = String.join(",", debtIds.stream().map(x -> "?").toList());
+        List<Object> args = new ArrayList<>();
+        args.add(accountId);
+        args.addAll(debtIds);
+        return jdbc.query("SELECT id, debt_id, payment_date, status, amount, capital_amount, interest_amount FROM debt_payments "
+                        + "WHERE account_id = ? AND status = 'ACTIVE' AND debt_id IN (" + placeholders + ") ORDER BY payment_date, id",
+                (rs, n) -> new DebtPaymentRef(rs.getLong("id"), rs.getLong("debt_id"), rs.getObject("payment_date", LocalDate.class), rs.getString("status"),
+                        rs.getBigDecimal("amount"), rs.getBigDecimal("capital_amount"), rs.getBigDecimal("interest_amount")), args.toArray());
+    }
+
+    @Override
+    public List<PaymentExpenseRef> paymentExpenses(long accountId, Collection<Long> paymentIds) {
+        if (paymentIds.isEmpty()) return List.of();
+        String placeholders = String.join(",", paymentIds.stream().map(x -> "?").toList());
+        List<Object> args = new ArrayList<>();
+        args.add(accountId);
+        args.addAll(paymentIds);
+        return jdbc.query("SELECT id, description, source_debt_payment_id, reconciled_debt_payment_id, source_type "
+                        + "FROM expenses WHERE account_id = ? AND status = 'ACTIVE' AND (source_debt_payment_id IN (" + placeholders + ") OR reconciled_debt_payment_id IN (" + placeholders + ")) ORDER BY id",
+                (rs, n) -> {
+                    Long source = rs.getObject("source_debt_payment_id", Long.class);
+                    Long reconciled = rs.getObject("reconciled_debt_payment_id", Long.class);
+                    return new PaymentExpenseRef(reconciled != null ? reconciled : source, rs.getLong("id"), rs.getString("description"), source != null, reconciled != null);
+                }, concat(args, paymentIds));
+    }
+
+    private static Object[] concat(List<Object> first, Collection<Long> second) {
+        List<Object> all = new ArrayList<>(first);
+        all.addAll(second);
+        return all.toArray();
+    }
+
+    @Override
     public Map<Long, BigDecimal> debtPrincipalAt(long accountId, LocalDate asOf) {
         Map<Long, BigDecimal> out = new LinkedHashMap<>();
         jdbc.query("SELECT d.id, d.remaining_amount - COALESCE((SELECT SUM(c.delta) FROM v_debt_principal_changes c WHERE c.account_id = d.account_id AND c.debt_id = d.id AND c.change_date > ?), 0) AS principal "
