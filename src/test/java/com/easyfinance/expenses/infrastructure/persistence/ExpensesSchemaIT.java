@@ -178,6 +178,51 @@ class ExpensesSchemaIT {
     }
 
     @Test
+    void debtPaymentSearchIncludesAssociatedDescriptionsAndDebtNameBeforeDeduplicationAndPagination() {
+        var fixture = createFixture();
+        Long debtId = jdbcTemplate.queryForObject(
+                """
+                INSERT INTO debts (account_id, participant_id, source_type, name, total_amount, scheduled_total_amount,
+                                   remaining_amount, start_date, state)
+                VALUES (?, ?, 'MANUAL', 'Hipotecario Casa 82', 3000000, 3000000, 3000000, '2026-01-01', 'ACTIVE')
+                RETURNING id
+                """,
+                Long.class, fixture.accountId(), fixture.participantId());
+
+        for (int month = 1; month <= 3; month++) {
+            Long paymentId = jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO debt_payments (account_id, debt_id, participant_id, payment_type, amount, capital_amount,
+                                               interest_amount, payment_date, status)
+                    VALUES (?, ?, ?, 'INSTALLMENT', 100000, 100000, 0, ?, 'ACTIVE')
+                    RETURNING id
+                    """,
+                    Long.class, fixture.accountId(), debtId, fixture.participantId(), LocalDate.of(2026, month, 15));
+            insertDebtExpense(fixture, debtId, paymentId, "DEBT_PAYMENT cuota técnica", true);
+            if (month < 3) {
+                insertDebtExpense(fixture, debtId, paymentId, "Cuota " + month, false);
+            }
+        }
+
+        var firstPage = expenseRepository.findAll(new ListExpensesQuery(
+                fixture.accountId(), null, null, null, null, null, null, null, null,
+                "hipo", null, PageQuery.of(0, 2), "expenseDate,asc"));
+        var secondPage = expenseRepository.findAll(new ListExpensesQuery(
+                fixture.accountId(), null, null, null, null, null, null, null, null,
+                "hipo", null, PageQuery.of(1, 2), "expenseDate,asc"));
+
+        assertThat(firstPage.totalElements()).isEqualTo(3);
+        assertThat(firstPage.content()).hasSize(2);
+        assertThat(secondPage.content()).hasSize(1);
+        var allVisible = java.util.stream.Stream.concat(firstPage.content().stream(), secondPage.content().stream()).toList();
+        var visiblePaymentIds = allVisible.stream()
+                .map(expense -> expense.sourceDebtPaymentId() != null ? expense.sourceDebtPaymentId()
+                        : expense.reconciliation() == null ? null : expense.reconciliation().debtPaymentId())
+                .toList();
+        assertThat(visiblePaymentIds).hasSize(3).doesNotHaveDuplicates().doesNotContainNull();
+    }
+
+    @Test
     void listExpensesBlankSearchIsIgnoredAndSearchCombinesWithPaymentState() {
         var fixture = createFixture();
         insertExpense(fixture.accountId(), fixture.categoryId(), fixture.paymentMethodId(), fixture.participantId(), "Mercado Pagado", "PAID", "ACTIVE");
@@ -437,6 +482,28 @@ class ExpensesSchemaIT {
             String status
     ) {
         insertExpense(accountId, categoryId, paymentMethodId, participantId, description, paymentState, status, "SIMPLE");
+    }
+
+    private void insertDebtExpense(Fixture fixture, Long debtId, Long paymentId, String description, boolean technical) {
+        Long reconciledBy = technical ? null : jdbcTemplate.queryForObject(
+                "SELECT user_id FROM participants WHERE id = ?",
+                Long.class,
+                fixture.participantId());
+        jdbcTemplate.update(
+                """
+                INSERT INTO expenses (account_id, category_id, payment_method_id, participant_id, description, amount,
+                                      currency, expense_date, payment_state, status, expense_type, source_type,
+                                      source_debt_payment_id, source_debt_id, reconciled_debt_payment_id,
+                                      reconciliation_difference_treatment, reconciled_at, reconciled_by)
+                VALUES (?, ?, ?, ?, ?, 100000, 'COP', '2026-01-15', 'PAID', 'ACTIVE', 'SIMPLE', ?, ?, ?, ?, ?, ?, ?)
+                """,
+                fixture.accountId(), fixture.categoryId(), fixture.paymentMethodId(), fixture.participantId(),
+                description, technical ? "DEBT_PAYMENT" : "MANUAL", technical ? paymentId : null,
+                technical ? debtId : null,
+                technical ? null : paymentId,
+                technical ? null : "PAYMENT_ONLY",
+                technical ? null : java.sql.Timestamp.valueOf(java.time.LocalDateTime.now()),
+                reconciledBy);
     }
 
     private void insertExpense(
