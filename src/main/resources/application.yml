@@ -82,6 +82,10 @@ easy-finance:
       expiration: ${REFRESH_TOKEN_EXPIRATION:P30D}
       cookie-secure: ${REFRESH_TOKEN_COOKIE_SECURE:true}
   imports:
+    batch-ttl: ${IMPORT_BATCH_TTL:PT24H}
+    expired-retention: ${IMPORT_EXPIRED_RETENTION:P7D}
+    cleanup-interval-ms: ${IMPORT_CLEANUP_INTERVAL_MS:3600000}
+    max-uncompressed-bytes: ${IMPORT_MAX_UNCOMPRESSED_BYTES:20971520}
     expenses:
       max-file-size-bytes: ${EXPENSE_IMPORT_MAX_FILE_SIZE_BYTES:5242880}
       max-rows: ${EXPENSE_IMPORT_MAX_ROWS:1500}

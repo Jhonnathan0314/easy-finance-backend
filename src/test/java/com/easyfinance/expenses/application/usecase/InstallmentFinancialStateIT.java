@@ -8,8 +8,9 @@ import com.easyfinance.expenses.domain.model.ExpenseStatus;
 import com.easyfinance.expenses.domain.model.ExpenseType;
 import com.easyfinance.expenses.domain.model.InstallmentFinancialState;
 import com.easyfinance.imports.application.ExportService;
-import com.easyfinance.imports.application.command.PreviewExpenseImportCommand;
-import com.easyfinance.imports.infrastructure.excel.ApachePoiExpenseImportParser;
+import com.easyfinance.imports.application.port.in.ImportBatchPort;
+import com.easyfinance.imports.application.response.ImportBatchView;
+import com.easyfinance.imports.domain.model.ImportType;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.application.PageQuery;
@@ -67,6 +68,8 @@ class InstallmentFinancialStateIT {
     private TestCurrentUserProvider currentUser;
     @Autowired
     private ExportService exportService;
+    @Autowired
+    private ImportBatchPort importBatchPort;
 
     private record Payment(String capital, String interest, String status) {
     }
@@ -290,10 +293,10 @@ class InstallmentFinancialStateIT {
             assertThat(installments).isEqualTo(expected.size());
         }
         // Reimport preview: same rows, EstadoPago untouched, extra column ignored (no state is read from it).
-        var rows = new ApachePoiExpenseImportParser(1500).parse(new PreviewExpenseImportCommand(f.accountId(), "x.xlsx", "x", file.content().length, new ByteArrayInputStream(file.content())), f.accountId());
+        var rows = importBatchPort.preview(new ImportBatchPort.PreviewCommand(f.accountId(), ImportType.EXPENSES, "x.xlsx", file.content().length, file.content())).rows();
         assertThat(rows).hasSize(expected.size() + 2);
-        assertThat(rows).allMatch(r -> r.errors().isEmpty() || r.errors().stream().noneMatch(e -> e.column().contains("Estado financiero")));
-        assertThat(rows.stream().filter(r -> r.description().startsWith("Compra")).map(r -> r.paymentState().name()).distinct()).containsExactly("PENDING");
+        assertThat(rows).allMatch(r -> r.errors().stream().noneMatch(e -> e.column() != null && e.column().contains("Estado financiero")));
+        assertThat(rows.stream().filter(r -> r.values().get("Descripción").startsWith("Compra")).map(r -> r.values().get("EstadoPago")).distinct()).containsExactly("PENDING");
         // Export is read-only: derived states are unchanged afterwards.
         for (ExpenseResponse r : all(f, ExpenseStatus.ACTIVE, null)) {
             if (r.expenseType().equals("INSTALLMENT")) {
