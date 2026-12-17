@@ -60,8 +60,11 @@ final class ReportSheets {
             """.formatted(CAT, range("i.income_date")));
 
     /** Regla de la analítica oficial: un gasto técnico (generado por pago de deuda) cuyo pago fue conciliado con un gasto original NO se cuenta (el original lo representa). */
-    static final String EXPENSE_COUNTED = "e.status = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM expenses rx WHERE rx.account_id = e.account_id "
-            + "AND rx.reconciled_debt_payment_id = e.source_debt_payment_id AND rx.status = 'ACTIVE')";
+    static final String EXPENSE_COUNTED = "e.status = 'ACTIVE' AND recx.pid IS NULL";
+
+    /** Pagos de deuda ya conciliados con un gasto original (conjunto pequeño y plan estable: evita un NOT EXISTS correlacionado sobre toda la tabla). */
+    static final String RECONCILED_PAYMENTS_JOIN = "LEFT JOIN (SELECT DISTINCT reconciled_debt_payment_id AS pid FROM expenses WHERE account_id = :accountId "
+            + "AND reconciled_debt_payment_id IS NOT NULL AND status = 'ACTIVE') recx ON recx.pid = e.source_debt_payment_id";
 
     static final SqlSheet GASTOS = new SqlSheet("Gastos", List.of(
             Col.date("Fecha del gasto"), Col.text("Descripción", 38), Col.text("Categoría", 26), Col.text("Participante", 22), Col.text("Medio de pago", 22),
@@ -80,6 +83,7 @@ final class ReportSheets {
                    CASE WHEN e.status = 'ACTIVE' THEN COALESCE(ev.cons, 0) - COALESCE(cap.amt, 0) END,
                    CASE WHEN e.status = 'ACTIVE' THEN cap.amt END
             FROM expenses e
+            %s
             LEFT JOIN categories c ON c.account_id = e.account_id AND c.id = e.category_id
             LEFT JOIN categories pc ON pc.account_id = c.account_id AND pc.id = c.parent_category_id
             LEFT JOIN participants p ON p.id = e.participant_id
@@ -93,7 +97,7 @@ final class ReportSheets {
                        WHERE x.account_id = :accountId AND x.status = 'ACTIVE' AND x.treatment IN ('ACQUISITION', 'IMPROVEMENT') GROUP BY x.expense_id) cap ON cap.expense_id = e.id
             WHERE e.account_id = :accountId AND %s
             ORDER BY e.expense_date, e.id
-            """.formatted(CAT, EXPENSE_COUNTED, EXPENSE_COUNTED, range("e.expense_date")));
+            """.formatted(CAT, EXPENSE_COUNTED, EXPENSE_COUNTED, RECONCILED_PAYMENTS_JOIN, range("e.expense_date")));
 
     static final SqlSheet DEUDAS = new SqlSheet("Deudas", List.of(
             Col.text("Deuda", 30), Col.text("Participante", 22), Col.en("Origen", 18), Col.en("Estado", 12), Col.en("Modalidad", 14), Col.date("Fecha de origen"), Col.date("Fecha de inicio"),

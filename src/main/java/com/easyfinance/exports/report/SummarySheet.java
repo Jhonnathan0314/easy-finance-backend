@@ -100,7 +100,9 @@ final class SummarySheet {
         note("4) Compromisos futuros (vencimientos de tarjetas, recurrencias, cuotas presupuestadas, fines de deuda, metas de fondos, compromisos de proyectos): desde la fecha de corte hacia adelante.");
 
         section("Movimientos del período (sin doble conteo)");
-        line("Ingresos registrados (activos)", t.incomesRegistered(), "CONFIRMED", "Incluye préstamos recibidos, recuperaciones de capital y ventas de activos registrados como ingreso; la hoja Ingresos los separa. Cancelados no suman (" + t.incomesCancelled() + ").");
+        line("Ingresos registrados (activos)", t.incomesRegistered(), "CONFIRMED", "Por fecha de recepción. Incluye préstamos recibidos, recuperaciones de capital y ventas de activos registrados como ingreso; la hoja Ingresos los separa. Cancelados no suman (" + t.incomesCancelled() + ").");
+        line("Ingresos asignados al período (analítica mensual)", t.incomesAssigned(), "CONFIRMED",
+                "Un ingreso con período asignado manualmente cuenta en el mes asignado y no en el de recepción; sin asignación cuenta por su fecha. Es la cifra del tablero mensual.");
         if (t.flows() != null) {
             var f = t.flows().total();
             line("Ingresos operativos (oficial, flujos financieros)", f.income().operating(), "CONFIRMED", "No incluye préstamos recibidos, recuperación de capital prestado ni venta de activos.");

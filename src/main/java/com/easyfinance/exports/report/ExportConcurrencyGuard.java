@@ -41,7 +41,7 @@ public class ExportConcurrencyGuard {
         };
     }
 
-    int availableGlobal() {
+    public int availableGlobal() {
         return global.availablePermits();
     }
 }

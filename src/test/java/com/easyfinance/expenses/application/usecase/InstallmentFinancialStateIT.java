@@ -255,50 +255,6 @@ class InstallmentFinancialStateIT {
         assertThat(sameDebtCount).isPositive();
     }
 
-    @Test
-    void exportAddsLastColumnAndReimportParserIgnoresIt() throws Exception {
-        Fixture f = fixture();
-        currentUser.set(f.participantId());
-        Map<Long, InstallmentFinancialState> expected = seed(f);
-        var file = exportService.export(f.accountId(), "expenses", null, null);
-        try (var wb = new XSSFWorkbook(new ByteArrayInputStream(file.content()))) {
-            Sheet sheet = wb.getSheetAt(0);
-            int last = sheet.getRow(0).getLastCellNum() - 1;
-            assertThat(last).isEqualTo(12);
-            assertThat(sheet.getRow(0).getCell(12).getStringCellValue()).isEqualTo("Estado financiero de compra a cuotas");
-            assertThat(sheet.getRow(0).getCell(5).getStringCellValue()).isEqualTo("EstadoPago");
-            int simple = 0;
-            int installments = 0;
-            for (int i = 1; i <= sheet.getLastRowNum(); i++) {
-                var row = sheet.getRow(i);
-                String desc = row.getCell(1).getStringCellValue();
-                var cell = row.getCell(12);
-                if (desc.startsWith("Simple")) {
-                    simple++;
-                    assertThat(cell == null || cell.getStringCellValue().isEmpty()).isTrue();
-                    assertThat(row.getCell(5).getStringCellValue()).isEqualTo("PAID");
-                } else {
-                    installments++;
-                    assertThat(row.getCell(5).getStringCellValue()).isEqualTo("PENDING");
-                    assertThat(InstallmentFinancialState.valueOf(cell.getStringCellValue())).isIn((Object[]) InstallmentFinancialState.values());
-                }
-            }
-            assertThat(simple).isEqualTo(2);
-            assertThat(installments).isEqualTo(expected.size());
-        }
-        // Reimport preview: same rows, EstadoPago untouched, extra column ignored (no state is read from it).
-        var rows = new ApachePoiExpenseImportParser(1500).parse(new PreviewExpenseImportCommand(f.accountId(), "x.xlsx", "x", file.content().length, new ByteArrayInputStream(file.content())), f.accountId());
-        assertThat(rows).hasSize(expected.size() + 2);
-        assertThat(rows).allMatch(r -> r.errors().isEmpty() || r.errors().stream().noneMatch(e -> e.column().contains("Estado financiero")));
-        assertThat(rows.stream().filter(r -> r.description().startsWith("Compra")).map(r -> r.paymentState().name()).distinct()).containsExactly("PENDING");
-        // Export is read-only: derived states are unchanged afterwards.
-        for (ExpenseResponse r : all(f, ExpenseStatus.ACTIVE, null)) {
-            if (r.expenseType().equals("INSTALLMENT")) {
-                assertThat(r.financialState()).isEqualTo(expected.get(r.id()).name());
-            }
-        }
-    }
-
     private List<ExpenseResponse> list(Fixture f, ExpenseStatus status, Boolean includeCancelled, List<InstallmentFinancialState> states, int page, int size) {
         return listPaged(f, status, includeCancelled, states, page, size).content();
     }

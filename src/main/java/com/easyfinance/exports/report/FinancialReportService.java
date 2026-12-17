@@ -494,7 +494,7 @@ public class FinancialReportService {
     // ------------------------------------------------------------------ totales del Resumen
 
     /** Totales del período, calculados con las mismas reglas que las hojas, más los oficiales de flujos. */
-    record Totals(BigDecimal incomesRegistered, long incomesCount, long incomesCancelled, BigDecimal expensesCounted, long expensesCountedN, BigDecimal expensesExcluded,
+    record Totals(BigDecimal incomesRegistered, BigDecimal incomesAssigned, long incomesCount, long incomesCancelled, BigDecimal expensesCounted, long expensesCountedN, BigDecimal expensesExcluded,
                   long expensesExcludedN, long expensesCancelled, BigDecimal debtCapital, BigDecimal debtInterest, BigDecimal collectionCapital, BigDecimal collectionInterest,
                   BigDecimal transfers, BigDecimal cardSettlements, BigDecimal fundNet, FinancialFlowsView flows, String flowsNote) {
     }
@@ -502,9 +502,13 @@ public class FinancialReportService {
     Totals totals(ReportContext ctx, MapSqlParameterSource p, List<String> notes) {
         var inc = named.queryForMap("SELECT COALESCE(SUM(amount) FILTER (WHERE status = 'ACTIVE'), 0) AS s, COUNT(*) FILTER (WHERE status = 'ACTIVE') AS n, COUNT(*) FILTER (WHERE status = 'CANCELLED') AS c "
                 + "FROM incomes i WHERE i.account_id = :accountId AND " + ReportSheets.range("i.income_date"), p);
+        BigDecimal assigned = named.queryForObject("SELECT COALESCE(SUM(i.amount), 0) FROM incomes i WHERE i.account_id = :accountId AND i.status = 'ACTIVE' AND ("
+                + "(i.assigned_period_year IS NOT NULL AND make_date(i.assigned_period_year, i.assigned_period_month, 1) BETWEEN date_trunc('month', COALESCE(CAST(:from AS date), DATE '1900-01-01'))::date "
+                + "AND date_trunc('month', COALESCE(CAST(:to AS date), DATE '2999-12-31'))::date) OR (i.assigned_period_year IS NULL AND "
+                + "i.income_date BETWEEN COALESCE(CAST(:from AS date), DATE '1900-01-01') AND COALESCE(CAST(:to AS date), DATE '2999-12-31')))", p, BigDecimal.class);
         var exp = named.queryForMap("SELECT COALESCE(SUM(e.amount) FILTER (WHERE " + ReportSheets.EXPENSE_COUNTED + "), 0) AS s, COUNT(*) FILTER (WHERE " + ReportSheets.EXPENSE_COUNTED + ") AS n, "
                 + "COALESCE(SUM(e.amount) FILTER (WHERE e.status = 'ACTIVE' AND NOT (" + ReportSheets.EXPENSE_COUNTED + ")), 0) AS xs, COUNT(*) FILTER (WHERE e.status = 'ACTIVE' AND NOT (" + ReportSheets.EXPENSE_COUNTED + ")) AS xn, "
-                + "COUNT(*) FILTER (WHERE e.status = 'CANCELLED') AS c FROM expenses e WHERE e.account_id = :accountId AND " + ReportSheets.range("e.expense_date"), p);
+                + "COUNT(*) FILTER (WHERE e.status = 'CANCELLED') AS c FROM expenses e " + ReportSheets.RECONCILED_PAYMENTS_JOIN + " WHERE e.account_id = :accountId AND " + ReportSheets.range("e.expense_date"), p);
         var pay = named.queryForMap("SELECT COALESCE(SUM(dp.capital_amount), 0) AS cap, COALESCE(SUM(dp.interest_amount), 0) AS inte FROM debt_payments dp JOIN debts d ON d.account_id = dp.account_id AND d.id = dp.debt_id "
                 + "WHERE dp.account_id = :accountId AND dp.status = 'ACTIVE' AND d.state <> 'CANCELLED' AND " + ReportSheets.range("dp.payment_date"), p);
         var col = named.queryForMap("SELECT COALESCE(SUM(m.capital_amount), 0) AS cap, COALESCE(SUM(m.interest_amount), 0) AS inte FROM receivable_movements m WHERE m.account_id = :accountId "
@@ -535,7 +539,7 @@ public class FinancialReportService {
                 notes.add(flowsNote);
             }
         }
-        return new Totals((BigDecimal) inc.get("s"), ((Number) inc.get("n")).longValue(), ((Number) inc.get("c")).longValue(), (BigDecimal) exp.get("s"), ((Number) exp.get("n")).longValue(),
+        return new Totals((BigDecimal) inc.get("s"), assigned, ((Number) inc.get("n")).longValue(), ((Number) inc.get("c")).longValue(), (BigDecimal) exp.get("s"), ((Number) exp.get("n")).longValue(),
                 (BigDecimal) exp.get("xs"), ((Number) exp.get("xn")).longValue(), ((Number) exp.get("c")).longValue(), (BigDecimal) pay.get("cap"), (BigDecimal) pay.get("inte"),
                 (BigDecimal) col.get("cap"), (BigDecimal) col.get("inte"), transfers, settlements, fundNet, view, flowsNote);
     }

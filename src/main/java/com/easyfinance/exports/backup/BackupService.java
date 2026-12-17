@@ -59,6 +59,7 @@ public class BackupService {
     static final String SENSITIVITY_WARNING = "Este respaldo contiene TODA la base de datos, incluidos hashes de contraseñas, tokens de sesión y datos financieros "
             + "personales de todas las cuentas. Trátelo como un secreto.";
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
     public record Status(boolean enabled, boolean authorized, String reason) {
     }
 
