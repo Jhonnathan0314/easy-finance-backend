@@ -57,6 +57,10 @@ public class LiquidityContext {
         accountLock.lockShared(accountId);
     }
 
+    public void lockAccountExclusive(Long accountId) {
+        accountLock.lockWrite(accountId);
+    }
+
     public LocalDate today() {
         return clock.today();
     }

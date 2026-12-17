@@ -5,6 +5,7 @@ import com.easyfinance.assets.application.response.AssetViews.AssetView;
 import com.easyfinance.assets.application.response.AssetViews.CapitalizationCandidateView;
 import com.easyfinance.assets.application.response.AssetViews.DebtLinkResult;
 import com.easyfinance.assets.application.response.AssetViews.DebtLinkView;
+import com.easyfinance.assets.application.response.AssetViews.DebtAllocationOption;
 import com.easyfinance.assets.application.response.AssetViews.AssetFinancingView;
 import com.easyfinance.assets.application.response.AssetViews.OwnershipResult;
 import com.easyfinance.assets.application.response.AssetViews.OwnershipView;
@@ -181,7 +182,7 @@ public class AssetsController {
     @PostMapping("/{assetId}/debt-links")
     @Operation(summary = "Vincular una deuda al activo (INFORMATIVO: no suma ni resta importes; una deuda tiene a lo sumo un vinculo ACTIVE: 422 ASSET_DEBT_ALREADY_LINKED)")
     public ResponseEntity<DebtLinkResult> createDebtLink(@PathVariable Long accountId, @PathVariable Long assetId, @RequestBody DebtLinkRequest r) {
-        DebtLinkResult result = records.createDebtLink(accountId, assetId, r.debtId(), r.idempotencyKey());
+        DebtLinkResult result = records.createDebtLink(accountId, assetId, r.debtId(), r.allocationPercent(), r.idempotencyKey());
         return created(result, result.replayed());
     }
 
@@ -191,9 +192,22 @@ public class AssetsController {
         return records.debtLinks(accountId, assetId, status);
     }
 
+    @GetMapping("/debt-allocation-options")
+    @Operation(summary = "Listar deudas no anuladas con porcentaje de asignación disponible")
+    public List<DebtAllocationOption> debtAllocationOptions(@PathVariable Long accountId, @RequestParam(required = false) Long excludingAssetId) {
+        return records.debtAllocationOptions(accountId, excludingAssetId);
+    }
+
     @PostMapping("/{assetId}/debt-links/{linkId}/cancel")
     @Operation(summary = "Anular un vinculo activo-deuda con motivo")
     public DebtLinkResult cancelDebtLink(@PathVariable Long accountId, @PathVariable Long assetId, @PathVariable Long linkId, @RequestBody AssetReasonRequest r) {
         return records.cancelDebtLink(accountId, assetId, linkId, r.reason());
+    }
+
+    @PostMapping("/{assetId}/debt-links/{linkId}/replace")
+    @Operation(summary = "Reemplazar la asignación de un vínculo de deuda sin modificar pagos ni movimientos")
+    public ResponseEntity<DebtLinkResult> replaceDebtLink(@PathVariable Long accountId, @PathVariable Long assetId, @PathVariable Long linkId, @RequestBody DebtLinkRequest r) {
+        DebtLinkResult result = records.replaceDebtLink(accountId, assetId, linkId, r.debtId(), r.allocationPercent(), r.reason(), r.idempotencyKey());
+        return created(result, result.replayed());
     }
 }
