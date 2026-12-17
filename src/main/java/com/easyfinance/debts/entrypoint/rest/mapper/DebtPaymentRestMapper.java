@@ -71,7 +71,8 @@ public final class DebtPaymentRestMapper {
                 response.cashflowTreatment(),
                 response.reconciledExpenseId(),
                 response.paymentKind(),
-                response.paymentMethodId()
+                response.paymentMethodId(),
+                response.expenseDescription()
         );
     }
 
@@ -84,7 +85,10 @@ public final class DebtPaymentRestMapper {
                 toNonNegativeCapitalCop(request.capitalAmount()),
                 toNonNegativeInterestCop(request.resolvedInterestAmount()),
                 request.paymentDate(),
-                request.notes()
+                request.notes(),
+                request.paymentMethodId(),
+                request.expenseDescription(),
+                request.paymentMethodAction()
         );
     }
 

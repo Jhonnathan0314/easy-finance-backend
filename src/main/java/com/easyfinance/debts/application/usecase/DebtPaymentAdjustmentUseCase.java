@@ -7,6 +7,7 @@ import com.easyfinance.debts.application.command.UpdateDebtPaymentCommand;
 import com.easyfinance.debts.application.port.in.CancelDebtPaymentPort;
 import com.easyfinance.debts.application.port.in.UpdateDebtPaymentPort;
 import com.easyfinance.debts.application.port.out.DebtPaymentRepositoryPort;
+import com.easyfinance.debts.application.port.out.DebtCashSupportPort;
 import com.easyfinance.debts.application.port.out.DebtRepositoryPort;
 import com.easyfinance.debts.application.response.DebtPaymentResponse;
 import com.easyfinance.debts.application.response.DebtResponse;
@@ -17,6 +18,8 @@ import com.easyfinance.debts.domain.model.DebtPaymentStatus;
 import com.easyfinance.debts.domain.model.DebtState;
 import com.easyfinance.expenses.application.port.in.DebtPaymentExpenseSyncPort;
 import com.easyfinance.expenses.application.port.in.ExpenseReconciliationPort;
+import com.easyfinance.expenses.application.port.in.DebtPaymentExpenseQueryPort;
+import com.easyfinance.expenses.application.response.ExpenseResponse;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
 import com.easyfinance.shared.domain.BusinessRuleViolationException;
@@ -50,6 +53,7 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     private final BudgetDebtImpactPort budgetDebtImpactPort;
     private final DebtPaymentExpenseSyncPort debtPaymentExpenseSyncPort;
     private final ExpenseReconciliationPort expenseReconciliationPort;
+    private final DebtPaymentExpenseQueryPort debtPaymentExpenseQueryPort;
     private final DebtResponseAssembler debtResponseAssembler;
     private final InterestOnlyConsistencyGuard consistencyGuard;
     @Autowired(required = false)
@@ -59,6 +63,8 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     /** EF-09: MEMBERs cannot modify or cancel payments that move a financial account they do not own (same rule as EF-08 incomes). */
     @Autowired(required = false)
     private com.easyfinance.shared.application.FinancialAccountOwnershipPort ownership;
+    @Autowired(required = false)
+    private DebtCashSupportPort cashSupport;
 
     public DebtPaymentAdjustmentUseCase(
             CurrentUserProvider currentUserProvider,
@@ -70,7 +76,7 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
             ExpenseReconciliationPort expenseReconciliationPort
     ) {
         this(currentUserProvider, accountAuthorizationService, debtRepository, paymentRepository, budgetDebtImpactPort,
-                debtPaymentExpenseSyncPort, expenseReconciliationPort, new DebtResponseAssembler(null), new InterestOnlyConsistencyGuard(null));
+                debtPaymentExpenseSyncPort, expenseReconciliationPort, new DebtResponseAssembler(null), new InterestOnlyConsistencyGuard(null), null);
     }
 
     @Autowired
@@ -83,11 +89,13 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
             DebtPaymentExpenseSyncPort debtPaymentExpenseSyncPort,
             ExpenseReconciliationPort expenseReconciliationPort,
             DebtResponseAssembler debtResponseAssembler,
-            InterestOnlyConsistencyGuard consistencyGuard
+            InterestOnlyConsistencyGuard consistencyGuard,
+            DebtPaymentExpenseQueryPort debtPaymentExpenseQueryPort
     ) {
         this.consistencyGuard = consistencyGuard;
         this.debtResponseAssembler = debtResponseAssembler;
         this.expenseReconciliationPort = expenseReconciliationPort;
+        this.debtPaymentExpenseQueryPort = debtPaymentExpenseQueryPort;
         this.currentUserProvider = currentUserProvider;
         this.accountAuthorizationService = accountAuthorizationService;
         this.debtRepository = debtRepository;
@@ -112,8 +120,26 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
         DebtPayment payment = requireAdjustablePayment(command.accountId(), command.debtId(), command.paymentId());
         requireOwnFinancialAccount(access, payment, payment.paymentDate());
         requireOwnFinancialAccount(access, payment, command.paymentDate());
-        if (expenseReconciliationPort.findByPayment(command.accountId(), command.paymentId()).isPresent()) {
-            return updateReconciledPaymentNotes(debt, payment, command, claim);
+        String paymentMethodAction = command.resolvedPaymentMethodAction();
+        if (!java.util.Set.of("KEEP", "CHANGE", "REMOVE").contains(paymentMethodAction)) {
+            throw new BusinessRuleViolationException("DEBT_PAYMENT_METHOD_ACTION_INVALID", "La acción del medio de pago debe ser conservar, cambiar o retirar.");
+        }
+        var reconciledExpense = expenseReconciliationPort.findByPayment(command.accountId(), command.paymentId());
+        var generatedExpense = debtPaymentExpenseQueryPort == null ? java.util.Optional.<ExpenseResponse>empty()
+                : debtPaymentExpenseQueryPort.findActiveExpenseForDebtPayment(command.accountId(), command.paymentId());
+        if ("REMOVE".equals(paymentMethodAction) && (reconciledExpense.isPresent() || generatedExpense.isPresent())) {
+            throw new BusinessRuleViolationException("DEBT_PAYMENT_METHOD_REMOVE_NOT_ALLOWED", "No se puede retirar el medio de pago mientras el pago tenga un gasto asociado.");
+        }
+        Long effectivePaymentMethodId = "CHANGE".equals(paymentMethodAction) ? command.paymentMethodId()
+                : "KEEP".equals(paymentMethodAction) ? payment.paymentMethodId() : null;
+        if ("CHANGE".equals(paymentMethodAction)) {
+            var facts = cashSupport == null ? null : cashSupport.lockPaymentMethod(command.accountId(), effectivePaymentMethodId).orElse(null);
+            if (facts == null || !"ACTIVE".equals(facts.status())) {
+                throw new BusinessRuleViolationException("DEBT_PAYMENT_METHOD_INVALID", "El medio de pago debe pertenecer a la cuenta y estar activo.");
+            }
+            if (ownership != null && access.membership().role() != com.easyfinance.accounts.domain.model.AccountParticipantRole.ACCOUNT_ADMIN) {
+                ownership.requireOwnedByMember(command.accountId(), effectivePaymentMethodId, command.paymentDate(), access.membership().participantId(), DebtCapitalMovementUseCase.FORBIDDEN_CODE);
+            }
         }
         requireRevertible(debt);
 
@@ -123,16 +149,20 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
                 command.capitalAmount(),
                 command.interestAmount(),
                 command.paymentDate(),
-                command.notes()
+                command.notes(),
+                effectivePaymentMethodId
         );
         Debt updatedDebt = reverted.applyPayment(updatedPayment.capitalAmount());
         DebtPayment savedPayment = paymentRepository.save(updatedPayment);
         Debt savedDebt = debtRepository.save(updatedDebt);
-        debtPaymentExpenseSyncPort.updateExpenseForDebtPayment(
+        debtPaymentExpenseSyncPort.synchronizeExpenseForDebtPayment(
                 savedPayment.accountId(),
                 savedPayment.id(),
+                payment.amount(),
                 savedPayment.amount(),
-                savedPayment.paymentDate()
+                savedPayment.paymentDate(),
+                "REMOVE".equals(paymentMethodAction) ? null : effectivePaymentMethodId,
+                command.expenseDescription()
         );
         if (savedDebt.originExpenseId() != null || savedDebt.includeInBudget()) {
             budgetDebtImpactPort.applyDebtPaymentToImpacts(new ApplyDebtPaymentImpactCommand(
@@ -297,6 +327,18 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
     }
 
     private DebtPaymentResponse toPaymentResponse(DebtPayment payment) {
+        Long effectivePaymentMethodId = payment.paymentMethodId();
+        ExpenseResponse associatedExpense = null;
+        if (effectivePaymentMethodId == null && payment.id() != null) {
+            associatedExpense = expenseReconciliationPort.findByPayment(payment.accountId(), payment.id())
+                    .or(() -> debtPaymentExpenseQueryPort == null ? java.util.Optional.empty() : debtPaymentExpenseQueryPort.findActiveExpenseForDebtPayment(payment.accountId(), payment.id()))
+                    .orElse(null);
+            if (associatedExpense != null) effectivePaymentMethodId = associatedExpense.paymentMethodId();
+        } else if (payment.id() != null) {
+            associatedExpense = expenseReconciliationPort.findByPayment(payment.accountId(), payment.id())
+                    .or(() -> debtPaymentExpenseQueryPort == null ? java.util.Optional.empty() : debtPaymentExpenseQueryPort.findActiveExpenseForDebtPayment(payment.accountId(), payment.id()))
+                    .orElse(null);
+        }
         return new DebtPaymentResponse(
                 payment.id(),
                 payment.accountId(),
@@ -316,7 +358,8 @@ public class DebtPaymentAdjustmentUseCase implements UpdateDebtPaymentPort, Canc
                 payment.cashflowTreatment().name(),
                 payment.id() == null ? null : expenseReconciliationPort.findByPayment(payment.accountId(), payment.id()).map(com.easyfinance.expenses.application.response.ExpenseResponse::id).orElse(null),
                 null,
-                payment.paymentMethodId()
+                effectivePaymentMethodId,
+                associatedExpense == null ? null : associatedExpense.description()
         );
     }
 

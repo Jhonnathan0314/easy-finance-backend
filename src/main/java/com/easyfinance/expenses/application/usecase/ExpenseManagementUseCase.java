@@ -11,6 +11,7 @@ import com.easyfinance.catalogs.domain.model.CatalogStatus;
 import com.easyfinance.catalogs.domain.model.CategoryType;
 import com.easyfinance.debts.application.command.CreateInstallmentExpenseDebtCommand;
 import com.easyfinance.debts.application.port.in.CreateInstallmentExpenseDebtPort;
+import com.easyfinance.debts.application.port.out.DebtPaymentRepositoryPort;
 import com.easyfinance.expenses.application.command.CreateDebtPaymentExpenseCommand;
 import com.easyfinance.expenses.application.command.CreateExpenseCommand;
 import com.easyfinance.expenses.application.command.CreateImportedExpenseCommand;
@@ -89,6 +90,12 @@ public class ExpenseManagementUseCase implements
     private AuditEventPort audit;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private IdempotencyService idempotency;
+    private DebtPaymentRepositoryPort debtPaymentRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDebtPaymentRepository(DebtPaymentRepositoryPort debtPaymentRepository) {
+        this.debtPaymentRepository = debtPaymentRepository;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setProjectGuard(com.easyfinance.shared.application.ProjectReferenceGuardPort projectGuard) {
@@ -524,6 +531,12 @@ public class ExpenseManagementUseCase implements
     }
 
     private ExpenseResponse toResponse(Expense expense) {
+        Long responseDebtId = expense.sourceDebtId();
+        if (responseDebtId == null && expense.reconciliation() != null && debtPaymentRepository != null) {
+            responseDebtId = debtPaymentRepository.findByAccountIdAndId(expense.accountId(), expense.reconciliation().debtPaymentId())
+                    .map(payment -> payment.debtId())
+                    .orElse(null);
+        }
         return new ExpenseResponse(
                 expense.id(),
                 expense.accountId(),
@@ -539,7 +552,7 @@ public class ExpenseManagementUseCase implements
                 expense.expenseType().name(),
                 expense.sourceType().name(),
                 expense.sourceDebtPaymentId(),
-                expense.sourceDebtId(),
+                responseDebtId,
                 expense.createdAt(),
                 expense.updatedAt(),
                 expense.reconciliation() == null ? null : expense.reconciliation().debtPaymentId(),

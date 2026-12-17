@@ -280,6 +280,18 @@ public final class Expense {
         return new Expense(id, accountId, categoryId, paymentMethodId, participantId, description, amount, expenseDate, paymentState, status, expenseType, sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, reconciliation);
     }
 
+    /**
+     * Synchronizes the canonical expense with its debt payment. This is intentionally separate from the normal
+     * expense edit: a reconciled expense cannot be changed independently, but it must follow the atomic payment edit.
+     */
+    public Expense synchronizeDebtPayment(Money amount, LocalDate expenseDate, Long paymentMethodId, String synchronizedDescription) {
+        ensureActive();
+        return new Expense(id, accountId, categoryId,
+                paymentMethodId == null ? this.paymentMethodId : paymentMethodId,
+                participantId, synchronizedDescription == null ? description : synchronizedDescription, amount, expenseDate, paymentState, status, expenseType,
+                sourceType, sourceDebtPaymentId, sourceDebtId, createdAt, updatedAt, reconciliation);
+    }
+
     public Expense cancel() {
         ensureActive();
         ensureNotReconciled("EXPENSE_RECONCILED_CANCEL_NOT_ALLOWED", "Expense is reconciled with a debt payment. Unlink the reconciliation before cancelling it.");

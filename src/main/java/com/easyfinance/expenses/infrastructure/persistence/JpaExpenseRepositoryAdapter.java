@@ -230,6 +230,23 @@ public class JpaExpenseRepositoryAdapter implements ExpenseRepositoryPort {
                 predicate = query.debtPaymentOrigin()
                         ? builder.and(predicate, builder.equal(root.get("sourceType"), ExpenseSourceTypeJpa.DEBT_PAYMENT))
                         : builder.and(predicate, builder.notEqual(root.get("sourceType"), ExpenseSourceTypeJpa.DEBT_PAYMENT));
+            } else {
+                // A reconciled payment has two persisted representations: the original expense and the
+                // technical DEBT_PAYMENT expense. The original is the canonical row for user-facing lists.
+                // Do this in the SQL specification (before pagination/counts), rather than deduplicating in
+                // memory, so totals, filters and exports use the same representation.
+                var reconciledOriginal = criteriaQuery.subquery(Long.class);
+                var original = reconciledOriginal.from(ExpenseJpaEntity.class);
+                reconciledOriginal.select(original.get("id"));
+                reconciledOriginal.where(
+                        builder.equal(original.get("accountId"), root.get("accountId")),
+                        builder.equal(original.get("reconciledDebtPaymentId"), root.get("sourceDebtPaymentId")),
+                        builder.equal(original.get("status"), ExpenseStatusJpa.ACTIVE)
+                );
+                predicate = builder.and(predicate, builder.or(
+                        builder.notEqual(root.get("sourceType"), ExpenseSourceTypeJpa.DEBT_PAYMENT),
+                        builder.not(builder.exists(reconciledOriginal))
+                ));
             }
             return predicate;
         };

@@ -160,7 +160,12 @@ public final class DebtPayment {
     }
 
     public DebtPayment update(DebtPaymentType paymentType, Money capitalAmount, Money interestAmount, LocalDate paymentDate, String notes) {
-        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, cashflowTreatment, createdAt, updatedAt, paymentMethodId);
+        return update(paymentType, capitalAmount, interestAmount, paymentDate, notes, paymentMethodId);
+    }
+
+    public DebtPayment update(DebtPaymentType paymentType, Money capitalAmount, Money interestAmount, LocalDate paymentDate,
+                              String notes, Long newPaymentMethodId) {
+        return new DebtPayment(id, accountId, debtId, participantId, paymentType, capitalAmount, interestAmount, paymentDate, notes, status, cashflowTreatment, createdAt, updatedAt, newPaymentMethodId);
     }
 
     /** Changes only the cash-flow treatment; every other attribute (amounts, date, status) is preserved. */

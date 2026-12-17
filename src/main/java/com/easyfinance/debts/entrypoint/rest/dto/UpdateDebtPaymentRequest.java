@@ -12,8 +12,16 @@ public record UpdateDebtPaymentRequest(
         @NotNull @DecimalMin(value = "0.00") BigDecimal capitalAmount,
         @DecimalMin(value = "0.00") BigDecimal interestAmount,
         @NotNull LocalDate paymentDate,
-        @Size(max = 1000) String notes
+        @Size(max = 1000) String notes,
+        Long paymentMethodId,
+        @Size(max = 500) String expenseDescription,
+        String paymentMethodAction
 ) {
+    public UpdateDebtPaymentRequest(DebtPaymentTypeDto paymentType, BigDecimal capitalAmount, BigDecimal interestAmount,
+                                    LocalDate paymentDate, String notes) {
+        this(paymentType, capitalAmount, interestAmount, paymentDate, notes, null, null, null);
+    }
+
     public BigDecimal resolvedInterestAmount() {
         return interestAmount == null ? BigDecimal.ZERO : interestAmount;
     }
