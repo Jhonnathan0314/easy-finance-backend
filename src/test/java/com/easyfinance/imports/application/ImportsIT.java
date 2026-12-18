@@ -739,6 +739,33 @@ class ImportsIT {
     }
 
     @Test
+    void memberImportingDebtPaymentsIsSubjectToFinancialAccountOwnershipLikeTheManualRegistration() {
+        Fx fx = fixture();
+        asAdmin(fx);
+        linkPaymentMethodToFinancialAccount(fx);
+        jdbc.update("UPDATE financial_accounts SET owner_participant_id = ? WHERE id = ?", fx.admin(), fx.financialAccountId());
+        Long debtId = debt(fx, "Deuda propiedad", "1000.00", "1000.00");
+        String label = "Deuda propiedad (#" + debtId + ")";
+        byte[] file = TestWorkbooks.workbook(EXPENSE_HEADERS, List.of(row(LocalDate.parse("2026-03-14"), "Pago miembro", new BigDecimal("300"), fx.expenseCategory(), fx.paymentMethod(),
+                "PAID", "SI", label, "CAPITAL_PAYMENT", null, null, null)));
+
+        // MEMBER x cuenta financiera ajena (propietario: admin): el pago importado se rechaza y no se escribe nada
+        asMember(fx);
+        ImportBatchView foreign = preview(fx, ImportType.EXPENSES, file);
+        assertThatThrownBy(() -> confirm(fx, foreign, key(), false, false)).hasMessageContaining("only move money");
+        assertThat(count("debt_payments WHERE debt_id = " + debtId)).isZero();
+        assertThat(count("expenses WHERE account_id = " + fx.accountId() + " AND description = 'Pago miembro'")).isZero();
+
+        // MEMBER x cuenta financiera propia: el mismo pago se importa con el efecto normal
+        jdbc.update("UPDATE financial_accounts SET owner_participant_id = ? WHERE id = ?", fx.member(), fx.financialAccountId());
+        byte[] ownFile = TestWorkbooks.workbook(EXPENSE_HEADERS, List.of(row(LocalDate.parse("2026-03-15"), "Pago miembro propio", new BigDecimal("300"), fx.expenseCategory(), fx.paymentMethod(),
+                "PAID", "SI", label, "CAPITAL_PAYMENT", null, null, null)));
+        confirm(fx, preview(fx, ImportType.EXPENSES, ownFile), key(), false, false);
+        assertThat(count("debt_payments WHERE debt_id = " + debtId)).isEqualTo(1);
+        assertThat(count("expenses WHERE account_id = " + fx.accountId() + " AND description = 'Pago miembro propio'")).isEqualTo(1);
+    }
+
+    @Test
     void interestOnlyDebtsAcceptOnlyCapitalPaymentsAndRejectInstallmentsWithAClearMessage() {
         Fx fx = fixture();
         asAdmin(fx);
