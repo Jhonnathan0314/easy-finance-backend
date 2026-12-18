@@ -33,7 +33,7 @@ public record ImportBatchView(
     public record WarningView(String code, String message) {
     }
 
-    /** imported = registros creados; omitted = filas inválidas descartadas por omitInvalidRows; rejected = filas rechazadas al confirmar (el confirm es todo-o-nada: siempre 0 si hay éxito). */
+    /** imported = filas importadas; omitted = filas inválidas desde la vista previa omitidas por omitInvalidRows=true; rejected = filas válidas en la vista previa que dejaron de serlo al revalidar en el confirm (también omitidas solo con omitInvalidRows=true). */
     public record Result(int imported, int omitted, int rejected) {
     }
 }

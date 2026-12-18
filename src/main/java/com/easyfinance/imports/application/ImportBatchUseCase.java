@@ -54,6 +54,17 @@ import java.util.Optional;
  * Motor de importaciones: autorización por tipo, validación del archivo (extensión, firma OOXML, límites), lote persistido con vista previa,
  * rechazo de archivo ya importado, confirmación idempotente, atómica y serializada por cuenta, y auditoría. La lógica específica de cada tipo
  * vive en un {@link ImportHandler} que reutiliza los casos de uso existentes de los demás módulos.
+ *
+ * <p><b>Semántica de la confirmación (todo-o-nada con omisión explícita).</b> Al confirmar se revalida el archivo contra el estado actual de la cuenta
+ * (puede diferir del de la vista previa: un catálogo se inactivó, una deuda se pagó, etc.).
+ * <ul>
+ *   <li>Con {@code omitInvalidRows=false} (por defecto) NINGUNA fila se omite: si alguna es inválida ahora, falla con {@code IMPORT_HAS_INVALID_ROWS}
+ *       y no se persiste nada, incluidas las filas que eran válidas en la vista previa.</li>
+ *   <li>Con {@code omitInvalidRows=true} las filas inválidas se omiten y el resto se importa de forma atómica. {@code result.imported} = filas creadas;
+ *       {@code result.omitted} = filas inválidas ya en la vista previa y que siguen inválidas; {@code result.rejected} = filas que eran válidas en la vista
+ *       previa y dejaron de serlo al revalidar (se omiten solo por la autorización explícita). Siempre imported + omitted + rejected = filas del archivo.</li>
+ *   <li>Cualquier fallo al ejecutar una fila revierte todo el lote ({@code IMPORT_CONFIRMATION_FAILED}); nunca hay importación parcial por error.</li>
+ * </ul>
  */
 @Service
 public class ImportBatchUseCase implements ImportBatchPort {
@@ -171,9 +182,13 @@ public class ImportBatchUseCase implements ImportBatchPort {
         ImportTable table = reader.read(batch.fileBytes(), handler.tableSpec(), maxRows(command.type()));
         ImportAnalysis analysis = handler.analyze(ctx, table);
         long invalid = analysis.invalidCount();
+        java.util.Set<Integer> validInPreview = storedRows(batch).stream().filter(ImportBatchView.RowView::valid).map(ImportBatchView.RowView::rowNumber)
+                .collect(java.util.stream.Collectors.toSet());
+        long rejected = analysis.rows().stream().filter(r -> !r.valid() && validInPreview.contains(r.rowNumber())).count();
         if (invalid > 0 && !command.omitInvalidRows()) {
+            String changed = rejected > 0 ? " (" + rejected + " dejaron de ser válidas desde la vista previa, p. ej. un catálogo cambió)" : "";
             throw new BusinessRuleViolationException("IMPORT_HAS_INVALID_ROWS",
-                    "El archivo tiene " + invalid + " fila(s) con errores. Corríjalas o confirme con omitInvalidRows=true para omitirlas. No se guardó nada.");
+                    "El archivo tiene " + invalid + " fila(s) con errores" + changed + ". Corríjalas o confirme con omitInvalidRows=true para omitirlas. No se guardó nada.");
         }
         long duplicates = analysis.possibleDuplicateCount();
         if (duplicates > 0 && !command.acceptPossibleDuplicates()) {
@@ -186,7 +201,7 @@ public class ImportBatchUseCase implements ImportBatchPort {
         }
 
         ImportHandler.Execution execution = executeWithoutRequestKey(handler, ctx, analysis, toImport);
-        ImportBatchView.Result result = new ImportBatchView.Result(execution.created(), (int) invalid, 0);
+        ImportBatchView.Result result = new ImportBatchView.Result(execution.created(), (int) (invalid - rejected), (int) rejected);
         Instant now = Instant.now();
         try {
             repository.markConfirmed(batch.id(), now, user.userId(), key, requestHash, json(result));
