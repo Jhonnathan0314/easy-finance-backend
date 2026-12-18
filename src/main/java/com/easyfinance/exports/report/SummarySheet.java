@@ -82,7 +82,7 @@ final class SummarySheet {
         }
     }
 
-    void fill(ReportContext ctx, String accountName, FinancialReportService.Totals t, NetWorthView nw, Map<String, Long> counts, List<String> truncated, List<String> notes) {
+    void fill(ReportContext ctx, String accountName, FinancialReportService.Totals t, NetWorthView nw, FinancialReportService.CardTotals cards, Map<String, Long> counts, List<String> truncated, List<String> notes) {
         title("Easy Finance - Informe financiero general");
         note("Documento de SOLO CONSULTA: no es reimportable. No contiene credenciales ni datos técnicos sensibles.");
         section("Alcance");
@@ -92,6 +92,17 @@ final class SummarySheet {
                 "Solo filtra los movimientos del período (ingresos, gastos, pagos, cobros, transferencias, cierres y aportes).");
         line("Fecha de corte de saldos", ctx.cutoff(), null, "Es la fecha «hasta» (o hoy si no se indicó, nunca posterior a hoy).");
         line("Moneda", "COP", null, null);
+
+        section("Cobertura y límites");
+        boolean toFuture = ctx.to() != null && ctx.to().isAfter(ctx.today());
+        if (t.coverage().isEmpty() && truncated.isEmpty()) {
+            note("Sin recortes: los totales del Resumen cubren el mismo rango que las hojas detalladas.");
+        }
+        t.coverage().forEach(this::note);
+        truncated.forEach(n -> note("La hoja «" + n + "» se truncó al máximo de filas de Excel: sus totales son parciales."));
+        note("Límites de los servicios oficiales: los flujos financieros solo llegan hasta hoy y admiten como máximo 10 años por consulta; los saldos y el patrimonio se calculan a la fecha de corte (nunca futura).");
+        note("Proyectos: «Presupuesto vigente» es la suma de las líneas de presupuesto activas (no depende del rango) y lo ejecutado es acumulado hasta la fecha de corte; no se filtra por «desde».");
+        note("Tarjetas: se usa la lectura del módulo Tarjetas; con una fecha de corte anterior a hoy la deuda usa el estado actual de las deudas (cifra parcial).");
 
         section("Semántica temporal");
         note("1) Movimientos del período: filtrados por «desde/hasta» sobre su fecha efectiva (ingresos: fecha de recepción, con el período asignado visible; gastos: fecha del gasto).");
@@ -103,14 +114,16 @@ final class SummarySheet {
         line("Ingresos registrados (activos)", t.incomesRegistered(), "CONFIRMED", "Por fecha de recepción. Incluye préstamos recibidos, recuperaciones de capital y ventas de activos registrados como ingreso; la hoja Ingresos los separa. Cancelados no suman (" + t.incomesCancelled() + ").");
         line("Ingresos asignados al período (analítica mensual)", t.incomesAssigned(), "CONFIRMED",
                 "Un ingreso con período asignado manualmente cuenta en el mes asignado y no en el de recepción; sin asignación cuenta por su fecha. Es la cifra del tablero mensual.");
+        String fr = t.flowsReliability();
         if (t.flows() != null) {
             var f = t.flows().total();
-            line("Ingresos operativos (oficial, flujos financieros)", f.income().operating(), "CONFIRMED", "No incluye préstamos recibidos, recuperación de capital prestado ni venta de activos.");
-            line("Ingresos financieros (intereses cobrados)", f.income().financial(), "CONFIRMED", "Intereses de dinero prestado.");
-            line("Consumo económico total (oficial)", f.consumption().total(), "CONFIRMED", "Gastos de consumo + costo financiero de deudas y tarjetas.");
-            line("   de lo cual consumo no financiero", f.consumption().nonFinancial(), "CONFIRMED", null);
-            line("   de lo cual costo financiero (intereses, comisiones)", f.consumption().financialCost().paid().add(f.consumption().financialCost().withheld()), "CONFIRMED", null);
-            line("Resultado económico del período (oficial)", f.economicResult(), "CONFIRMED", "Ingresos - consumo monetario.");
+            String span = " Período efectivo de los flujos: " + t.flowsFromUsed() + " a " + t.flowsToUsed() + (t.flowsNote() == null ? "" : ". " + t.flowsNote());
+            line("Ingresos operativos (oficial, flujos financieros)", f.income().operating(), fr, "No incluye préstamos recibidos, recuperación de capital prestado ni venta de activos." + span);
+            line("Ingresos financieros (intereses cobrados)", f.income().financial(), fr, "Intereses de dinero prestado." + span);
+            line("Consumo económico total (oficial)", f.consumption().total(), fr, "Gastos de consumo + costo financiero de deudas y tarjetas." + span);
+            line("   de lo cual consumo no financiero", f.consumption().nonFinancial(), fr, null);
+            line("   de lo cual costo financiero (intereses, comisiones)", f.consumption().financialCost().paid().add(f.consumption().financialCost().withheld()), fr, null);
+            line("Resultado económico del período (oficial)", f.economicResult(), fr, "Ingresos - consumo monetario." + span);
         } else {
             line("Totales oficiales de flujos", null, "UNKNOWN", t.flowsNote());
         }
@@ -129,7 +142,7 @@ final class SummarySheet {
             line("Patrimonio", null, "UNKNOWN", "No se pudo calcular a la fecha de corte.");
         } else {
             var c = nw.components();
-            boolean complete = "COMPLETE".equals(nw.completeness());
+            boolean complete = "COMPLETE".equals(nw.completeness()) && !toFuture;
             String rel = complete ? "CONFIRMED" : "PARTIAL";
             line("Liquidez", c.liquidity(), c.liquidity() == null ? "UNKNOWN" : rel, c.liquidity() == null ? "Sin saldos iniciales registrados: se desconoce, no es 0." : null);
             line("Cuentas por cobrar (capital)", c.receivablesPrincipal(), rel, null);
@@ -139,6 +152,15 @@ final class SummarySheet {
             line("Posición financiera neta", nw.financialNetPosition(), nw.financialNetPosition() == null ? "UNKNOWN" : rel, null);
             line("Patrimonio total", nw.totalNetWorth(), nw.totalNetWorth() == null ? "UNKNOWN" : rel, "Cifra oficial del módulo de patrimonio.");
         }
+
+        line("Tarjetas activas (módulo Tarjetas)", cards.active(), null, "Incluye las tarjetas sin cuenta financiera vinculada. Las canceladas o inactivas no suman.");
+        line("Deuda de tarjetas activas (módulo Tarjetas)", cards.debt(), cards.reliability(), "Misma cifra que el módulo Tarjetas (GET /cards/simple). Puede diferir de «Deuda de tarjetas» del patrimonio, que usa otra fuente.");
+        line("Cupo aprobado de tarjetas activas", cards.limit(), cards.withoutLimit() > 0 ? "PARTIAL" : cards.reliability(), cards.note());
+        line("Cupo disponible de tarjetas activas", cards.available(), cards.withoutLimit() > 0 ? "PARTIAL" : cards.reliability(), "Cupo aprobado - deuda, solo de tarjetas con cupo configurado.");
+
+        section("Proyectos (acumulado, sin filtro por «desde»)");
+        line("Proyectos - presupuesto vigente (líneas activas)", t.projectsBudget(), "CONFIRMED", "Suma de las líneas de presupuesto activas de todos los proyectos; no depende del rango.");
+        line("Proyectos - ejecutado a la fecha de corte", t.projectsExecuted(), "CONFIRMED", "Gastos asignados a proyectos con fecha hasta el corte; acumulado, no solo del rango.");
 
         section("Hojas del informe (filas de datos)");
         counts.forEach((name, n) -> line(name, n, null, truncated.contains(name) ? "TRUNCADA: se alcanzó el máximo de filas de Excel." : null));
