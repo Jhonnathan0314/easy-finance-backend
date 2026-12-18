@@ -32,7 +32,7 @@ public class CorsProperties {
             "X-Correlation-Id"
     ));
 
-    private List<String> exposedHeaders = new ArrayList<>(List.of("X-Correlation-Id"));
+    private List<String> exposedHeaders = new ArrayList<>(List.of("X-Correlation-Id", "Content-Disposition"));
 
     private boolean allowCredentials = true;
 

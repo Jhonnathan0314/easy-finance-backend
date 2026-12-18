@@ -3,6 +3,8 @@ package com.easyfinance.exports.report;
 import com.easyfinance.accounts.application.service.AccountAuthorizationService;
 import com.easyfinance.assets.application.service.AssetValuationReader;
 import com.easyfinance.budgets.application.port.in.GetBudgetPort;
+import com.easyfinance.cards.application.response.SimpleCardViews.CardView;
+import com.easyfinance.cards.application.usecase.SimpleCardQueryUseCase;
 import com.easyfinance.budgets.application.response.BudgetDetailResponse;
 import com.easyfinance.exports.shared.ExportRequestException;
 import com.easyfinance.financialflows.application.response.FlowViews.FinancialFlowsView;
@@ -66,10 +68,11 @@ public class FinancialReportService {
     private final AssetValuationReader assetReader;
     private final AuditEventPort audit;
     private final ExportConcurrencyGuard guard;
+    private final SimpleCardQueryUseCase cards;
 
     public FinancialReportService(JdbcTemplate jdbc, PlatformTransactionManager txManager, AccountAuthorizationService auth, CurrentUserProvider currentUser,
                                   BusinessClock clock, LiquidityQueryUseCase liquidity, NetWorthUseCase netWorth, FinancialFlowsUseCase flows, GetBudgetPort budgets,
-                                  AssetValuationReader assetReader, AuditEventPort audit, ExportConcurrencyGuard guard) {
+                                  AssetValuationReader assetReader, AuditEventPort audit, ExportConcurrencyGuard guard, SimpleCardQueryUseCase cards) {
         JdbcTemplate cursorJdbc = new JdbcTemplate(jdbc.getDataSource());
         cursorJdbc.setFetchSize(FETCH_SIZE);
         this.named = new NamedParameterJdbcTemplate(cursorJdbc);
@@ -84,6 +87,7 @@ public class FinancialReportService {
         this.assetReader = assetReader;
         this.audit = audit;
         this.guard = guard;
+        this.cards = cards;
     }
 
     /** Valida, reserva cupo, construye el libro y registra la auditoría. El llamador debe cerrar el handle (libera cupo y temporales). */
@@ -146,7 +150,7 @@ public class FinancialReportService {
         for (SqlSheet sheet : List.of(ReportSheets.PAGOS_DEUDAS, ReportSheets.DESEMBOLSOS_DEUDAS, ReportSheets.CUENTAS_POR_COBRAR, ReportSheets.COBROS)) {
             sqlSheet(wb, styles, sheet, params, counts, truncated);
         }
-        cardsSheet(wb, styles, ctx, params, counts, truncated, notes);
+        CardTotals cardTotals = cardsSheet(wb, styles, ctx, params, counts, truncated, notes);
         for (SqlSheet sheet : List.of(ReportSheets.EXTRACTOS_TARJETA, ReportSheets.MOVIMIENTOS_TARJETA, ReportSheets.CIERRES_TARJETA)) {
             sqlSheet(wb, styles, sheet, params, counts, truncated);
         }
@@ -170,7 +174,12 @@ public class FinancialReportService {
         sqlSheet(wb, styles, ReportSheets.PARTICIPANTES, params, counts, truncated);
 
         String accountName = named.queryForObject("SELECT name FROM accounts WHERE id = :accountId", params, String.class);
-        summary.fill(ctx, accountName, totals(ctx, params, notes), nw, counts, truncated, notes);
+        if (nw != null && nw.components().cardLiabilities() != null && nw.components().cardLiabilities().compareTo(cardTotals.debt()) != 0) {
+            notes.add("La deuda de tarjetas del Patrimonio (" + nw.components().cardLiabilities().toPlainString() + ") difiere de la del módulo Tarjetas (" + cardTotals.debt().toPlainString()
+                    + "): usan fuentes distintas; la hoja «Tarjetas de crédito» sigue al módulo Tarjetas.");
+        }
+        Totals totals = totals(ctx, params, notes);
+        summary.fill(ctx, accountName, totals, nw, cardTotals, counts, truncated, notes);
         counts.put("Resumen", 1L);
 
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -341,39 +350,105 @@ public class FinancialReportService {
         return parts.isEmpty() ? null : String.join("; ", parts.stream().distinct().toList());
     }
 
-    private void cardsSheet(SXSSFWorkbook wb, SheetSink.Styles styles, ReportContext ctx, MapSqlParameterSource params, Map<String, Long> counts, List<String> truncated,
-                            List<String> notes) {
-        List<Col> cols = List.of(Col.text("Tarjeta", 26), Col.text("Titular", 22), Col.en("Estado", 12), Col.money("Cupo aprobado"), Col.pct("Tasa efectiva anual"),
-                Col.pct("Tasa mensual"), Col.pct("Tasa de mora"), Col.en("Regla de corte", 16), Col.num("Día de corte"), Col.en("Regla de pago", 16), Col.num("Días para pagar"),
-                Col.num("Día de pago"), Col.money("Deuda a la fecha de corte"), Col.money("Cupo disponible"), Col.date("Próximo vencimiento"), Col.money("Pago estimado pendiente"),
-                Col.money("Pago mínimo"), Col.en("Fiabilidad", 14));
+    /** Totales de tarjetas activas del módulo Tarjetas (fuente operativa); {@code reliability} es la peor de las tarjetas activas. */
+    record CardTotals(int active, BigDecimal debt, BigDecimal limit, BigDecimal available, int withoutLimit, String reliability, String note) {
+    }
+
+    /**
+     * Hoja de tarjetas alimentada por la FUENTE OPERATIVA vigente: {@link SimpleCardQueryUseCase#overview} (la misma lectura del endpoint oficial
+     * {@code GET /cards/simple}: medios de pago tipo tarjeta ACTIVOS, con o sin cuenta financiera vinculada, términos {@code card_terms} vigentes y deuda
+     * de los gastos con tarjeta). Las tarjetas inactivas se listan sin cifras y no suman en ningún total.
+     */
+    private CardTotals cardsSheet(SXSSFWorkbook wb, SheetSink.Styles styles, ReportContext ctx, MapSqlParameterSource params, Map<String, Long> counts, List<String> truncated,
+                                  List<String> notes) {
+        List<Col> cols = List.of(Col.text("Tarjeta", 26), Col.text("Titular", 22), Col.text("Cuenta financiera vinculada", 26), Col.en("Estado", 12), Col.money("Cupo aprobado"),
+                Col.pct("Tasa efectiva anual"), Col.pct("Tasa mensual"), Col.pct("Tasa de mora"), Col.en("Regla de corte", 16), Col.num("Día de corte"), Col.en("Regla de pago", 16),
+                Col.num("Días para pagar"), Col.num("Día de pago"), Col.money("Deuda a la fecha de corte"), Col.money("Dinero reservado"), Col.money("Pendiente por reservar"),
+                Col.money("Cupo disponible"), Col.money("Próximo pago exigible"), Col.date("Fecha del próximo pago exigible"), Col.money("Pago del ciclo abierto"),
+                Col.date("Fecha de pago del ciclo abierto"), Col.date("Próximo corte"), Col.en("Fiabilidad", 14), Col.text("Observaciones", 50));
         SheetSink sink = new SheetSink(wb, styles, "Tarjetas de crédito", cols);
-        List<Object[]> rows = new ArrayList<>();
+        Map<Long, String> financialAccounts = lookup("SELECT id, name FROM financial_accounts WHERE account_id = :accountId", ctx);
+        // detalle de condiciones (tasas y reglas) con el mismo criterio de vigencia que el módulo Tarjetas
+        Map<Long, Object[]> terms = new HashMap<>();
         named.query("""
-                SELECT fa.id, fa.name, p.display_name, fa.status, t.credit_limit, t.ea_rate / 100.0, t.monthly_rate / 100.0, t.default_rate / 100.0, t.cut_rule, t.cut_day, t.due_rule,
-                       t.due_days, t.due_day, o.due_date, o.estimated_pending, o.minimum_payment
-                FROM financial_accounts fa
-                LEFT JOIN participants p ON p.id = fa.owner_participant_id
-                LEFT JOIN LATERAL (SELECT * FROM card_terms x WHERE x.account_id = fa.account_id AND x.financial_account_id = fa.id AND x.status = 'ACTIVE'
-                                   AND x.effective_from <= :cutoff AND (x.effective_to IS NULL OR x.effective_to >= :cutoff) ORDER BY x.effective_from DESC LIMIT 1) t ON TRUE
-                LEFT JOIN LATERAL (SELECT * FROM v_card_obligations y WHERE y.account_id = fa.account_id AND y.financial_account_id = fa.id AND y.due_date >= :cutoff
-                                   AND y.estimated_pending > 0 ORDER BY y.due_date LIMIT 1) o ON TRUE
-                WHERE fa.account_id = :accountId AND fa.kind = 'CREDIT_CARD' ORDER BY fa.id
-                """, params, (RowCallbackHandler) rs -> {
-            Object[] r = new Object[16];
-            for (int i = 0; i < 16; i++) {
-                r[i] = rs.getObject(i + 1);
+                SELECT pm.id, t.ea_rate / 100.0, t.monthly_rate / 100.0, t.default_rate / 100.0, t.cut_rule, t.due_rule, t.due_days
+                FROM payment_methods pm
+                LEFT JOIN LATERAL (SELECT l.financial_account_id FROM payment_method_account_links l WHERE l.account_id = pm.account_id AND l.payment_method_id = pm.id
+                                   AND l.status = 'ACTIVE' AND l.effective_to IS NULL ORDER BY l.id DESC LIMIT 1) l ON TRUE
+                JOIN LATERAL (SELECT * FROM card_terms x WHERE x.account_id = pm.account_id AND x.status = 'ACTIVE' AND x.effective_to IS NULL
+                              AND (x.payment_method_id = pm.id OR (x.payment_method_id IS NULL AND x.financial_account_id = l.financial_account_id))
+                              ORDER BY CASE WHEN x.payment_method_id = pm.id THEN 0 ELSE 1 END, x.effective_from DESC, x.id DESC LIMIT 1) t ON TRUE
+                WHERE pm.account_id = :accountId AND pm.type = 'CREDIT_CARD'
+                """, params, (RowCallbackHandler) rs -> terms.put(rs.getLong(1), new Object[]{rs.getBigDecimal(2), rs.getBigDecimal(3), rs.getBigDecimal(4), rs.getString(5), rs.getString(6), rs.getObject(7)}));
+
+        List<CardView> active = cards.overview(ctx.accountId(), ctx.cutoff()).cards();
+        BigDecimal debt = BigDecimal.ZERO;
+        BigDecimal limitSum = BigDecimal.ZERO;
+        BigDecimal availableSum = BigDecimal.ZERO;
+        int withoutLimit = 0;
+        String worst = "CONFIRMED";
+        for (CardView c : active) {
+            Object[] t = terms.getOrDefault(c.paymentMethodId(), new Object[6]);
+            BigDecimal available = c.creditLimit() == null ? null : c.creditLimit().subtract(c.debtTotal());
+            List<String> obs = new ArrayList<>();
+            String rel = "CONFIRMED";
+            if (c.financialAccountId() == null) {
+                obs.add("Sin cuenta financiera vinculada: la deuda sale de los gastos con esta tarjeta");
             }
-            rows.add(r);
-        });
-        for (Object[] r : rows) {
-            BalanceView v = balanceOrNull(ctx, (Long) r[0], notes, (String) r[1]);
-            BigDecimal debt = v == null ? null : v.computedBalance();
-            BigDecimal limit = (BigDecimal) r[4];
-            sink.row(r[1], r[2], r[3], limit, r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], debt, limit != null && debt != null ? limit.subtract(debt) : null,
-                    r[13], r[14], r[15], reliability(v));
+            if (c.creditLimit() == null) {
+                withoutLimit++;
+                rel = "PARTIAL";
+                obs.add("Sin cupo configurado: el cupo disponible es desconocido");
+            } else {
+                limitSum = limitSum.add(c.creditLimit());
+                availableSum = availableSum.add(available);
+            }
+            if (!c.configured()) {
+                rel = "PARTIAL";
+                obs.add("Sin día de corte o de pago configurado: no hay próximos pagos");
+            }
+            if (!c.debtHistoricalExact()) {
+                rel = "PARTIAL";
+                obs.addAll(c.limitations());
+            }
+            if (available != null && available.signum() < 0) {
+                obs.add("La deuda supera el cupo aprobado");
+            }
+            debt = debt.add(c.debtTotal());
+            worst = worse(worst, rel);
+            Object cutRule = t[3];
+            sink.row(c.name(), c.ownerName(), c.financialAccountId() == null ? "Sin cuenta vinculada" : financialAccounts.get(c.financialAccountId()), "ACTIVE", c.creditLimit(),
+                    t[0], t[1], t[2], cutRule, c.cutDay(), t[4], t[5], c.paymentDay(), c.debtTotal(), c.reserved(), c.pendingToReserve(), available, c.nextPayment(), c.nextPaymentDate(),
+                    c.openCyclePayment(), c.paymentDate(), c.nextCut(), rel, obs.isEmpty() ? null : String.join("; ", obs));
         }
+        // tarjetas no activas: se listan sin cifras (no suman)
+        named.query("""
+                SELECT pm.name, pm.status, fa.name, p.display_name FROM payment_methods pm
+                LEFT JOIN LATERAL (SELECT l.financial_account_id FROM payment_method_account_links l WHERE l.account_id = pm.account_id AND l.payment_method_id = pm.id
+                                   ORDER BY CASE WHEN l.status = 'ACTIVE' THEN 0 ELSE 1 END, l.id DESC LIMIT 1) l ON TRUE
+                LEFT JOIN financial_accounts fa ON fa.account_id = pm.account_id AND fa.id = l.financial_account_id
+                LEFT JOIN participants p ON p.id = fa.owner_participant_id
+                WHERE pm.account_id = :accountId AND pm.type = 'CREDIT_CARD' AND pm.status <> 'ACTIVE' ORDER BY pm.id
+                """, params, (RowCallbackHandler) rs -> {
+            Object[] r = new Object[cols.size()];
+            r[0] = rs.getString(1);
+            r[1] = rs.getString(4);
+            r[2] = rs.getString(3) == null ? "Sin cuenta vinculada" : rs.getString(3);
+            r[3] = rs.getString(2);
+            r[cols.size() - 1] = "Tarjeta no activa: se lista sin cifras y no suma en los totales";
+            sink.row(r);
+        });
         finish(sink, counts, truncated);
+        String note = null;
+        if (withoutLimit > 0) {
+            note = withoutLimit + " tarjeta(s) activa(s) sin cupo configurado: no entran en el cupo total ni en el disponible.";
+            notes.add(note);
+        }
+        return new CardTotals(active.size(), debt, limitSum, availableSum, withoutLimit, worst, note);
+    }
+
+    private static String worse(String a, String b) {
+        return "PARTIAL".equals(a) || "PARTIAL".equals(b) ? "PARTIAL" : "CONFIRMED";
     }
 
     private NetWorthView loadNetWorth(ReportContext ctx, List<String> notes) {
@@ -466,7 +541,7 @@ public class FinancialReportService {
             sink.row("Patrimonio", null, "UNKNOWN", "No se pudo calcular el patrimonio a la fecha de corte " + ctx.cutoff() + ".");
         } else {
             var c = nw.components();
-            String rel = nw.completeness() != null && "COMPLETE".equals(nw.completeness()) ? "CONFIRMED" : "PARTIAL";
+            String rel = nw.completeness() != null && "COMPLETE".equals(nw.completeness()) && !(ctx.to() != null && ctx.to().isAfter(ctx.today())) ? "CONFIRMED" : "PARTIAL";
             boolean liqKnown = c.liquidity() != null;
             sink.row("Fecha de corte", null, null, ctx.cutoff().toString());
             sink.row("Liquidez (cuentas líquidas)", c.liquidity(), liqKnown ? rel : "UNKNOWN", liqKnown ? "Incluye la reserva de fondos (informativa)." : "Sin saldos iniciales: la liquidez es desconocida, no 0.");
@@ -496,7 +571,8 @@ public class FinancialReportService {
     /** Totales del período, calculados con las mismas reglas que las hojas, más los oficiales de flujos. */
     record Totals(BigDecimal incomesRegistered, BigDecimal incomesAssigned, long incomesCount, long incomesCancelled, BigDecimal expensesCounted, long expensesCountedN, BigDecimal expensesExcluded,
                   long expensesExcludedN, long expensesCancelled, BigDecimal debtCapital, BigDecimal debtInterest, BigDecimal collectionCapital, BigDecimal collectionInterest,
-                  BigDecimal transfers, BigDecimal cardSettlements, BigDecimal fundNet, FinancialFlowsView flows, String flowsNote) {
+                  BigDecimal transfers, BigDecimal cardSettlements, BigDecimal fundNet, FinancialFlowsView flows, String flowsNote, String flowsReliability, LocalDate flowsFromUsed, LocalDate flowsToUsed,
+                  BigDecimal projectsBudget, BigDecimal projectsExecuted, List<String> coverage) {
     }
 
     Totals totals(ReportContext ctx, MapSqlParameterSource p, List<String> notes) {
@@ -518,30 +594,66 @@ public class FinancialReportService {
         BigDecimal fundNet = named.queryForObject("SELECT COALESCE(SUM(CASE WHEN m.movement_type IN ('OPENING_BALANCE', 'CONTRIBUTION') THEN m.amount ELSE -m.amount END), 0) FROM fund_movements m "
                 + "WHERE m.account_id = :accountId AND m.status = 'ACTIVE' AND " + ReportSheets.range("m.movement_date"), p, BigDecimal.class);
 
+        BigDecimal projectsBudget = named.queryForObject("SELECT COALESCE(SUM(l.planned_amount), 0) FROM project_budget_lines l JOIN projects pr ON pr.account_id = l.account_id AND pr.id = l.project_id "
+                + "WHERE l.account_id = :accountId AND l.status = 'ACTIVE'", p, BigDecimal.class);
+        BigDecimal projectsExecuted = named.queryForObject("SELECT COALESCE(SUM(a.amount), 0) FROM project_expense_allocations a JOIN expenses e ON e.account_id = a.account_id AND e.id = a.expense_id "
+                + "JOIN projects pr ON pr.account_id = a.account_id AND pr.id = a.project_id "
+                + "WHERE a.account_id = :accountId AND a.status = 'ACTIVE' AND e.status = 'ACTIVE' AND e.expense_date <= :cutoff", p, BigDecimal.class);
+
+        List<String> coverage = new ArrayList<>();
         FinancialFlowsView view = null;
         String flowsNote = null;
+        String flowsReliability = "CONFIRMED";
+        LocalDate today = ctx.today();
+        boolean toFuture = ctx.to() != null && ctx.to().isAfter(today);
         LocalDate flowsFrom = ctx.from();
         if (flowsFrom == null) {
             flowsFrom = named.queryForObject("SELECT MIN(d) FROM (SELECT MIN(income_date) d FROM incomes WHERE account_id = :accountId UNION ALL SELECT MIN(expense_date) FROM expenses WHERE account_id = :accountId "
                     + "UNION ALL SELECT MIN(payment_date) FROM debt_payments WHERE account_id = :accountId UNION ALL SELECT MIN(transfer_date) FROM account_transfers WHERE account_id = :accountId) x", p, LocalDate.class);
         }
+        LocalDate flowsTo = ctx.to() == null || toFuture ? today : ctx.to();
+        if (toFuture) {
+            coverage.add("«Hasta» (" + ctx.to() + ") es posterior a hoy (" + today + "): los saldos, el patrimonio y los flujos oficiales se calculan hasta hoy; las hojas de movimientos sí listan los registros con fecha futura hasta " + ctx.to()
+                    + ". Los totales de movimientos del Resumen incluyen esos registros futuros; los flujos oficiales no.");
+        }
+        if (ctx.to() == null && Boolean.TRUE.equals(named.queryForObject("SELECT EXISTS (SELECT 1 FROM incomes WHERE account_id = :accountId AND income_date > :today) "
+                + "OR EXISTS (SELECT 1 FROM expenses WHERE account_id = :accountId AND expense_date > :today) OR EXISTS (SELECT 1 FROM debt_payments WHERE account_id = :accountId AND payment_date > :today) "
+                + "OR EXISTS (SELECT 1 FROM account_transfers WHERE account_id = :accountId AND transfer_date > :today)", p, Boolean.class))) {
+            coverage.add("Sin «hasta»: las hojas de movimientos incluyen registros con fecha posterior a hoy (" + today + ") y los totales de movimientos del Resumen también; los flujos oficiales llegan solo hasta hoy.");
+            flowsReliability = "PARTIAL";
+            flowsNote = "Los flujos oficiales se calculan hasta hoy (" + today + "); hay registros con fecha futura que no incluyen.";
+        }
         if (flowsFrom == null) {
             flowsNote = "Sin movimientos registrados.";
+        } else if (flowsFrom.isAfter(today)) {
+            flowsReliability = "UNKNOWN";
+            flowsNote = "El rango empieza después de hoy (" + today + "): los flujos oficiales solo existen hasta hoy y no se calculan.";
+            coverage.add("Flujos oficiales no calculados: " + flowsNote);
         } else {
-            LocalDate flowsTo = ctx.to() == null || ctx.to().isAfter(ctx.today()) ? ctx.today() : ctx.to();
+            LocalDate earliest = flowsTo.minusYears(10);
+            if (flowsFrom.isBefore(earliest)) {
+                coverage.add("Los flujos oficiales admiten como máximo 10 años: se calcularon desde " + earliest + " (no desde " + flowsFrom + "). Los movimientos anteriores aparecen en las hojas detalladas pero no en los totales oficiales de flujos.");
+                flowsNote = (flowsNote == null ? "" : flowsNote + " ") + "Flujos oficiales recortados a 10 años: desde " + earliest + " hasta " + flowsTo + ".";
+                flowsFrom = earliest;
+                flowsReliability = "PARTIAL";
+            }
+            if (toFuture) {
+                flowsReliability = "PARTIAL";
+                flowsNote = (flowsNote == null ? "" : flowsNote + " ") + "Los flujos oficiales se calculan hasta hoy (" + today + "), no hasta una fecha futura.";
+            }
             try {
                 view = flows.flows(ctx.accountId(), flowsFrom, flowsTo, "TOTAL", null, null, null);
-                if (ctx.to() != null && ctx.to().isAfter(ctx.today())) {
-                    flowsNote = "Los flujos oficiales se calculan hasta hoy (" + ctx.today() + "), no hasta una fecha futura.";
-                }
             } catch (BusinessRuleViolationException ex) {
+                flowsReliability = "UNKNOWN";
                 flowsNote = "Totales oficiales de flujos no disponibles para este rango (" + ex.code() + ").";
                 notes.add(flowsNote);
+                coverage.add(flowsNote);
             }
         }
         return new Totals((BigDecimal) inc.get("s"), assigned, ((Number) inc.get("n")).longValue(), ((Number) inc.get("c")).longValue(), (BigDecimal) exp.get("s"), ((Number) exp.get("n")).longValue(),
                 (BigDecimal) exp.get("xs"), ((Number) exp.get("xn")).longValue(), ((Number) exp.get("c")).longValue(), (BigDecimal) pay.get("cap"), (BigDecimal) pay.get("inte"),
-                (BigDecimal) col.get("cap"), (BigDecimal) col.get("inte"), transfers, settlements, fundNet, view, flowsNote);
+                (BigDecimal) col.get("cap"), (BigDecimal) col.get("inte"), transfers, settlements, fundNet, view, flowsNote, flowsReliability, view == null ? null : flowsFrom, view == null ? null : flowsTo,
+                projectsBudget, projectsExecuted, coverage);
     }
 
     static Instant now() {
