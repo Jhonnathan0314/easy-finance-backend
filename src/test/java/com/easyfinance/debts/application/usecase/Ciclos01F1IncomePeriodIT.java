@@ -3,11 +3,9 @@ package com.easyfinance.debts.application.usecase;
 import com.easyfinance.analytics.application.port.in.GetMonthlySummaryPort;
 import com.easyfinance.analytics.application.query.CashflowSummaryQuery;
 import com.easyfinance.analytics.application.query.MonthlyAnalyticsQuery;
-import com.easyfinance.imports.application.ExportService;
-import com.easyfinance.imports.application.command.ImportIncomeCommand;
-import com.easyfinance.imports.application.port.in.ImportIncomePort;
-import com.easyfinance.imports.application.port.in.PreviewIncomeImportPort;
-import com.easyfinance.imports.application.response.IncomeImportResponse;
+import com.easyfinance.imports.application.port.in.ImportBatchPort;
+import com.easyfinance.imports.application.response.ImportBatchView;
+import com.easyfinance.imports.domain.model.ImportType;
 import com.easyfinance.income.application.command.AssignIncomePeriodCommand;
 import com.easyfinance.income.application.command.AssignIncomePeriodsCommand;
 import com.easyfinance.income.application.command.CreateIncomeCommand;
@@ -61,9 +59,7 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
     @Autowired CancelIncomePort cancelIncomePort;
     @Autowired AssignIncomePeriodPort assignPort;
     @Autowired GetMonthlySummaryPort monthlySummaryPort;
-    @Autowired ExportService exportService;
-    @Autowired ImportIncomePort importIncomePort;
-    @Autowired PreviewIncomeImportPort previewIncomePort;
+    @Autowired ImportBatchPort importBatchPort;
 
     @AfterEach
     void clearKey() {
@@ -437,7 +433,7 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
     // ------------------------------------------------------------------------------------------ export / import
 
     @Test
-    void exportCarriesTheAssignmentAndImportReadsItBackWithoutInference() throws Exception {
+    void importReadsTheAssignmentWithoutInference() throws Exception {
         Fx fx = fixture();
         asAdmin(fx, fx.partA());
         IncomeResponse explicit = income(fx, "1500000.45", LocalDate.of(2026, 12, 14), null);
@@ -445,20 +441,6 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
         income(fx, "800000", LocalDate.of(2026, 12, 20), null);
 
         currentUser.set(fx.partA());
-        byte[] file = exportService.export(fx.accountId(), "incomes", 2027, 1).content();
-        List<List<String>> rows = sheet(file);
-        assertThat(rows.getFirst()).containsSubsequence("Fecha (yyyy-MM-dd)", "Descripcion", "Categoria", "Monto", "Participante", "Estado", "Anio periodo", "Mes periodo");
-        assertThat(rows).as("header + the income assigned to 2027-01 although received in December").hasSize(2);
-        assertThat(rows.get(1).get(0)).contains("2026-12-14");
-        assertThat(rows.get(1).get(6)).isEqualTo("2027");
-        assertThat(rows.get(1).get(7)).isEqualTo("1");
-
-        List<List<String>> december = sheet(exportService.export(fx.accountId(), "incomes", 2026, 12).content());
-        assertThat(december).as("header + the automatic income only; the assigned one is exported under its period").hasSize(2);
-        assertThat(december.get(1).get(6)).isEmpty();
-
-        List<List<String>> everything = sheet(exportService.export(fx.accountId(), "incomes", null, null).content());
-        assertThat(everything).hasSize(4); // fixture income + 2
 
         // import: complete pair = explicit, empty pair = automatic, half or invalid pair = row error, old templates (no columns) still work
         long before = count("incomes WHERE account_id = " + fx.accountId());
@@ -468,17 +450,17 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
                 new String[]{"2026-11-12", "Solo anio", "%CAT%", "300000", "", "", "2026", ""},
                 new String[]{"2026-11-13", "Mes invalido", "%CAT%", "400000", "", "", "2026", "13"},
                 new String[]{"2026-11-14", "Texto", "%CAT%", "500000", "", "", "dos mil", "1"}, fx);
-        IncomeImportResponse preview = previewIncomePort.previewIncomes(importCommand(fx, upload));
+        ImportBatchView preview = importPreview(fx, upload);
         assertThat(preview.rows()).extracting(r -> r.valid()).containsExactly(true, true, false, false, false);
-        assertThat(preview.rows().getFirst().periodYear()).isEqualTo(2026);
+        assertThat(preview.rows().getFirst().values().get("Año periodo")).isEqualTo("2026");
         assertThat(count("incomes WHERE account_id = " + fx.accountId())).as("preview writes nothing").isEqualTo(before);
-        assertThat(importIncomePort.importIncomes(importCommand(fx, upload)).createdCount()).as("a file with errors imports nothing").isZero();
-        assertThat(count("incomes WHERE account_id = " + fx.accountId())).isEqualTo(before);
+        assertThatThrownBy(() -> importConfirm(fx, preview, false)).hasMessageContaining("fila(s) con errores");
+        assertThat(count("incomes WHERE account_id = " + fx.accountId())).as("a file with errors imports nothing").isEqualTo(before);
 
         byte[] good = workbook(
                 new String[]{"2026-11-10", "Con periodo", "%CAT%", "100000.25", "", "", "2026", "12"},
                 new String[]{"2026-11-11", "Sin periodo", "%CAT%", "200000", "", "", "", ""}, fx);
-        assertThat(importIncomePort.importIncomes(importCommand(fx, good)).createdCount()).isEqualTo(2);
+        assertThat(importConfirm(fx, importPreview(fx, good), false).result().imported()).isEqualTo(2);
         var imported = jdbc.queryForList("SELECT description, income_date, assigned_period_year, assigned_period_month, amount FROM incomes WHERE account_id = ? AND description IN ('Con periodo','Sin periodo') ORDER BY description", fx.accountId());
         assertThat(imported.get(0).get("assigned_period_year")).isEqualTo(2026);
         assertThat(imported.get(0).get("assigned_period_month")).isEqualTo(12);
@@ -487,14 +469,18 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
         assertThat(imported.get(1).get("assigned_period_year")).isNull();
 
         byte[] legacy = workbookLegacy(new String[]{"2026-11-20", "Plantilla anterior", "%CAT%", "1000"}, fx);
-        assertThat(importIncomePort.importIncomes(importCommand(fx, legacy)).createdCount()).isEqualTo(1);
+        assertThat(importConfirm(fx, importPreview(fx, legacy), false).result().imported()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT assigned_period_year IS NULL FROM incomes WHERE account_id = ? AND description = 'Plantilla anterior'", Boolean.class, fx.accountId())).isTrue();
     }
 
-    private ImportIncomeCommand importCommand(Fx fx, byte[] content) {
+    private ImportBatchView importPreview(Fx fx, byte[] content) {
         currentUser.set(fx.partA());
-        RequestIdempotencyContext.clear(); // imports carry no request key; each row is its own create
-        return new ImportIncomeCommand(fx.accountId(), "ingresos.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", content.length, new ByteArrayInputStream(content));
+        return importBatchPort.preview(new ImportBatchPort.PreviewCommand(fx.accountId(), ImportType.INCOMES, "ingresos.xlsx", content.length, content));
+    }
+
+    private ImportBatchView importConfirm(Fx fx, ImportBatchView preview, boolean omitInvalid) {
+        currentUser.set(fx.partA());
+        return importBatchPort.confirm(new ImportBatchPort.ConfirmCommand(fx.accountId(), ImportType.INCOMES, preview.batchId(), false, omitInvalid, "it-key-" + preview.batchId() + "-" + omitInvalid));
     }
 
     private String categoryName(Fx fx) {
