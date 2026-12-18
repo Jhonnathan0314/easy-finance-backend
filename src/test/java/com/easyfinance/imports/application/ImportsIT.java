@@ -7,6 +7,10 @@ import com.easyfinance.imports.application.response.TemplateFile;
 import com.easyfinance.imports.domain.model.ImportType;
 import com.easyfinance.imports.infrastructure.persistence.ImportBatchCleanupJob;
 import com.easyfinance.imports.support.TestWorkbooks;
+import com.easyfinance.debts.application.command.RegisterDebtPaymentCommand;
+import com.easyfinance.debts.application.port.in.RegisterDebtPaymentPort;
+import com.easyfinance.debts.domain.model.DebtPaymentType;
+import com.easyfinance.shared.domain.Money;
 import com.easyfinance.income.application.port.in.CreateIncomePort;
 import com.easyfinance.income.application.command.CreateIncomeCommand;
 import com.easyfinance.income.application.response.IncomeResponse;
@@ -43,7 +47,9 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -85,6 +91,7 @@ class ImportsIT {
     @Autowired TestCurrentUserProvider users;
     @Autowired FailingCreateIncomePort failingIncomePort;
     @Autowired ImportBatchCleanupJob cleanupJob;
+    @Autowired RegisterDebtPaymentPort manualDebtPayments;
 
     @AfterEach
     void reset() {
@@ -659,6 +666,152 @@ class ImportsIT {
                 INSERT INTO debts (account_id, participant_id, source_type, name, total_amount, scheduled_total_amount, total_currency, remaining_amount, remaining_currency, start_date, state)
                 VALUES (?, ?, 'MANUAL', ?, ?, ?, 'COP', ?, 'COP', '2026-01-01', 'ACTIVE') RETURNING id
                 """, Long.class, fx.accountId(), fx.admin(), name, new BigDecimal(total), new BigDecimal(total), new BigDecimal(remaining));
+    }
+
+
+    // ------------------------------------------------------------------------------------------------ debt payment parity (imported vs manual)
+
+    /** Everything observable about a debt payment and its financial effects, independent of ids and of the debt it belongs to. */
+    Map<String, Object> paymentFootprint(Long debtId) {
+        Map<String, Object> f = new LinkedHashMap<>();
+        f.putAll(jdbc.queryForMap("SELECT remaining_amount, total_amount, state FROM debts WHERE id = ?", debtId));
+        Long paymentId = jdbc.queryForObject("SELECT id FROM debt_payments WHERE debt_id = ?", Long.class, debtId);
+        f.put("payments", count("debt_payments WHERE debt_id = " + debtId));
+        jdbc.queryForMap("""
+                SELECT payment_type, capital_amount, interest_amount, amount, payment_date, notes, status, cashflow_treatment, payment_method_id, participant_id
+                FROM debt_payments WHERE id = ?""", paymentId).forEach((k, v) -> f.put("payment." + k, v));
+        f.put("expenses.total", count("expenses WHERE source_debt_id = " + debtId + " OR source_debt_payment_id = " + paymentId));
+        f.put("expenses.reconciled", count("expenses WHERE reconciled_debt_payment_id = " + paymentId));
+        jdbc.queryForMap("""
+                SELECT amount, status, source_type, expense_type, payment_state, category_id, payment_method_id, participant_id, description, expense_date,
+                       reconciliation_difference_treatment
+                FROM expenses WHERE source_debt_payment_id = ?""", paymentId).forEach((k, v) -> f.put("expense." + k, v));
+        jdbc.queryForMap("""
+                SELECT COUNT(*) AS n, COALESCE(SUM(signed_amount), 0) AS total, MIN(financial_account_id) AS fa, MIN(movement_date) AS d
+                FROM v_liquidity_movements WHERE source_type = 'DEBT_PAYMENT' AND source_id = ?""", paymentId).forEach((k, v) -> f.put("liquidity." + k, v));
+        f.put("effectiveEvents", count("v_effective_payment_events WHERE event_type = 'DEBT_PAYMENT' AND source_id = " + paymentId));
+        f.put("audit.registered", count("audit_events WHERE event_type = 'DEBT_PAYMENT_REGISTERED' AND aggregate_id = " + paymentId));
+        return f;
+    }
+
+    void linkPaymentMethodToFinancialAccount(Fx fx) {
+        Long pm = jdbc.queryForObject("SELECT id FROM payment_methods WHERE account_id = ? AND name = ?", Long.class, fx.accountId(), fx.paymentMethod());
+        jdbc.update("INSERT INTO payment_method_account_links (account_id, payment_method_id, financial_account_id, effective_from, status) VALUES (?,?,?,'2025-01-01','ACTIVE')",
+                fx.accountId(), pm, fx.financialAccountId());
+    }
+
+    @Test
+    void importedDebtPaymentsHaveExactlyTheSameFinancialEffectAsTheManualRegistration() {
+        Fx fx = fixture();
+        asAdmin(fx);
+        linkPaymentMethodToFinancialAccount(fx);
+        Long categoryId = jdbc.queryForObject("SELECT id FROM categories WHERE account_id = ? AND name = ?", Long.class, fx.accountId(), fx.expenseCategory());
+        Long methodId = jdbc.queryForObject("SELECT id FROM payment_methods WHERE account_id = ? AND name = ?", Long.class, fx.accountId(), fx.paymentMethod());
+        // (type, amount): partial installment, partial capital payment, and a payment that settles the debt
+        Object[][] cases = {{"INSTALLMENT", "400"}, {"CAPITAL_PAYMENT", "250.50"}, {"INSTALLMENT", "1000"}, {"CAPITAL_PAYMENT", "1000"}};
+        for (Object[] c : cases) {
+            String type = (String) c[0];
+            BigDecimal amount = new BigDecimal((String) c[1]);
+            Long imported = debt(fx, "Importada " + type + amount, "1000.00", "1000.00");
+            Long manual = debt(fx, "Manual " + type + amount, "1000.00", "1000.00");
+            byte[] file = TestWorkbooks.workbook(EXPENSE_HEADERS, List.of(row(LocalDate.parse("2026-03-14"), "Pago deuda " + type + amount, amount, fx.expenseCategory(), fx.paymentMethod(),
+                    "PAID", "SI", "Importada " + type + amount + " (#" + imported + ")", type, "nota", null, null)));
+            ImportBatchView preview = preview(fx, ImportType.EXPENSES, file);
+            assertThat(preview.rows().getFirst().valid()).as(type + " " + amount).isTrue();
+            confirm(fx, preview, key(), false, false);
+
+            manualDebtPayments.registerDebtPayment(new RegisterDebtPaymentCommand(fx.accountId(), fx.admin(), manual, DebtPaymentType.valueOf(type), Money.cop(amount),
+                    Money.zeroCop(), LocalDate.parse("2026-03-14"), "nota", true, categoryId, methodId, "Pago deuda " + type + amount));
+
+            Map<String, Object> importedFootprint = paymentFootprint(imported);
+            Map<String, Object> manualFootprint = paymentFootprint(manual);
+            assertThat(importedFootprint).as("imported vs manual " + type + " " + amount).isEqualTo(manualFootprint);
+            assertThat(importedFootprint.get("payment.capital_amount")).isEqualTo(new BigDecimal(amount.toPlainString()).setScale(2));
+            assertThat((BigDecimal) importedFootprint.get("payment.interest_amount")).isEqualByComparingTo("0");
+            assertThat(importedFootprint.get("expenses.total")).as("one expense, no technical or reconciled duplicate").isEqualTo(1L);
+            assertThat(importedFootprint.get("expenses.reconciled")).isEqualTo(0L);
+            assertThat(importedFootprint.get("expense.source_type")).isEqualTo("DEBT_PAYMENT");
+            assertThat(importedFootprint.get("liquidity.n")).isEqualTo(1L);
+            assertThat((BigDecimal) importedFootprint.get("liquidity.total")).isEqualByComparingTo(amount.negate());
+            assertThat(importedFootprint.get("liquidity.fa")).isEqualTo(fx.financialAccountId());
+            assertThat(importedFootprint.get("state")).isEqualTo(amount.compareTo(new BigDecimal("1000")) == 0 ? "PAID" : "ACTIVE");
+        }
+    }
+
+    @Test
+    void interestOnlyDebtsAcceptOnlyCapitalPaymentsAndRejectInstallmentsWithAClearMessage() {
+        Fx fx = fixture();
+        asAdmin(fx);
+        linkPaymentMethodToFinancialAccount(fx);
+        ImportBatchView debts = preview(fx, ImportType.DEBTS, TestWorkbooks.workbook(DEBT_HEADERS, List.of(
+                row("Préstamo solo intereses", null, 5000, null, null, null, LocalDate.parse("2026-02-01"), null, null, null, null, "INTEREST_ONLY", "1.5%"))));
+        confirm(fx, debts, key(), false, false);
+        Long debtId = jdbc.queryForObject("SELECT id FROM debts WHERE account_id = ? AND name = 'Préstamo solo intereses'", Long.class, fx.accountId());
+        String label = "Préstamo solo intereses (#" + debtId + ")";
+
+        ImportBatchView preview = preview(fx, ImportType.EXPENSES, TestWorkbooks.workbook(EXPENSE_HEADERS, List.of(
+                row(LocalDate.parse("2026-03-14"), "Cuota", 100, fx.expenseCategory(), fx.paymentMethod(), "PAID", "SI", label, "INSTALLMENT", null, null, null),
+                row(LocalDate.parse("2026-03-15"), "Abono capital", 1200, fx.expenseCategory(), fx.paymentMethod(), "PAID", "SI", label, "CAPITAL_PAYMENT", null, null, null))));
+        var installment = preview.rows().get(0);
+        assertThat(installment.valid()).isFalse();
+        assertThat(installment.errors().getFirst().code()).isEqualTo("IMPORT_DEBT_INTEREST_ONLY_INSTALLMENT_NOT_SUPPORTED");
+        assertThat(installment.errors().getFirst().message()).contains("solo intereses").contains("CAPITAL_PAYMENT");
+        assertThat(preview.rows().get(1).valid()).isTrue();
+
+        confirm(fx, preview, key(), false, true);
+        assertThat(count("debt_payments WHERE debt_id = " + debtId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT remaining_amount FROM debts WHERE id = ?", BigDecimal.class, debtId)).isEqualByComparingTo("3800.00");
+        var payment = jdbc.queryForMap("SELECT payment_type, capital_amount, interest_amount FROM debt_payments WHERE debt_id = ?", debtId);
+        assertThat(payment.get("payment_type")).isEqualTo("CAPITAL_PAYMENT");
+        assertThat((BigDecimal) payment.get("interest_amount")).isEqualByComparingTo("0");
+        assertThat(count("expenses WHERE account_id = " + fx.accountId() + " AND description = 'Abono capital'")).isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------------------------------------ confirm semantics (all-or-nothing, explicit omission)
+
+    @Test
+    void noRowIsEverOmittedWithoutExplicitOmitInvalidRowsAndCountsAddUp() {
+        Fx fx = fixture();
+        asAdmin(fx);
+        byte[] file = expenses(fx, expense(fx, "2026-03-12", "Valida 1", 100, null), expense(fx, "2026-03-13", "Invalida", -5, null), expense(fx, "2026-03-14", "Valida 2", 300, null));
+        ImportBatchView preview = preview(fx, ImportType.EXPENSES, file);
+        assertThat(preview.invalidRows()).isEqualTo(1);
+
+        assertThatThrownBy(() -> confirm(fx, preview, key(), false, false)).isInstanceOf(BusinessRuleViolationException.class)
+                .extracting("code").isEqualTo("IMPORT_HAS_INVALID_ROWS");
+        assertThat(count("expenses WHERE account_id = " + fx.accountId())).as("nothing persisted").isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM import_batches WHERE id = ?", String.class, preview.batchId())).isEqualTo("PREVIEW");
+        assertThat(count("audit_events WHERE event_type = 'IMPORT_BATCH_CONFIRMED' AND aggregate_id = " + preview.batchId())).isZero();
+
+        ImportBatchView confirmed = confirm(fx, preview, key(), false, true);
+        assertThat(confirmed.result()).isEqualTo(new ImportBatchView.Result(2, 1, 0));
+        assertThat(confirmed.result().imported() + confirmed.result().omitted() + confirmed.result().rejected()).isEqualTo(preview.totalRows());
+        assertThat(count("expenses WHERE account_id = " + fx.accountId())).isEqualTo(2);
+    }
+
+    @Test
+    void rowsThatBecameInvalidSincePreviewNeverImportPartiallyWithoutAuthorization() {
+        Fx fx = fixture();
+        asAdmin(fx);
+        String second = "Tarjeta " + System.nanoTime();
+        jdbc.update("INSERT INTO payment_methods (account_id, name, normalized_name, type, status) VALUES (?, ?, ?, 'CASH', 'ACTIVE')", fx.accountId(), second, second.toLowerCase());
+        byte[] file = TestWorkbooks.workbook(EXPENSE_HEADERS, List.of(
+                expense(fx, "2026-03-12", "Con medio original", 100, null),
+                row(LocalDate.parse("2026-03-13"), "Con medio que desaparece", 200, fx.expenseCategory(), second, "PAID", "NO", null, null, null, null, null),
+                expense(fx, "2026-03-14", "Otra valida", 300, null)));
+        ImportBatchView preview = preview(fx, ImportType.EXPENSES, file);
+        assertThat(preview.invalidRows()).isZero();
+        jdbc.update("UPDATE payment_methods SET status = 'INACTIVE' WHERE account_id = ? AND name = ?", fx.accountId(), second);
+
+        assertThatThrownBy(() -> confirm(fx, preview, key(), false, false)).isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("dejaron de ser válidas").extracting("code").isEqualTo("IMPORT_HAS_INVALID_ROWS");
+        assertThat(count("expenses WHERE account_id = " + fx.accountId())).as("no partial import").isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM import_batches WHERE id = ?", String.class, preview.batchId())).isEqualTo("PREVIEW");
+
+        ImportBatchView confirmed = confirm(fx, preview, key(), false, true);
+        assertThat(confirmed.result()).isEqualTo(new ImportBatchView.Result(2, 0, 1));
+        assertThat(count("expenses WHERE account_id = " + fx.accountId())).isEqualTo(2);
+        assertThat(count("expenses WHERE account_id = " + fx.accountId() + " AND description = 'Con medio que desaparece'")).isZero();
     }
 
     // ------------------------------------------------------------------------------------------------ test configuration

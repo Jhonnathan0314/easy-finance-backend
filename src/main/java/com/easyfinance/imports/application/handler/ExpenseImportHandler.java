@@ -11,10 +11,8 @@ import com.easyfinance.debts.application.port.out.DebtRepositoryPort;
 import com.easyfinance.debts.domain.model.Debt;
 import com.easyfinance.debts.domain.model.DebtPaymentType;
 import com.easyfinance.debts.domain.model.DebtState;
-import com.easyfinance.expenses.application.command.CreateDebtPaymentExpenseCommand;
 import com.easyfinance.expenses.application.command.CreateImportedExpenseCommand;
 import com.easyfinance.expenses.application.port.in.CancelExpensePort;
-import com.easyfinance.expenses.application.port.in.CreateDebtPaymentExpensePort;
 import com.easyfinance.expenses.application.port.in.CreateImportedExpensePort;
 import com.easyfinance.expenses.domain.model.ExpensePaymentState;
 import com.easyfinance.imports.application.ImportContext;
@@ -112,7 +110,6 @@ public class ExpenseImportHandler implements ImportHandler {
     private final DebtRepositoryPort debtRepository;
     private final ParticipantResolver participantResolver;
     private final CreateImportedExpensePort createImportedExpensePort;
-    private final CreateDebtPaymentExpensePort createDebtPaymentExpensePort;
     private final RegisterDebtPaymentPort registerDebtPaymentPort;
     private final CancelExpensePort cancelExpensePort;
     private final ImportLookupPort lookup;
@@ -124,7 +121,6 @@ public class ExpenseImportHandler implements ImportHandler {
             DebtRepositoryPort debtRepository,
             ParticipantResolver participantResolver,
             CreateImportedExpensePort createImportedExpensePort,
-            CreateDebtPaymentExpensePort createDebtPaymentExpensePort,
             RegisterDebtPaymentPort registerDebtPaymentPort,
             CancelExpensePort cancelExpensePort,
             ImportLookupPort lookup
@@ -135,7 +131,6 @@ public class ExpenseImportHandler implements ImportHandler {
         this.debtRepository = debtRepository;
         this.participantResolver = participantResolver;
         this.createImportedExpensePort = createImportedExpensePort;
-        this.createDebtPaymentExpensePort = createDebtPaymentExpensePort;
         this.registerDebtPaymentPort = registerDebtPaymentPort;
         this.cancelExpensePort = cancelExpensePort;
         this.lookup = lookup;
@@ -244,8 +239,12 @@ public class ExpenseImportHandler implements ImportHandler {
                         row.error(DEBT, "IMPORT_DEBT_NOT_FOUND", "la deuda «" + debtText + "» no existe o no está activa; elíjala de la lista «Deudas activas».");
                     } else if (debt.state() != DebtState.ACTIVE) {
                         row.error(DEBT, "IMPORT_DEBT_NOT_ACTIVE", "la deuda «" + debt.name() + "» no está activa.");
-                    } else if (debt.isInterestOnly()) {
-                        row.error(DEBT, "IMPORT_DEBT_INTEREST_ONLY_NOT_SUPPORTED", "los pagos de deudas de solo intereses separan capital e interés y se registran desde la deuda.");
+                    } else if (debt.isInterestOnly() && debtType != DebtPaymentType.CAPITAL_PAYMENT) {
+                        // Contrato de Deudas: en solo intereses una cuota separa capital e interés. La hoja tiene un único «Monto», no se puede
+                        // repartir sin inventar datos; sólo el abono a capital (todo el monto es capital) es inequívoco.
+                        row.error(debtTypeName == null ? DEBT : DEBT_TYPE, "IMPORT_DEBT_INTEREST_ONLY_INSTALLMENT_NOT_SUPPORTED",
+                                "la deuda «" + debt.name() + "» es de solo intereses: una cuota separa capital e interés y no puede importarse con un único monto. "
+                                        + "Use TipoPagoDeuda = CAPITAL_PAYMENT para un abono a capital o registre la cuota desde la deuda.");
                     } else {
                         debtId = debt.id();
                         row.display(DEBT, debtLabel(debt));
@@ -338,13 +337,13 @@ public class ExpenseImportHandler implements ImportHandler {
             RowExecution.run(row.rowNumber(), () -> {
                 Money amount = Money.cop(p.amount());
                 if (p.appliesDebtPayment()) {
+                    // Misma ruta que el registro manual (POST .../debts/{id}/payments con createExpense=true): el caso de uso de Deudas crea el gasto
+                    // vinculado con el total del pago y aplica las mismas validaciones (propiedad de la cuenta financiera, categoría, medio de pago).
                     var debtPayment = registerDebtPaymentPort.registerDebtPayment(new RegisterDebtPaymentCommand(
-                            ctx.accountId(), p.participantId(), p.debtId(), p.debtPaymentType(), amount, p.date(),
-                            p.debtPaymentNotes() == null ? DEFAULT_DEBT_PAYMENT_NOTES : p.debtPaymentNotes(), false, null, null, null));
-                    var expense = createDebtPaymentExpensePort.createDebtPaymentExpense(new CreateDebtPaymentExpenseCommand(
-                            ctx.accountId(), p.categoryId(), p.paymentMethodId(), p.participantId(), p.debtId(), debtPayment.payment().id(),
-                            p.description(), amount, p.date()));
-                    expenseIds.add(expense.id());
+                            ctx.accountId(), p.participantId(), p.debtId(), p.debtPaymentType(), amount, Money.zeroCop(), p.date(),
+                            p.debtPaymentNotes() == null ? DEFAULT_DEBT_PAYMENT_NOTES : p.debtPaymentNotes(), true, p.categoryId(), p.paymentMethodId(),
+                            p.description()));
+                    expenseIds.add(debtPayment.createdExpenseId());
                     debtPaymentIds.add(debtPayment.payment().id());
                 } else {
                     var expense = createImportedExpensePort.createImportedExpense(new CreateImportedExpenseCommand(
