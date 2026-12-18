@@ -199,10 +199,9 @@ class AlertRecurrenceIT extends PeriodsITSupport {
         long line = jdbc.queryForObject("INSERT INTO project_budget_lines(account_id,project_id,category_id,name,planned_amount,status,line_type,idempotency_key,request_hash) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id", Long.class, fx.accountId(), project, expenseCategory, "Línea proyecto", new BigDecimal("100"), "ACTIVE", "DIRECT", "ef18-project-line-001", "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc");
         jdbc.update("INSERT INTO project_commitments(account_id,project_id,budget_line_id,description,expected_amount,expected_date,status,idempotency_key,request_hash) VALUES(?,?,?,?,?,?,?,?,?)", fx.accountId(), project, line, "Compromiso prueba", new BigDecimal("100"), due, "PLANNED", "ef18-project-commit-001", "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd");
         long fund = jdbc.queryForObject("INSERT INTO funds(account_id,name,normalized_name,kind,scope,target_amount,target_date,target_date_precision,idempotency_key,request_hash) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id", Long.class, fx.accountId(), "Fondo prueba", "fondo-prueba-" + fx.accountId(), "FUTURE_EXPENSE", "FAMILY", new BigDecimal("1000"), due, "EXACT", "ef18-fund-001", "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
-        jdbc.update("INSERT INTO fund_goal_profiles(account_id,fund_id,purpose,priority,goal_state,idempotency_key,request_hash) VALUES(?,?,?,?,?,?,?)", fx.accountId(), fund, "Meta prueba", "HIGH", "ACTIVE", "ef18-goal-001", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         alerts.refresh(fx.accountId());
         alerts.refresh(fx.accountId());
-        for (String kind : List.of("CARD_DUE", "BUDGET_THRESHOLD", "PROJECT_THRESHOLD", "GOAL_CONTRIBUTION")) {
+        for (String kind : List.of("CARD_DUE", "BUDGET_THRESHOLD", "PROJECT_THRESHOLD", "FUND_CONTRIBUTION")) {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM financial_alerts WHERE account_id=? AND kind=?", Integer.class, fx.accountId(), kind)).as(kind).isEqualTo(1);
         }
     }

@@ -271,17 +271,16 @@ final class ReportSheets {
     static final SqlSheet FONDOS = new SqlSheet("Fondos", List.of(
             Col.text("Fondo", 28), Col.en("Tipo", 16), Col.en("Alcance", 12), Col.text("Titular", 22), Col.text("Cuenta que lo respalda", 24), Col.en("Estado", 12),
             Col.money("Saldo a la fecha de corte"), Col.money("Meta"), Col.date("Fecha de la meta"), Col.en("Precisión de la fecha", 14), Col.pct("Avance hacia la meta"),
-            Col.money("Falta para la meta"), Col.money("Aporte esperado"), Col.num("Recurrencia (meses)"), Col.text("Propósito", 30), Col.en("Prioridad", 12), Col.en("Estado de la meta", 14),
+            Col.money("Falta para la meta"), Col.money("Aporte esperado"), Col.num("Recurrencia (meses)"),
             Col.en("Fiabilidad", 14), Col.text("Notas", 30)),
             """
             SELECT f.name, f.kind, f.scope, p.display_name, hfa.name, f.state, b.balance, f.target_amount, f.target_date, f.target_date_precision,
                    CASE WHEN f.target_amount > 0 THEN b.balance / f.target_amount END,
                    CASE WHEN f.target_amount > 0 THEN GREATEST(f.target_amount - b.balance, 0) END,
-                   f.expected_amount, f.recurrence_months, g.purpose, g.priority, g.goal_state, 'CONFIRMED', f.notes
+                   f.expected_amount, f.recurrence_months, 'CONFIRMED', f.notes
             FROM funds f
             LEFT JOIN participants p ON p.id = f.owner_participant_id
             LEFT JOIN financial_accounts hfa ON hfa.account_id = f.account_id AND hfa.id = f.held_financial_account_id
-            LEFT JOIN fund_goal_profiles g ON g.account_id = f.account_id AND g.fund_id = f.id
             LEFT JOIN LATERAL (SELECT COALESCE(SUM(CASE WHEN m.movement_type IN ('OPENING_BALANCE', 'CONTRIBUTION') THEN m.amount ELSE -m.amount END), 0) AS balance
                                FROM fund_movements m WHERE m.account_id = f.account_id AND m.fund_id = f.id AND m.status = 'ACTIVE' AND m.movement_date <= :cutoff) b ON TRUE
             WHERE f.account_id = :accountId
