@@ -84,9 +84,9 @@ public class CategoryImportHandler implements ImportHandler {
                 TemplateTexts.instructions("Crea categorías de gastos o ingresos en la cuenta (solo administradores).", List.of(
                         "• Una categoría que ya existe (mismo nombre, tipo y padre) se rechaza: no se sobrescribe ni se duplica.",
                         "• Solo hay un nivel de subcategorías: el padre debe ser una categoría sin padre.",
-                        "• Una subcategoría puede apuntar a un padre por nombre (CategoriaPadre) o por identificador (IdCategoriaPadre).")),
+                        "• Una subcategoría puede apuntar a un padre por nombre (CategoriaPadre) o por identificador (IdCategoriaPadre). El padre debe existir ANTES de importar: no puede crearse en el mismo archivo.")),
                 COLUMNS,
-                List.of(List.of("Mercado", "GASTO", "Compras del hogar", "ACTIVO", "", ""), List.of("Frutas", "GASTO", "", "ACTIVO", "Mercado", "")),
+                List.of(List.of("Mercado", "GASTO", "Compras del hogar", "ACTIVO", "", "")),
                 Map.of("Categorías", names.stream().sorted().distinct().toList()));
     }
 
