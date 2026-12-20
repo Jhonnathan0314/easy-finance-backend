@@ -250,7 +250,9 @@ public abstract class LiquidityITSupport extends PeriodsJwtITSupport {
     protected com.fasterxml.jackson.databind.node.ObjectNode analyticsSnapshot(Actor who, long accountId) throws Exception {
         var out = JSON.createObjectNode();
         for (String path : ANALYTICS) {
-            Reply r = httpGet(who, api(accountId) + path);
+            // legacy meaning of the monthly summary = income by received date; the default basis is now the financial period (reception month + 1)
+            String legacyPath = path.contains("monthly-summary") ? path + "&incomeBasis=RECEIVED" : path.contains("incomes-by-category") ? path + "&incomeBasis=RECEIVED" : path;
+            Reply r = httpGet(who, api(accountId) + legacyPath);
             var node = JSON.createObjectNode();
             node.put("status", r.status());
             node.set("body", normalize(r.body()));
