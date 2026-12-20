@@ -185,6 +185,7 @@ class ReportIncomePeriodIT extends ExportsITSupport {
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
         var monthly = json.readTree(get(base + "/monthly-summary?year=2026&month=12&periodType=FINANCIAL_CYCLE", admin.bearer()).getContentAsString());
         var cat = json.readTree(get(base + "/incomes-by-category?from=2026-11-15&to=2026-12-14&incomeBasis=ASSIGNED&status=ACTIVE", admin.bearer()).getContentAsString());
+        var cashflow = json.readTree(get(base + "/cashflow-summary?from=2026-11-15&to=2026-12-14", admin.bearer()).getContentAsString());
         BigDecimal fromCategories = BigDecimal.ZERO;
         for (var item : cat.get("items")) fromCategories = fromCategories.add(new BigDecimal(item.get("amount").asText()));
         try (XlsxBook b = report("2026-11-15", "2026-12-14")) {
@@ -193,6 +194,8 @@ class ReportIncomePeriodIT extends ExportsITSupport {
             assertThat(summed(b.rows("Ingresos"))).isEqualByComparingTo(total);
             assertThat(new BigDecimal(monthly.get("assignedIncome").asText())).isEqualByComparingTo(total);
             assertThat(fromCategories).isEqualByComparingTo(total);
+            assertThat(new BigDecimal(cashflow.get("assignedIncome").asText())).isEqualByComparingTo(total);
+            assertThat(new BigDecimal(cashflow.get("totalIncome").asText())).as("default basis = ASSIGNED").isEqualByComparingTo(total);
             assertThat(new BigDecimal(cat.get("incomeBridge").get("assigned").asText())).isEqualByComparingTo(total);
         }
     }

@@ -21,8 +21,14 @@ public record CashflowSummaryResponseDto(
         @Schema(description = "Informational EF-03 reconciliation figures (all non-negative, not necessarily additive). Zero when the period has no reconciliations.")
         ReconciliationSummaryDto reconciliation,
         Instant generatedAt,
-        @Schema(description = "Siempre RECEIVED: el flujo de caja real usa la fecha de recepcion de los ingresos.")
+        @Schema(description = "Base de ingresos de totalIncome y netCashflow: ASSIGNED (periodo financiero efectivo, por defecto) o RECEIVED (fecha de recepcion, caja real).")
         String incomeBasis,
+        @Schema(description = "Ingresos del rango por fecha de recepcion (caja), siempre presente.")
+        BigDecimal receivedIncome,
+        @Schema(description = "Ingresos asignados al periodo financiero (inicio de la ventana de su periodo efectivo dentro de [from,to]), siempre presente.")
+        BigDecimal assignedIncome,
+        @Schema(description = "receivedIncome menos totalOutflow: neto de caja real por fecha de recepcion.")
+        BigDecimal netReceivedCashflow,
         @Schema(description = "Informativo: los mismos ingresos del rango por fecha de recepcion y por periodo financiero.")
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         IncomeBridgeDto incomeBridge

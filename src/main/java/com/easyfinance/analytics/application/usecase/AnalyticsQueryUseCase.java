@@ -102,9 +102,10 @@ public class AnalyticsQueryUseCase implements
     @Transactional(readOnly = true)
     public CashflowSummaryResponse getCashflowSummary(CashflowSummaryQuery query) {
         requireActiveMember(query.accountId());
-        // Real cash: totalIncome stays by received date. The bridge only informs what the same incomes are by financial period.
-        return analyticsQueryPort.getCashflowSummary(query).withIncomeBridge(analyticsQueryPort.getIncomeBridge(
-                query.accountId(), query.from(), query.to(), query.categoryId(), query.participantId(), null, assignedWindows(query.accountId(), query.from(), query.to())));
+        // Expenses and debt payments are by their own date. Income follows the chosen basis: ASSIGNED (default) = financial period, RECEIVED = real cash by received date.
+        var bridge = analyticsQueryPort.getIncomeBridge(
+                query.accountId(), query.from(), query.to(), query.categoryId(), query.participantId(), null, assignedWindows(query.accountId(), query.from(), query.to()));
+        return analyticsQueryPort.getCashflowSummary(query).withIncomeBasis(query.received(), bridge);
     }
 
     @Override
@@ -126,7 +127,11 @@ public class AnalyticsQueryUseCase implements
             List<CashflowItem> items = analyticsQueryPort.getCashflowByCycles(query.accountId(), query.from(), query.to(), query.participantId(), periods).stream()
                     .map(item -> item.withRange(byLabel.get(item.period()).start(), byLabel.get(item.period()).end()))
                     .toList();
-            return new CashflowResponse(query.accountId(), query.from(), query.to(), query.groupBy(), items, mode.name());
+            boolean received = query.incomeBasis() == com.easyfinance.income.application.query.IncomeBasis.RECEIVED;
+            if (!received) {
+                items = withAssignedIncome(query, periods, items);
+            }
+            return new CashflowResponse(query.accountId(), query.from(), query.to(), query.groupBy(), items, mode.name(), received ? "RECEIVED" : "ASSIGNED");
         }
         return new CashflowResponse(
                 query.accountId(),
@@ -134,8 +139,29 @@ public class AnalyticsQueryUseCase implements
                 query.to(),
                 query.groupBy(),
                 analyticsQueryPort.getCashflow(query.accountId(), query.from(), query.to(), query.groupBy(), query.participantId()),
-                PeriodType.CALENDAR_MONTH.name()
+                PeriodType.CALENDAR_MONTH.name(),
+                "RECEIVED"
         );
+    }
+
+    /**
+     * groupBy=CYCLE on the ASSIGNED basis: each period's income is the one of its LABEL (explicit assignment or reception month + 1), for the periods whose window start lies in
+     * [from,to] (the same membership as every ASSIGNED query); outflows stay by date. Periods with no activity are omitted, as in the received series.
+     */
+    private List<CashflowItem> withAssignedIncome(CashflowQuery query, List<ResolvedPeriod> periods, List<CashflowItem> received) {
+        Map<String, CashflowItem> byLabel = received.stream().collect(Collectors.toMap(CashflowItem::period, Function.identity()));
+        List<CashflowItem> out = new java.util.ArrayList<>();
+        for (ResolvedPeriod p : periods) {
+            CashflowItem base = byLabel.get(p.label().toString());
+            java.math.BigDecimal simple = base == null ? java.math.BigDecimal.ZERO : base.simpleExpenseOutflow();
+            java.math.BigDecimal debt = base == null ? java.math.BigDecimal.ZERO : base.debtPaymentOutflow();
+            boolean member = !p.start().isBefore(query.from()) && !p.start().isAfter(query.to());
+            java.math.BigDecimal income = member ? analyticsQueryPort.getAssignedIncomeOfPeriod(query.accountId(), query.participantId(), p) : java.math.BigDecimal.ZERO;
+            if (income.signum() == 0 && simple.signum() == 0 && debt.signum() == 0) continue;
+            java.math.BigDecimal outflow = simple.add(debt);
+            out.add(new CashflowItem(p.label().toString(), income, simple, debt, outflow, income.subtract(outflow), p.start(), p.end()));
+        }
+        return out;
     }
 
     @Override

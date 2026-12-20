@@ -12,9 +12,14 @@ public record CashflowResponse(
         LocalDate to,
         CashflowGroupBy groupBy,
         List<CashflowItem> items,
-        String periodType
+        String periodType,
+        String incomeBasis
 ) {
     public CashflowResponse(Long accountId, LocalDate from, LocalDate to, CashflowGroupBy groupBy, List<CashflowItem> items) {
-        this(accountId, from, to, groupBy, items, null);
+        this(accountId, from, to, groupBy, items, null, "RECEIVED");
+    }
+
+    public CashflowResponse(Long accountId, LocalDate from, LocalDate to, CashflowGroupBy groupBy, List<CashflowItem> items, String periodType) {
+        this(accountId, from, to, groupBy, items, periodType, "RECEIVED");
     }
 }

@@ -382,6 +382,13 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
     }
 
     @Override
+    public BigDecimal getAssignedIncomeOfPeriod(Long accountId, Long participantId, com.easyfinance.periods.domain.ResolvedPeriod period) {
+        MapSqlParameterSource params = new MapSqlParameterSource().addValue("accountId", accountId).addValue("participantId", participantId).addValue("status", null)
+                .addValue("categoryId", null);
+        return namedJdbcTemplate.queryForObject("SELECT COALESCE(SUM(i.amount), 0) FROM " + assignedIncomeSource(List.of(period), null, null, participantId) + " i", params, BigDecimal.class);
+    }
+
+    @Override
     public List<PaymentMethodAmountItem> getExpensesByPaymentMethod(ExpenseBreakdownQuery query) {
         MapSqlParameterSource params = expenseParams(query.accountId(), query.from(), query.to(), query.categoryId(), query.paymentMethodId(), query.participantId())
                 .addValue("paymentState", enumName(query.paymentState()))

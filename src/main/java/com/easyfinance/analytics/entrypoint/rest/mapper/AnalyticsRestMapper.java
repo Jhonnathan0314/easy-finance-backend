@@ -156,7 +156,10 @@ public final class AnalyticsRestMapper {
                 response.totalDebtPaymentAlreadyWithheld(),
                 toDto(response.reconciliation()),
                 response.generatedAt(),
-                "RECEIVED",
+                response.incomeBasis(),
+                response.receivedIncome(),
+                response.assignedIncome(),
+                response.netReceivedCashflow(),
                 toDto(response.incomeBridge())
         );
     }
@@ -181,7 +184,8 @@ public final class AnalyticsRestMapper {
                 response.to(),
                 response.groupBy().name(),
                 response.items().stream().map(AnalyticsRestMapper::toDto).toList(),
-                response.periodType()
+                response.periodType(),
+                response.incomeBasis()
         );
     }
 

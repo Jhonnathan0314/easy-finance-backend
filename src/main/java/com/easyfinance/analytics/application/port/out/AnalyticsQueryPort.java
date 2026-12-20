@@ -52,6 +52,9 @@ public interface AnalyticsQueryPort {
             Long accountId, LocalDate from, LocalDate to, Long categoryId, Long participantId,
             com.easyfinance.income.domain.model.IncomeStatus status, java.util.List<com.easyfinance.periods.domain.ResolvedPeriod> windows);
 
+    /** Income assigned to one financial period (effective label = the period's label), ACTIVE incomes, optional participant filter. */
+    java.math.BigDecimal getAssignedIncomeOfPeriod(Long accountId, Long participantId, com.easyfinance.periods.domain.ResolvedPeriod period);
+
     List<PaymentMethodAmountItem> getExpensesByPaymentMethod(ExpenseBreakdownQuery query);
 
     List<PaymentMethodTypeAmountItem> getExpensesByPaymentMethodType(ExpenseBreakdownQuery query);

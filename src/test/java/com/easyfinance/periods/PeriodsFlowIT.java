@@ -363,7 +363,7 @@ class PeriodsFlowIT extends PeriodsITSupport {
         assertThat(retro.totalIncome()).isEqualByComparingTo("600");
         assertThat(retro.cycleStartDay()).isEqualTo(15);
 
-        CashflowResponse byCycle = cashflow.getCashflow(new CashflowQuery(fx.accountId(), d("2026-12-01"), d("2027-02-14"), CashflowGroupBy.CYCLE, null, null, null));
+        CashflowResponse byCycle = cashflow.getCashflow(new CashflowQuery(fx.accountId(), d("2026-12-01"), d("2027-02-14"), CashflowGroupBy.CYCLE, null, null, null, com.easyfinance.income.application.query.IncomeBasis.RECEIVED)); // protects cycle cuts by received date
         assertThat(byCycle.items()).hasSize(3);
         assertThat(byCycle.items().get(0).periodStart()).isEqualTo(d("2026-12-01"));
         assertThat(byCycle.items().get(0).periodEnd()).isEqualTo(d("2026-12-14"));
@@ -386,7 +386,7 @@ class PeriodsFlowIT extends PeriodsITSupport {
         income(fx.accountId(), cat, fx.admin(), 200, "2026-11-01");
         income(fx.accountId(), cat, fx.admin(), 400, "2026-11-30");
         currentUser.as(fx.admin());
-        var cycle = cashflow.getCashflow(new CashflowQuery(fx.accountId(), d("2026-10-01"), d("2026-11-30"), CashflowGroupBy.CYCLE, null, null, null));
+        var cycle = cashflow.getCashflow(new CashflowQuery(fx.accountId(), d("2026-10-01"), d("2026-11-30"), CashflowGroupBy.CYCLE, null, null, null, com.easyfinance.income.application.query.IncomeBasis.RECEIVED)); // protects cycle cuts by received date
         var month = cashflow.getCashflow(new CashflowQuery(fx.accountId(), d("2026-10-01"), d("2026-11-30"), CashflowGroupBy.MONTH, null));
         assertThat(cycle.items()).extracting(i -> i.totalIncome().intValue()).isEqualTo(month.items().stream().map(i -> i.totalIncome().intValue()).toList());
         assertThat(cycle.items()).extracting(i -> i.totalIncome().intValue()).containsExactly(100, 600);

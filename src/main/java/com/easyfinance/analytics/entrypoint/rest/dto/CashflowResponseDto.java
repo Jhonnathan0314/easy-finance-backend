@@ -15,6 +15,8 @@ public record CashflowResponseDto(
         List<CashflowItemDto> items,
         @Schema(description = "Solo con groupBy=CYCLE: modo con el que se cortaron los ciclos (FINANCIAL_CYCLE por defecto, CALENDAR_MONTH o RETROSPECTIVE_CYCLE).")
         @JsonInclude(JsonInclude.Include.NON_NULL)
-        String periodType
+        String periodType,
+        @Schema(description = "Base de ingresos de totalIncome: ASSIGNED (periodo financiero efectivo; por defecto con groupBy=CYCLE) o RECEIVED (fecha de recepcion; siempre con DAY/WEEK/MONTH).")
+        String incomeBasis
 ) {
 }

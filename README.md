@@ -762,7 +762,7 @@ Analytics definitions:
 - `totalIncome`: active incomes in the requested month.
 - `totalExpenses`: active expenses in the requested month.
 - `netBalance`: `totalIncome - totalExpenses`.
-- `cashflow-summary` and `cashflow` represent real cash movements only.
+- `cashflow-summary` (and `cashflow` with `groupBy=CYCLE`) take income by the effective financial period by default (`incomeBasis=ASSIGNED`: explicit assignment, otherwise reception month + 1); `incomeBasis=RECEIVED` gives real cash by received date (always the case for `cashflow` DAY/WEEK/MONTH). Expenses and debt payments are always by their own date; `receivedIncome`, `assignedIncome` and `netReceivedCashflow` expose both views.
 - Cashflow includes active incomes, active simple expenses with `paymentState = PAID`, and active debt payments for non-cancelled debts.
 - Cashflow excludes expenses with `sourceType = DEBT_PAYMENT` because the real outflow is already represented by the debt payment.
 - Cashflow excludes full `INSTALLMENT` expense purchase amounts from the purchase date and excludes `SIMPLE` expenses with `PENDING` or `PARTIAL` payment state until partial payment amounts exist in the model.

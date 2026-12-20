@@ -251,7 +251,7 @@ public abstract class LiquidityITSupport extends PeriodsJwtITSupport {
         var out = JSON.createObjectNode();
         for (String path : ANALYTICS) {
             // legacy meaning of the monthly summary = income by received date; the default basis is now the financial period (reception month + 1)
-            String legacyPath = path.contains("monthly-summary") ? path + "&incomeBasis=RECEIVED" : path.contains("incomes-by-category") ? path + "&incomeBasis=RECEIVED" : path;
+            String legacyPath = path.contains("monthly-summary") ? path + "&incomeBasis=RECEIVED" : (path.contains("incomes-by-category") || path.contains("cashflow-summary")) ? path + "&incomeBasis=RECEIVED" : path;
             Reply r = httpGet(who, api(accountId) + legacyPath);
             var node = JSON.createObjectNode();
             node.put("status", r.status());
