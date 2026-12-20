@@ -964,8 +964,8 @@ class DebtPaymentReconciliationIT {
                 System.out.println("OBS|" + treatment + "|cashflow " + period[0] + ".." + period[1] + " debt=" + c.totalDebtPaymentOutflow() + " simple=" + c.totalSimpleExpenseOutflow() + " out=" + c.totalOutflow() + " net=" + c.netCashflow());
             }
             // monthly-summary / netCashBalance / conceptual
-            MonthlySummaryResponse mJune = analytics.getMonthlySummary(fx.accountId(), 2026, 6, jun1, jun30);
-            MonthlySummaryResponse mJuly = analytics.getMonthlySummary(fx.accountId(), 2026, 7, jul1, jul31);
+            MonthlySummaryResponse mJune = analytics.getMonthlySummary(fx.accountId(), 2026, 6, jun1, jun30).withIncomeBasis(true);
+            MonthlySummaryResponse mJuly = analytics.getMonthlySummary(fx.accountId(), 2026, 7, jul1, jul31).withIncomeBasis(true);
             assertThat(mJune.netCashBalance()).isEqualByComparingTo("-1699800");
             assertThat(mJuly.netCashBalance()).isEqualByComparingTo(new BigDecimal(expectedJulyCash).negate());
             assertThat(mJune.totalExpenses()).isEqualByComparingTo("0");           // the generated expense is excluded, the original is in July
@@ -1264,7 +1264,7 @@ class DebtPaymentReconciliationIT {
     private Totals totals(Fx fx, LocalDate from, LocalDate to) {
         CashflowSummaryResponse cash = analytics.getCashflowSummary(new CashflowSummaryQuery(fx.accountId(), from, to, null, null, null));
         var expenses = analytics.getExpenseSummary(new ExpenseSummaryQuery(fx.accountId(), from, to, null, null, null, null, null, null));
-        MonthlySummaryResponse monthly = analytics.getMonthlySummary(fx.accountId(), from.getYear(), from.getMonthValue(), from, to);
+        MonthlySummaryResponse monthly = analytics.getMonthlySummary(fx.accountId(), from.getYear(), from.getMonthValue(), from, to).withIncomeBasis(true); // cash/received view: these tests protect cash and legacy net balance, not income by period
         String categories = analytics.getExpensesByCategory(new ExpenseBreakdownQuery(fx.accountId(), from, to, null, null, null, null, null, null)).toString();
         String methods = analytics.getExpensesByPaymentMethod(new ExpenseBreakdownQuery(fx.accountId(), from, to, null, null, null, null, null, null)).toString();
         String series = analytics.getCashflow(fx.accountId(), from, to, com.easyfinance.analytics.application.query.CashflowGroupBy.DAY, null).toString();

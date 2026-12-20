@@ -347,19 +347,19 @@ class PeriodsFlowIT extends PeriodsITSupport {
         config.set(new SetPeriodConfig(fx.accountId(), 15, 2027, 1));
 
         // default (no periodType) = calendar month, unchanged by the configuration
-        MonthlySummaryResponse calendar = monthly.getMonthlySummary(new MonthlyAnalyticsQuery(fx.accountId(), 2027, 1));
+        MonthlySummaryResponse calendar = monthly.getMonthlySummary(new MonthlyAnalyticsQuery(fx.accountId(), 2027, 1, null, null, com.easyfinance.income.application.query.IncomeBasis.RECEIVED)); // this test protects window parity by RECEIVED date
         assertThat(calendar.totalIncome()).isEqualByComparingTo("1200"); // 01-14 + 01-15
         assertThat(calendar.periodType()).isEqualTo("CALENDAR_MONTH");
         assertThat(calendar.periodStart()).isEqualTo(d("2027-01-01"));
         assertThat(calendar.periodEnd()).isEqualTo(d("2027-01-31"));
 
-        MonthlySummaryResponse cycle = monthly.getMonthlySummary(new MonthlyAnalyticsQuery(fx.accountId(), 2027, 1, PeriodType.FINANCIAL_CYCLE, null));
+        MonthlySummaryResponse cycle = monthly.getMonthlySummary(new MonthlyAnalyticsQuery(fx.accountId(), 2027, 1, PeriodType.FINANCIAL_CYCLE, null, com.easyfinance.income.application.query.IncomeBasis.RECEIVED));
         assertThat(cycle.totalIncome()).isEqualByComparingTo("600"); // 12-15 .. 01-14
         assertThat(cycle.periodType()).isEqualTo("FINANCIAL_CYCLE");
         assertThat(cycle.periodStart()).isEqualTo(d("2026-12-15"));
         assertThat(cycle.periodEnd()).isEqualTo(d("2027-01-14"));
 
-        MonthlySummaryResponse retro = monthly.getMonthlySummary(new MonthlyAnalyticsQuery(fx.accountId(), 2027, 1, PeriodType.RETROSPECTIVE_CYCLE, 15));
+        MonthlySummaryResponse retro = monthly.getMonthlySummary(new MonthlyAnalyticsQuery(fx.accountId(), 2027, 1, PeriodType.RETROSPECTIVE_CYCLE, 15, com.easyfinance.income.application.query.IncomeBasis.RECEIVED));
         assertThat(retro.totalIncome()).isEqualByComparingTo("600");
         assertThat(retro.cycleStartDay()).isEqualTo(15);
 
