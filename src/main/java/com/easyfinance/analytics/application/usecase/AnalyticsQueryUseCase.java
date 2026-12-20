@@ -104,7 +104,7 @@ public class AnalyticsQueryUseCase implements
         requireActiveMember(query.accountId());
         // Real cash: totalIncome stays by received date. The bridge only informs what the same incomes are by financial period.
         return analyticsQueryPort.getCashflowSummary(query).withIncomeBridge(analyticsQueryPort.getIncomeBridge(
-                query.accountId(), query.from(), query.to(), query.categoryId(), query.participantId(), null, assignedWindowStarts(query.accountId())));
+                query.accountId(), query.from(), query.to(), query.categoryId(), query.participantId(), null, assignedWindows(query.accountId(), query.from(), query.to())));
     }
 
     @Override
@@ -178,7 +178,7 @@ public class AnalyticsQueryUseCase implements
     @Transactional(readOnly = true)
     public CategoryBreakdownResponse getIncomesByCategory(IncomeBreakdownQuery query) {
         requireActiveMember(query.accountId());
-        Map<YearMonth, LocalDate> starts = assignedWindowStarts(query.accountId());
+        List<ResolvedPeriod> starts = assignedWindows(query.accountId(), query.from(), query.to());
         boolean assigned = query.incomeBasis() != IncomeBasis.RECEIVED;
         return new CategoryBreakdownResponse(
                 query.accountId(),
@@ -190,18 +190,11 @@ public class AnalyticsQueryUseCase implements
         );
     }
 
-    /** Start of the window of every period that has explicitly assigned incomes, read with the account's operative configuration. */
-    private Map<YearMonth, LocalDate> assignedWindowStarts(Long accountId) {
-        List<YearMonth> labels = analyticsQueryPort.assignedIncomeLabels(accountId);
-
-        if (labels == null || labels.isEmpty()) {
-            return Map.of();
-        }
-
+    /** The account's operative periods whose window START lies in [from,to]: the single membership criterion of the ASSIGNED basis (automatic and explicit alike). */
+    private List<ResolvedPeriod> assignedWindows(Long accountId, LocalDate from, LocalDate to) {
         PeriodResolver resolver = periodResolution.operative(accountId);
-        Map<YearMonth, LocalDate> starts = new TreeMap<>();
-        labels.forEach(label -> starts.put(label, resolver.resolve(label).start()));
-        return starts;
+        return resolver.range(resolver.labelOf(from), resolver.labelOf(to).plusMonths(1)).stream()
+                .filter(p -> !p.start().isBefore(from) && !p.start().isAfter(to)).toList();
     }
 
     @Override

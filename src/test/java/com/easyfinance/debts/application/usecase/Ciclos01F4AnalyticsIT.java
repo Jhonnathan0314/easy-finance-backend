@@ -169,7 +169,7 @@ class Ciclos01F4AnalyticsIT extends InterestOnlyITSupport {
     }
 
     @Test
-    void withoutAssignmentsBothBasesAreIdenticalForAnyRange() {
+    void withoutAssignmentsBothBasesAreIdenticalForRangesAlignedToPeriodWindows() {
         Fx fx = fixture();
         uniformDay(fx, 15);
         long cat = incomeCategory(fx, "Extra");
@@ -177,7 +177,7 @@ class Ciclos01F4AnalyticsIT extends InterestOnlyITSupport {
         income(fx, cat, "200.20", LocalDate.of(2026, 12, 15));
         income(fx, cat, "300.30", LocalDate.of(2027, 1, 31));
         for (LocalDate[] range : new LocalDate[][]{
-                {LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31)}, {LocalDate.of(2026, 12, 15), LocalDate.of(2027, 1, 14)}, {LocalDate.of(2026, 1, 1), LocalDate.of(2027, 12, 31)}}) {
+                {LocalDate.of(2026, 11, 15), LocalDate.of(2026, 12, 14)}, {LocalDate.of(2026, 12, 15), LocalDate.of(2027, 1, 14)}, {LocalDate.of(2026, 1, 1), LocalDate.of(2027, 12, 31)}}) {
             var assigned = byCategory(fx, range[0], range[1], null, null, IncomeBasis.ASSIGNED);
             var received = byCategory(fx, range[0], range[1], null, null, IncomeBasis.RECEIVED);
             assertThat(assigned.items()).usingRecursiveComparison().isEqualTo(received.items());

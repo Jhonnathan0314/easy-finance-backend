@@ -15,7 +15,10 @@ import com.easyfinance.liquidity.application.usecase.LiquidityQueryUseCase;
 import com.easyfinance.networth.application.response.NetWorthViews.AssetLine;
 import com.easyfinance.networth.application.response.NetWorthViews.NetWorthView;
 import com.easyfinance.networth.application.usecase.NetWorthUseCase;
+import com.easyfinance.periods.application.service.PeriodResolutionService;
+import com.easyfinance.periods.domain.PeriodResolver;
 import com.easyfinance.periods.domain.PeriodType;
+import com.easyfinance.periods.domain.ResolvedPeriod;
 import com.easyfinance.shared.application.BusinessClock;
 import com.easyfinance.shared.application.CurrentUser;
 import com.easyfinance.shared.application.CurrentUserProvider;
@@ -39,6 +42,7 @@ import java.math.BigDecimal;
 import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -69,10 +73,11 @@ public class FinancialReportService {
     private final AuditEventPort audit;
     private final ExportConcurrencyGuard guard;
     private final SimpleCardQueryUseCase cards;
+    private final PeriodResolutionService periods;
 
     public FinancialReportService(JdbcTemplate jdbc, PlatformTransactionManager txManager, AccountAuthorizationService auth, CurrentUserProvider currentUser,
                                   BusinessClock clock, LiquidityQueryUseCase liquidity, NetWorthUseCase netWorth, FinancialFlowsUseCase flows, GetBudgetPort budgets,
-                                  AssetValuationReader assetReader, AuditEventPort audit, ExportConcurrencyGuard guard, SimpleCardQueryUseCase cards) {
+                                  AssetValuationReader assetReader, AuditEventPort audit, ExportConcurrencyGuard guard, SimpleCardQueryUseCase cards, PeriodResolutionService periods) {
         JdbcTemplate cursorJdbc = new JdbcTemplate(jdbc.getDataSource());
         cursorJdbc.setFetchSize(FETCH_SIZE);
         this.named = new NamedParameterJdbcTemplate(cursorJdbc);
@@ -88,6 +93,7 @@ public class FinancialReportService {
         this.audit = audit;
         this.guard = guard;
         this.cards = cards;
+        this.periods = periods;
     }
 
     /** Valida, reserva cupo, construye el libro y registra la auditoría. El llamador debe cerrar el handle (libera cupo y temporales). */
@@ -143,7 +149,8 @@ public class FinancialReportService {
         List<String> notes = new ArrayList<>();
 
         // 1) movimientos
-        sqlSheet(wb, styles, ReportSheets.INGRESOS, params, counts, truncated);
+        String windows = ReportSheets.windowsTable(incomeWindows(ctx));
+        sqlSheet(wb, styles, ReportSheets.ingresos(windows), params, counts, truncated);
         sqlSheet(wb, styles, ReportSheets.GASTOS, params, counts, truncated);
         budgetsSheet(wb, styles, ctx, counts, truncated, notes);
         sqlSheet(wb, styles, ReportSheets.DEUDAS, params, counts, truncated);
@@ -178,7 +185,7 @@ public class FinancialReportService {
             notes.add("La deuda de tarjetas del Patrimonio (" + nw.components().cardLiabilities().toPlainString() + ") difiere de la del módulo Tarjetas (" + cardTotals.debt().toPlainString()
                     + "): usan fuentes distintas; la hoja «Tarjetas de crédito» sigue al módulo Tarjetas.");
         }
-        Totals totals = totals(ctx, params, notes);
+        Totals totals = totals(ctx, params, notes, windows);
         summary.fill(ctx, accountName, totals, nw, cardTotals, counts, truncated, notes);
         counts.put("Resumen", 1L);
 
@@ -191,6 +198,32 @@ public class FinancialReportService {
         metadata.put("truncatedSheets", truncated);
         audit.record(new AuditEvent("FINANCIAL_REPORT_EXPORTED", "FINANCIAL_REPORT", ctx.accountId(), ctx.accountId(), user.userId(), user.participantId(), metadata, null, null));
         return counts;
+    }
+
+    /** Ventanas contiguas de los períodos financieros (resolver operativo de la cuenta) que cubren todas las fechas de ingresos y todas las etiquetas explícitas. */
+    private List<ResolvedPeriod> incomeWindows(ReportContext ctx) {
+        PeriodResolver resolver = periods.operative(ctx.accountId());
+        var r = named.queryForMap("SELECT MIN(income_date) AS d0, MAX(income_date) AS d1, MIN(assigned_period_year * 12 + assigned_period_month - 1) AS l0, "
+                + "MAX(assigned_period_year * 12 + assigned_period_month - 1) AS l1 FROM incomes WHERE account_id = :accountId", new MapSqlParameterSource("accountId", ctx.accountId()));
+        YearMonth first = resolver.labelOf(ctx.today());
+        YearMonth last = first;
+        if (r.get("d0") != null) {
+            first = min(first, resolver.labelOf(((java.sql.Date) r.get("d0")).toLocalDate()));
+            last = max(last, resolver.labelOf(((java.sql.Date) r.get("d1")).toLocalDate()));
+        }
+        if (r.get("l0") != null) {
+            first = min(first, YearMonth.of(0, 1).plusMonths(((Number) r.get("l0")).longValue()));
+            last = max(last, YearMonth.of(0, 1).plusMonths(((Number) r.get("l1")).longValue()));
+        }
+        return resolver.range(first, last);
+    }
+
+    private static YearMonth min(YearMonth a, YearMonth b) {
+        return a.isBefore(b) ? a : b;
+    }
+
+    private static YearMonth max(YearMonth a, YearMonth b) {
+        return a.isAfter(b) ? a : b;
     }
 
     private static MapSqlParameterSource params(ReportContext ctx) {
@@ -575,13 +608,12 @@ public class FinancialReportService {
                   BigDecimal projectsBudget, BigDecimal projectsExecuted, List<String> coverage) {
     }
 
-    Totals totals(ReportContext ctx, MapSqlParameterSource p, List<String> notes) {
+    Totals totals(ReportContext ctx, MapSqlParameterSource p, List<String> notes, String windows) {
         var inc = named.queryForMap("SELECT COALESCE(SUM(amount) FILTER (WHERE status = 'ACTIVE'), 0) AS s, COUNT(*) FILTER (WHERE status = 'ACTIVE') AS n, COUNT(*) FILTER (WHERE status = 'CANCELLED') AS c "
                 + "FROM incomes i WHERE i.account_id = :accountId AND " + ReportSheets.range("i.income_date"), p);
-        BigDecimal assigned = named.queryForObject("SELECT COALESCE(SUM(i.amount), 0) FROM incomes i WHERE i.account_id = :accountId AND i.status = 'ACTIVE' AND ("
-                + "(i.assigned_period_year IS NOT NULL AND make_date(i.assigned_period_year, i.assigned_period_month, 1) BETWEEN date_trunc('month', COALESCE(CAST(:from AS date), DATE '1900-01-01'))::date "
-                + "AND date_trunc('month', COALESCE(CAST(:to AS date), DATE '2999-12-31'))::date) OR (i.assigned_period_year IS NULL AND "
-                + "i.income_date BETWEEN COALESCE(CAST(:from AS date), DATE '1900-01-01') AND COALESCE(CAST(:to AS date), DATE '2999-12-31')))", p, BigDecimal.class);
+        // Mismo criterio que la hoja Ingresos y que la analítica ASSIGNED: período efectivo (explícito prevalece; automático por la ventana de su fecha de recepción).
+        BigDecimal assigned = named.queryForObject("SELECT COALESCE(SUM(i.amount), 0) FROM incomes i " + ReportSheets.effectiveIncomeJoin(windows)
+                + " WHERE i.account_id = :accountId AND i.status = 'ACTIVE' AND " + ReportSheets.effectiveIncomeRange(), p, BigDecimal.class);
         var exp = named.queryForMap("SELECT COALESCE(SUM(e.amount) FILTER (WHERE " + ReportSheets.EXPENSE_COUNTED + "), 0) AS s, COUNT(*) FILTER (WHERE " + ReportSheets.EXPENSE_COUNTED + ") AS n, "
                 + "COALESCE(SUM(e.amount) FILTER (WHERE e.status = 'ACTIVE' AND NOT (" + ReportSheets.EXPENSE_COUNTED + ")), 0) AS xs, COUNT(*) FILTER (WHERE e.status = 'ACTIVE' AND NOT (" + ReportSheets.EXPENSE_COUNTED + ")) AS xn, "
                 + "COUNT(*) FILTER (WHERE e.status = 'CANCELLED') AS c FROM expenses e " + ReportSheets.RECONCILED_PAYMENTS_JOIN + " WHERE e.account_id = :accountId AND " + ReportSheets.range("e.expense_date"), p);
