@@ -110,7 +110,8 @@ public class AnalyticsController {
             @RequestParam LocalDate to,
             @RequestParam(required = false) Long participantId,
             @RequestParam(required = false) Long categoryId,
-            @RequestParam(required = false) Long paymentMethodId
+            @RequestParam(required = false) Long paymentMethodId,
+            @RequestParam(required = false) com.easyfinance.income.application.query.IncomeBasis incomeBasis
     ) {
         return AnalyticsRestMapper.toDto(getCashflowSummaryPort.getCashflowSummary(new CashflowSummaryQuery(
                 accountId,
@@ -118,7 +119,8 @@ public class AnalyticsController {
                 to,
                 participantId,
                 categoryId,
-                paymentMethodId
+                paymentMethodId,
+                incomeBasis
         )));
     }
 
@@ -155,9 +157,10 @@ public class AnalyticsController {
             @RequestParam CashflowGroupBy groupBy,
             @RequestParam(required = false) Long participantId,
             @RequestParam(required = false) PeriodType periodType,
-            @RequestParam(required = false) Integer cycleStartDay
+            @RequestParam(required = false) Integer cycleStartDay,
+            @RequestParam(required = false) com.easyfinance.income.application.query.IncomeBasis incomeBasis
     ) {
-        return AnalyticsRestMapper.toDto(getCashflowPort.getCashflow(new CashflowQuery(accountId, from, to, groupBy, participantId, periodType, cycleStartDay)));
+        return AnalyticsRestMapper.toDto(getCashflowPort.getCashflow(new CashflowQuery(accountId, from, to, groupBy, participantId, periodType, cycleStartDay, incomeBasis)));
     }
 
     @GetMapping("/monthly-summary")

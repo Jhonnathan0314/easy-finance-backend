@@ -121,7 +121,7 @@ Authorization: Bearer <accessToken>
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/v1/accounts/{accountId}/analytics/monthly-summary?year=&month=` | Monthly financial summary. |
-| GET | `/api/v1/accounts/{accountId}/analytics/cashflow-summary?from=&to=` | Real-money cashflow totals. Query: `participantId`, `categoryId`, `paymentMethodId`. |
+| GET | `/api/v1/accounts/{accountId}/analytics/cashflow-summary?from=&to=` | Cashflow totals. Query: `participantId`, `categoryId`, `paymentMethodId`, `incomeBasis` (`ASSIGNED` default = income of the effective financial period; `RECEIVED` = by received date). Returns `incomeBasis`, `receivedIncome`, `assignedIncome`, `netReceivedCashflow`; `totalIncome`/`netCashflow` follow the basis; expenses and debt payments are always by their own date. |
 | GET | `/api/v1/accounts/{accountId}/analytics/expense-summary?from=&to=` | Conceptual expense/purchase totals. Query: `categoryId`, `paymentMethodId`, `participantId`, `status`, `paymentState`, `expenseType`. |
 | GET | `/api/v1/accounts/{accountId}/analytics/cashflow?from=&to=&groupBy=` | Real-money cashflow series grouped by `DAY`, `WEEK`, or `MONTH`. Query: `participantId`. |
 | GET | `/api/v1/accounts/{accountId}/analytics/expenses-by-category?from=&to=` | Expense category breakdown. Query: `categoryId`, `paymentMethodId`, `participantId`, `status`, `paymentState`, `expenseType`. |

@@ -240,7 +240,7 @@ class Ciclos01F4AnalyticsIT extends InterestOnlyITSupport {
         Scenario s = scenario();
         LocalDate from = LocalDate.of(2026, 12, 15), to = LocalDate.of(2027, 1, 14);
         currentUser.set(s.fx().partA());
-        var cash = cashflowSummaryPort.getCashflowSummary(new CashflowSummaryQuery(s.fx().accountId(), from, to, null, null, null));
+        var cash = cashflowSummaryPort.getCashflowSummary(new CashflowSummaryQuery(s.fx().accountId(), from, to, null, null, null, IncomeBasis.RECEIVED));
 
         assertThat(cash.totalIncome()).as("real cash is by received date: B and C").isEqualByComparingTo("2500000.50");
         assertThat(cash.incomeBridge().received()).isEqualByComparingTo(cash.totalIncome());
@@ -250,7 +250,7 @@ class Ciclos01F4AnalyticsIT extends InterestOnlyITSupport {
         BigDecimal netBefore = cash.netCashflow();
         assign(s.fx(), s.b().id(), 2026, 9);
         currentUser.set(s.fx().partA());
-        var after = cashflowSummaryPort.getCashflowSummary(new CashflowSummaryQuery(s.fx().accountId(), from, to, null, null, null));
+        var after = cashflowSummaryPort.getCashflowSummary(new CashflowSummaryQuery(s.fx().accountId(), from, to, null, null, null, IncomeBasis.RECEIVED));
         assertThat(after.totalIncome()).isEqualByComparingTo(cash.totalIncome());
         assertThat(after.netCashflow()).isEqualByComparingTo(netBefore);
         assertThat(after.incomeBridge().assigned()).isEqualByComparingTo("1000000.10"); // B left the window
