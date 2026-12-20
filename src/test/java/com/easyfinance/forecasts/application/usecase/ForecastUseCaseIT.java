@@ -359,4 +359,21 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         assertThat(view.accumulatedDelta().value()).isEqualByComparingTo("480");
         assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1480");
     }
+
+    @Test
+    void incomesOfOctoberAreAllNovemberInTheForecastWhileCashStaysByReceivedDate() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        opening(fx, new BigDecimal("1000"));
+        jdbc.update("INSERT INTO account_period_configs (account_id, cycle_start_day, effective_year, effective_month) VALUES (?,15,2020,1)", fx.accountId());
+        long cat = incomeCategory(fx);
+        for (String day : new String[]{"01", "10", "14", "15", "20", "31"}) {
+            income(fx, cat, "100", "2026-10-" + day, null, null);
+        }
+        // asOf 2026-09-30 (opening balance dated 2026-12-10 is irrelevant to the budgetary income): periods Oct, Nov, Dec
+        var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.FINANCIAL_CYCLE, null, LocalDate.of(2026, 9, 30), null, null, null, null);
+        assertThat(view.periods().get(0).confirmed().income().value()).as("Oct label").isEqualByComparingTo("0");
+        assertThat(view.periods().get(1).confirmed().income().value()).as("Nov label: the six October incomes").isEqualByComparingTo("600");
+        assertThat(view.periods().get(2).confirmed().income().value()).isEqualByComparingTo("0");
+    }
 }
