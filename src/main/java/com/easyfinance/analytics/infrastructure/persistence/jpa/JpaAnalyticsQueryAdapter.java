@@ -320,15 +320,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
     }
 
     @Override
-    public List<YearMonth> assignedIncomeLabels(Long accountId) {
-        return jdbcTemplate.query(
-                "SELECT DISTINCT assigned_period_year, assigned_period_month FROM incomes WHERE account_id = ? AND assigned_period_year IS NOT NULL",
-                (rs, rowNum) -> YearMonth.of(rs.getInt(1), rs.getInt(2)),
-                accountId);
-    }
-
-    @Override
-    public List<CategoryAmountItem> getAssignedIncomesByCategory(IncomeBreakdownQuery query, Map<YearMonth, LocalDate> labelStarts) {
+    public List<CategoryAmountItem> getAssignedIncomesByCategory(IncomeBreakdownQuery query, List<com.easyfinance.periods.domain.ResolvedPeriod> windows) {
         MapSqlParameterSource params = rangeParams(query.accountId(), query.from(), query.to())
                 .addValue("categoryId", query.categoryId())
                 .addValue("participantId", query.participantId())
@@ -342,7 +334,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 GROUP BY %s, %s
                 ORDER BY amount DESC, category_name ASC
                 """.formatted(categoryIdExpression("c", query.aggregationLevel()), categoryNameExpression("c", query.aggregationLevel()), query.aggregationLevel().name(),
-                assignedIncomeSource(labelStarts, query.status(), query.categoryId(), query.participantId()), categoryParentJoin(query.aggregationLevel()),
+                assignedIncomeSource(windows, query.status(), query.categoryId(), query.participantId()), categoryParentJoin(query.aggregationLevel()),
                 categoryIdExpression("c", query.aggregationLevel()), categoryNameExpression("c", query.aggregationLevel()));
 
         return namedJdbcTemplate.query(sql, params, (rs, rowNum) -> categoryItem(rs));
@@ -350,7 +342,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
 
     @Override
     public IncomeBridge getIncomeBridge(Long accountId, LocalDate from, LocalDate to, Long categoryId, Long participantId,
-                                        com.easyfinance.income.domain.model.IncomeStatus status, Map<YearMonth, LocalDate> labelStarts) {
+                                        com.easyfinance.income.domain.model.IncomeStatus status, List<com.easyfinance.periods.domain.ResolvedPeriod> windows) {
         MapSqlParameterSource params = rangeParams(accountId, from, to)
                 .addValue("categoryId", categoryId)
                 .addValue("participantId", participantId)
@@ -358,29 +350,30 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
         BigDecimal received = namedJdbcTemplate.queryForObject(
                 "SELECT COALESCE(SUM(i.amount), 0) FROM incomes i WHERE " + incomeFilter("i", status, true, categoryId, participantId), params, BigDecimal.class);
         BigDecimal assigned = namedJdbcTemplate.queryForObject(
-                "SELECT COALESCE(SUM(i.amount), 0) FROM " + assignedIncomeSource(labelStarts, status, categoryId, participantId) + " i", params, BigDecimal.class);
+                "SELECT COALESCE(SUM(i.amount), 0) FROM " + assignedIncomeSource(windows, status, categoryId, participantId) + " i", params, BigDecimal.class);
         return IncomeBridge.of(received, assigned);
     }
 
     /**
-     * Incomes on the ASSIGNED basis as a derived table (id, account_id, category_id, participant_id, amount): automatic incomes by received date
-     * plus explicit incomes at the start of their assigned period's window. Both branches keep their own index access (account/date and the
-     * partial assigned-period index). {@code labelStarts} comes from the domain resolver; only integers and ISO dates are rendered.
+     * Incomes on the ASSIGNED basis as a derived table (id, account_id, category_id, participant_id, amount). ONE membership criterion for both modes:
+     * the income belongs when the start of the window of its effective period lies in [from,to]. {@code windows} are exactly the periods whose start is
+     * in the range (from the operative resolver); automatic incomes join the window that contains their received date, explicit ones the window of their
+     * label. Only integers and ISO dates are rendered.
      */
-    private static String assignedIncomeSource(Map<YearMonth, LocalDate> labelStarts, Enum<?> status, Long categoryId, Long participantId) {
+    private static String assignedIncomeSource(List<com.easyfinance.periods.domain.ResolvedPeriod> windows, Enum<?> status, Long categoryId, Long participantId) {
         String attributes = incomeAttributeFilter("i", status, true, categoryId, participantId);
         String columns = "i.id, i.account_id, i.category_id, i.participant_id, i.amount";
-        String automatic = "SELECT " + columns + " FROM incomes i WHERE i.account_id = :accountId AND i.assigned_period_year IS NULL"
-                + " AND i.income_date BETWEEN :from AND :to" + attributes;
-        if (labelStarts == null || labelStarts.isEmpty()) {
-            return "(" + automatic + ")";
+        if (windows == null || windows.isEmpty()) {
+            return "(SELECT " + columns + " FROM incomes i WHERE false)";
         }
-        String values = labelStarts.entrySet().stream()
-                .map(entry -> "(%d, %d, DATE '%s')".formatted(entry.getKey().getYear(), entry.getKey().getMonthValue(), entry.getValue()))
+        String values = windows.stream()
+                .map(p -> "(%d, %d, DATE '%s', DATE '%s')".formatted(p.label().getYear(), p.label().getMonthValue(), p.start(), p.end()))
                 .collect(java.util.stream.Collectors.joining(", "));
-        String explicit = "SELECT " + columns + " FROM incomes i JOIN (VALUES " + values + ") ws(y, m, start_date)"
-                + " ON ws.y = i.assigned_period_year AND ws.m = i.assigned_period_month"
-                + " WHERE i.account_id = :accountId AND ws.start_date BETWEEN :from AND :to" + attributes;
+        String join = " JOIN (VALUES " + values + ") ws(y, m, start_date, end_date)";
+        String automatic = "SELECT " + columns + " FROM incomes i" + join + " ON i.income_date BETWEEN ws.start_date AND ws.end_date"
+                + " WHERE i.account_id = :accountId AND i.assigned_period_year IS NULL" + attributes;
+        String explicit = "SELECT " + columns + " FROM incomes i" + join + " ON ws.y = i.assigned_period_year AND ws.m = i.assigned_period_month"
+                + " WHERE i.account_id = :accountId" + attributes;
         return "(" + automatic + " UNION ALL " + explicit + ")";
     }
 

@@ -234,6 +234,57 @@ class IngresosPeriodosRetroactivoIT extends InterestOnlyITSupport {
         assertThat(all).hasSize(7).doesNotHaveDuplicates();
     }
 
+    // ------------------------------------------------------------------------------------------ one membership criterion
+
+    private BigDecimal bridgeAssigned(Fx fx, String from, String to) {
+        currentUser.set(fx.partA());
+        return incomesByCategoryPort.getIncomesByCategory(new IncomeBreakdownQuery(fx.accountId(), LocalDate.parse(from), LocalDate.parse(to), null, null, IncomeStatus.ACTIVE,
+                com.easyfinance.analytics.application.query.CategoryAggregationLevel.LEAF, IncomeBasis.ASSIGNED)).incomeBridge().assigned();
+    }
+
+    @Test
+    void partialAndFullRangesTreatAutomaticAndManualIncomesOfTheSamePeriodAlike() {
+        Fx fx = cycleFixture();
+        income(fx, "1000000", LocalDate.of(2026, 12, 15), null);                                          // Jan 2027 AUTO
+        income(fx, "2000000", LocalDate.of(2026, 12, 20), null);                                          // Jan 2027 AUTO
+        income(fx, "4000000", LocalDate.of(2026, 12, 10), FinancialPeriodChoice.explicit(2027, 1));       // Jan 2027 MANUAL (received in Dec window)
+        income(fx, "8000000", LocalDate.of(2027, 1, 10), FinancialPeriodChoice.explicit(2027, 1));        // Jan 2027 MANUAL
+        income(fx, "16000000", LocalDate.of(2026, 12, 12), null);                                         // Dec 2026 AUTO
+        // full period: everything of Jan 2027, whatever the mode
+        assertThat(categoryAssigned(fx, "2026-12-15", "2027-01-14")).isEqualByComparingTo("15000000");
+        assertThat(bridgeAssigned(fx, "2026-12-15", "2027-01-14")).isEqualByComparingTo("15000000");
+        // partial range 20/12-31/12: the window of Jan starts on 15/12, so NO income of Jan 2027 enters (AUTO or MANUAL)
+        assertThat(categoryAssigned(fx, "2026-12-20", "2026-12-31")).isEqualByComparingTo("0");
+        assertThat(bridgeAssigned(fx, "2026-12-20", "2026-12-31")).isEqualByComparingTo("0");
+        // a range that contains 15/12 takes all of Jan 2027 (even incomes received after the range end) and nothing of Dec 2026
+        assertThat(categoryAssigned(fx, "2026-12-15", "2026-12-15")).isEqualByComparingTo("15000000");
+        assertThat(categoryAssigned(fx, "2026-12-01", "2026-12-16")).isEqualByComparingTo("15000000");
+        // Dec 2026 window starts on 15/11: only the AUTO income of Dec enters in a range containing 15/11
+        assertThat(categoryAssigned(fx, "2026-11-15", "2026-11-30")).isEqualByComparingTo("16000000");
+        assertThat(categoryAssigned(fx, "2026-11-16", "2026-12-14")).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void everyConsumerGivesTheSameTotalForTheSameFinancialPeriod() {
+        Fx fx = cycleFixture();
+        income(fx, "1000000", LocalDate.of(2026, 12, 15), null);                                          // Jan AUTO
+        income(fx, "2000000", LocalDate.of(2027, 1, 14), null);                                           // Jan AUTO
+        income(fx, "4000000", LocalDate.of(2026, 12, 10), FinancialPeriodChoice.explicit(2027, 1));       // Jan MANUAL
+        income(fx, "8000000", LocalDate.of(2026, 12, 20), FinancialPeriodChoice.explicit(2027, 2));       // would be Jan by date, shifted to Feb
+        IncomeResponse cancelled = income(fx, "16000000", LocalDate.of(2026, 12, 25), null);
+        currentUser.set(fx.partA());
+        cancelIncomePort.cancelIncome(fx.accountId(), cancelled.id());
+        BigDecimal expected = new BigDecimal("7000000");
+        assertThat(monthlyAssigned(fx, 2027, 1)).isEqualByComparingTo(expected);
+        assertThat(categoryAssigned(fx, "2026-12-15", "2027-01-14")).isEqualByComparingTo(expected);
+        assertThat(bridgeAssigned(fx, "2026-12-15", "2027-01-14")).isEqualByComparingTo(expected);
+        BigDecimal listed = list(fx, 2027, 1, IncomeBasis.ASSIGNED).stream()
+                .map(id -> jdbc.queryForObject("SELECT amount FROM incomes WHERE id = ?", BigDecimal.class, id)).reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(listed).isEqualByComparingTo(expected);
+        assertThat(monthlyAssigned(fx, 2027, 2)).isEqualByComparingTo("8000000");
+        assertThat(categoryAssigned(fx, "2027-01-15", "2027-02-14")).isEqualByComparingTo("8000000");
+    }
+
     // ------------------------------------------------------------------------------------------ import helper
 
     private byte[] workbook(Fx fx, String[]... rows) throws Exception {

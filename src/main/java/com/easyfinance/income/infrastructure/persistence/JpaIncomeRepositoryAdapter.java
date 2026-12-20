@@ -76,6 +76,11 @@ public class JpaIncomeRepositoryAdapter implements IncomeRepositoryPort {
         );
     }
 
+    /**
+     * Temporal semantics: {@code year[/month]} selects a FINANCIAL PERIOD (basis ASSIGNED: explicit label, or automatic by the window of that label, so both modes
+     * follow the same effective period; basis RECEIVED: by received date inside the window). {@code from/to} WITHOUT year is a query by REAL (received) DATE, never by
+     * period; combined with a year it further restricts the received date. Whole-period queries by window start are in the analytics endpoints.
+     */
     private static Specification<IncomeJpaEntity> specification(ListIncomesQuery query) {
         return (root, criteriaQuery, builder) -> {
             var predicate = builder.equal(root.get("accountId"), query.accountId());

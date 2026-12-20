@@ -143,4 +143,44 @@ class ReportIncomePeriodIT extends ExportsITSupport {
         }
         assertThat(before).isEqualTo(jdbc.queryForObject("SELECT income_date || '|' || amount || '|' || COALESCE(financial_account_id::text, '') FROM incomes WHERE account_id = ? AND description LIKE 'C %'", String.class, accountId));
     }
+
+    @Test
+    void partialRangesUseTheWindowStartForAutomaticAndManualAlike() throws Exception {
+        world();
+        seed();
+        // 20/12-31/12: ningun ingreso de Ene 2027 (ventana desde 15/12) pertenece, sea automatico (D, K) o manual (F)
+        try (XlsxBook b = report("2026-12-20", "2026-12-31")) {
+            var rows = b.rows("Ingresos");
+            assertThat(members(rows)).isEmpty();
+            assertThat(money(b.summary("Ingresos asignados al período (analítica mensual)").get("valor"))).isEqualByComparingTo("0");
+            // lo recibido en el rango (G, K) se lista y se rotula como recibido, sin sumar en asignado
+            assertThat(descriptions(rows)).containsExactly("G", "K");
+            assertThat(summed(rows, RCV)).isEqualByComparingTo("1088000");
+        }
+        // un rango que contiene el 15/12 toma todos los de Ene 2027
+        try (XlsxBook b = report("2026-12-15", "2026-12-15")) {
+            assertThat(members(b.rows("Ingresos"))).containsExactly("D", "F", "K");
+            assertThat(summed(b.rows("Ingresos"))).isEqualByComparingTo("1064000");
+        }
+    }
+
+    @Test
+    void reportTotalsSheetAndAnalyticsAgreeForTheSamePeriod() throws Exception {
+        world();
+        seed();
+        String base = "/api/v1/accounts/" + accountId + "/analytics";
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var monthly = json.readTree(get(base + "/monthly-summary?year=2026&month=12&periodType=FINANCIAL_CYCLE", admin.bearer()).getContentAsString());
+        var cat = json.readTree(get(base + "/incomes-by-category?from=2026-11-15&to=2026-12-14&incomeBasis=ASSIGNED&status=ACTIVE", admin.bearer()).getContentAsString());
+        BigDecimal fromCategories = BigDecimal.ZERO;
+        for (var item : cat.get("items")) fromCategories = fromCategories.add(new BigDecimal(item.get("amount").asText()));
+        try (XlsxBook b = report("2026-11-15", "2026-12-14")) {
+            BigDecimal total = money(b.summary("Ingresos asignados al período (analítica mensual)").get("valor"));
+            assertThat(total).isEqualByComparingTo("582000");
+            assertThat(summed(b.rows("Ingresos"))).isEqualByComparingTo(total);
+            assertThat(new BigDecimal(monthly.get("assignedIncome").asText())).isEqualByComparingTo(total);
+            assertThat(fromCategories).isEqualByComparingTo(total);
+            assertThat(new BigDecimal(cat.get("incomeBridge").get("assigned").asText())).isEqualByComparingTo(total);
+        }
+    }
 }

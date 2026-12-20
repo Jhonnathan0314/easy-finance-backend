@@ -39,8 +39,8 @@ final class ReportSheets {
 
     /**
      * Ingresos con su período financiero EFECTIVO: el explícito (prevalece) o, si es automático, la ventana que contiene la fecha de recepción.
-     * Regla de pertenencia al rango [from,to] (la de {@code assignedIncomeSource} de la analítica): automático por su fecha de recepción; explícito
-     * por el inicio de la ventana de su período asignado. Es la misma que usa el total «Ingresos asignados al período» del Resumen.
+     * Regla de pertenencia al rango [from,to] (única, la de {@code assignedIncomeSource} de la analítica): el INICIO de la ventana de su
+     * período efectivo cae en el rango, sea automático (ventana que contiene su fecha) o manual (ventana de su etiqueta). Es la misma que usa el total «Ingresos asignados al período» del Resumen.
      */
     static String effectiveIncomeJoin(String windows) {
         return "JOIN " + windows + " ON (i.assigned_period_year IS NULL AND i.income_date BETWEEN w.start_date AND w.end_date) "
@@ -48,7 +48,7 @@ final class ReportSheets {
     }
 
     static String effectiveIncomeRange() {
-        return "((i.assigned_period_year IS NULL AND " + range("i.income_date") + ") OR (i.assigned_period_year IS NOT NULL AND " + range("w.start_date") + "))";
+        return "(" + range("w.start_date") + ")";
     }
 
     /** Recibido en el rango por fecha real (caja): base de las cifras «recibido» y de las columnas oficiales de flujos, que son por fecha. */
