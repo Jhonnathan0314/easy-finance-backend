@@ -162,10 +162,13 @@ public class IncomeManagementUseCase implements
             // EF-07: year+month with a cycle mode filter by the resolved range (the stored income dates are never changed); calendar keeps the legacy filter
             var resolver = periodResolution.resolver(query.accountId(), query.periodType(), query.cycleStartDay());
             if (query.periodType() != null && query.periodType() != PeriodType.CALENDAR_MONTH) {
-                if (query.year() == null || query.month() == null) {
-                    throw new BusinessRuleViolationException("INCOME_DATE_INVALID", "A cycle period type requires year and month.");
+                if (query.year() == null) {
+                    throw new BusinessRuleViolationException("INCOME_DATE_INVALID", "A cycle period type requires a year.");
                 }
-                ResolvedPeriod period = resolver.resolve(YearMonth.of(query.year(), query.month()));
+                // year without month = the financial year: from the start of its January period to the end of its December period (never calendar Jan 1 - Dec 31)
+                ResolvedPeriod period = query.month() == null
+                        ? yearWindow(resolver, query.year())
+                        : resolver.resolve(YearMonth.of(query.year(), query.month()));
                 if (assigned) {
                     // F1: explicit assignments of the label plus the automatic incomes whose date falls in the window; explicit from/to still apply to the received date
                     effective = query.withPeriodWindow(period.start(), period.end());
@@ -188,6 +191,12 @@ public class IncomeManagementUseCase implements
                 page.totalElements(),
                 page.totalPages()
         );
+    }
+
+    private static ResolvedPeriod yearWindow(PeriodResolver resolver, int year) {
+        ResolvedPeriod january = resolver.resolve(YearMonth.of(year, 1));
+        ResolvedPeriod december = resolver.resolve(YearMonth.of(year, 12));
+        return new ResolvedPeriod(january.label(), january.start(), december.end(), january.type(), false);
     }
 
     @Override
