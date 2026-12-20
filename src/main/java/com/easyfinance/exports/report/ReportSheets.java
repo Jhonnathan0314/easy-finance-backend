@@ -1,6 +1,9 @@
 package com.easyfinance.exports.report;
 
+import com.easyfinance.periods.domain.ResolvedPeriod;
+
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Hojas del informe alimentadas por SQL propio de SOLO LECTURA (parámetros con nombre: accountId, from, to, cutoff). Todas filtran por {@code account_id}
@@ -24,14 +27,44 @@ final class ReportSheets {
 
     private static final String CAT = "COALESCE(pc.name || ' > ', '') || c.name";
 
-    static final SqlSheet INGRESOS = new SqlSheet("Ingresos", List.of(
-            Col.date("Fecha de recepción"), Col.text("Período asignado", 14), Col.text("Período fijado manualmente", 14), Col.text("Descripción", 38),
+    /**
+     * Ventanas de los períodos financieros (etiqueta año/mes, inicio, fin) como tabla derivada {@code w(y, m, start_date, end_date)}, generadas con el resolver
+     * operativo de la cuenta. Son contiguas, así que cada fecha cae en exactamente una ventana. Solo se renderizan enteros y fechas ISO.
+     */
+    static String windowsTable(List<ResolvedPeriod> periods) {
+        String values = periods.stream().map(p -> "(%d, %d, DATE '%s', DATE '%s')".formatted(p.label().getYear(), p.label().getMonthValue(), p.start(), p.end()))
+                .collect(Collectors.joining(", "));
+        return "(VALUES " + values + ") w(y, m, start_date, end_date)";
+    }
+
+    /**
+     * Ingresos con su período financiero EFECTIVO: el explícito (prevalece) o, si es automático, la ventana que contiene la fecha de recepción.
+     * Regla de pertenencia al rango [from,to] (la de {@code assignedIncomeSource} de la analítica): automático por su fecha de recepción; explícito
+     * por el inicio de la ventana de su período asignado. Es la misma que usa el total «Ingresos asignados al período» del Resumen.
+     */
+    static String effectiveIncomeJoin(String windows) {
+        return "JOIN " + windows + " ON (i.assigned_period_year IS NULL AND i.income_date BETWEEN w.start_date AND w.end_date) "
+                + "OR (i.assigned_period_year = w.y AND i.assigned_period_month = w.m)";
+    }
+
+    static String effectiveIncomeRange() {
+        return "((i.assigned_period_year IS NULL AND " + range("i.income_date") + ") OR (i.assigned_period_year IS NOT NULL AND " + range("w.start_date") + "))";
+    }
+
+    /** Ventanas ficticias para el catálogo estático de columnas (no se ejecuta). */
+    static final String PLACEHOLDER_WINDOWS = "(VALUES (2000, 1, DATE '2000-01-01', DATE '2000-01-31')) w(y, m, start_date, end_date)";
+
+    static final SqlSheet INGRESOS = ingresos(PLACEHOLDER_WINDOWS);
+
+    static SqlSheet ingresos(String windows) {
+        return new SqlSheet("Ingresos", List.of(
+            Col.date("Fecha de recepción"), Col.text("Período financiero efectivo", 14), Col.text("Período fijado manualmente", 14), Col.text("Descripción", 38),
             Col.text("Categoría", 26), Col.text("Participante", 22), Col.text("Cuenta financiera destino", 24), Col.money("Monto registrado"), Col.en("Estado", 12),
             Col.money("Ingreso operativo (oficial)"), Col.money("Préstamo recibido"), Col.money("Recuperación de capital prestado"),
             Col.money("Interés cobrado (ingreso financiero)"), Col.money("Venta de activo (no es ingreso)"), Col.text("Suma en totales", 12)),
             """
             SELECT i.income_date,
-                   COALESCE(i.assigned_period_year || '-' || lpad(i.assigned_period_month::text, 2, '0'), to_char(i.income_date, 'YYYY-MM')),
+                   w.y || '-' || lpad(w.m::text, 2, '0'),
                    CASE WHEN i.assigned_period_year IS NULL THEN 'No' ELSE 'Sí' END,
                    i.description, %s, p.display_name, fa.name, i.amount, i.status,
                    CASE WHEN i.status = 'ACTIVE' THEN COALESCE(ev.op, 0) - COALESCE(di.amount, 0) END,
@@ -41,6 +74,7 @@ final class ReportSheets {
                    CASE WHEN i.status = 'ACTIVE' THEN COALESCE(di.amount, 0) END,
                    CASE WHEN i.status = 'ACTIVE' THEN 'Sí' ELSE 'No' END
             FROM incomes i
+            %s
             LEFT JOIN categories c ON c.account_id = i.account_id AND c.id = i.category_id
             LEFT JOIN categories pc ON pc.account_id = c.account_id AND pc.id = c.parent_category_id
             LEFT JOIN participants p ON p.id = i.participant_id
@@ -57,7 +91,8 @@ final class ReportSheets {
                        WHERE x.account_id = :accountId GROUP BY x.income_id) di ON di.income_id = i.id
             WHERE i.account_id = :accountId AND %s
             ORDER BY i.income_date, i.id
-            """.formatted(CAT, range("i.income_date")));
+            """.formatted(CAT, effectiveIncomeJoin(windows), effectiveIncomeRange()));
+    }
 
     /** Regla de la analítica oficial: un gasto técnico (generado por pago de deuda) cuyo pago fue conciliado con un gasto original NO se cuenta (el original lo representa). */
     static final String EXPENSE_COUNTED = "e.status = 'ACTIVE' AND recx.pid IS NULL";

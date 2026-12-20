@@ -105,15 +105,15 @@ final class SummarySheet {
         note("Tarjetas: se usa la lectura del módulo Tarjetas; con una fecha de corte anterior a hoy la deuda usa el estado actual de las deudas (cifra parcial).");
 
         section("Semántica temporal");
-        note("1) Movimientos del período: filtrados por «desde/hasta» sobre su fecha efectiva (ingresos: fecha de recepción, con el período asignado visible; gastos: fecha del gasto).");
+        note("1) Movimientos del período: filtrados por «desde/hasta» sobre su fecha efectiva (ingresos: período financiero efectivo, con la fecha de recepción visible; gastos: fecha del gasto).");
         note("2) Saldos acumulados (cuentas financieras, fondos, deudas, cuentas por cobrar, activos, patrimonio): a la fecha de corte, con los cálculos oficiales del sistema.");
         note("3) Catálogos (categorías, medios de pago, participantes): completos, sin filtro de fechas.");
         note("4) Compromisos futuros (vencimientos de tarjetas, recurrencias, cuotas presupuestadas, fines de deuda, metas de fondos, compromisos de proyectos): desde la fecha de corte hacia adelante.");
 
         section("Movimientos del período (sin doble conteo)");
-        line("Ingresos registrados (activos)", t.incomesRegistered(), "CONFIRMED", "Por fecha de recepción. Incluye préstamos recibidos, recuperaciones de capital y ventas de activos registrados como ingreso; la hoja Ingresos los separa. Cancelados no suman (" + t.incomesCancelled() + ").");
+        line("Ingresos registrados (activos)", t.incomesRegistered(), "CONFIRMED", "RECIBIDO: por fecha de recepción (caja), sin importar el período financiero asignado. Incluye préstamos recibidos, recuperaciones de capital y ventas de activos registrados como ingreso; la hoja Ingresos los separa. Cancelados no suman (" + t.incomesCancelled() + ").");
         line("Ingresos asignados al período (analítica mensual)", t.incomesAssigned(), "CONFIRMED",
-                "Un ingreso con período asignado manualmente cuenta en el mes asignado y no en el de recepción; sin asignación cuenta por su fecha. Es la cifra del tablero mensual.");
+                "Por período financiero efectivo: un ingreso con período fijado manualmente cuenta en su período asignado y no en el de recepción; sin asignación cuenta por su fecha. Es la cifra del tablero mensual y la que lista la hoja Ingresos (que solo muestra los ingresos de este período).");
         String fr = t.flowsReliability();
         if (t.flows() != null) {
             var f = t.flows().total();
