@@ -208,8 +208,8 @@ public class FinancialReportService {
         YearMonth first = resolver.labelOf(ctx.today());
         YearMonth last = first;
         if (r.get("d0") != null) {
-            first = min(first, resolver.labelOf(((java.sql.Date) r.get("d0")).toLocalDate()));
-            last = max(last, resolver.labelOf(((java.sql.Date) r.get("d1")).toLocalDate()));
+            first = min(first, com.easyfinance.income.domain.model.IncomePeriodRule.automaticLabel(((java.sql.Date) r.get("d0")).toLocalDate()));
+            last = max(last, com.easyfinance.income.domain.model.IncomePeriodRule.automaticLabel(((java.sql.Date) r.get("d1")).toLocalDate()));
         }
         if (r.get("l0") != null) {
             first = min(first, YearMonth.of(0, 1).plusMonths(((Number) r.get("l0")).longValue()));
@@ -335,6 +335,13 @@ public class FinancialReportService {
     }
 
     private BalanceView balanceOrNull(ReportContext ctx, long financialAccountId, List<String> notes, String name) {
+        // the cutoff before the opening has no balance: check it BEFORE calling the service, whose exception would leave the shared transaction rollback-only
+        LocalDate opening = named.getJdbcTemplate().queryForList("SELECT balance_date FROM financial_account_opening_balances WHERE account_id = ? AND financial_account_id = ? AND status = 'ACTIVE'",
+                java.sql.Date.class, ctx.accountId(), financialAccountId).stream().findFirst().map(java.sql.Date::toLocalDate).orElse(null);
+        if (opening != null && ctx.cutoff().isBefore(opening)) {
+            notes.add("Cuenta financiera «" + name + "»: saldo desconocido a la fecha de corte (ASOF_BEFORE_OPENING).");
+            return null;
+        }
         try {
             return liquidity.balance(ctx.accountId(), financialAccountId, ctx.cutoff());
         } catch (BusinessRuleViolationException ex) {

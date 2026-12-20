@@ -46,7 +46,9 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         assertThat(view.openingLiquidity().value()).isEqualByComparingTo("1000.00");
         assertThat(view.accumulatedDelta().value()).isEqualByComparingTo("300.00");
         assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1300.00");
-        assertThat(view.periods().get(0).confirmed().income().value()).isEqualByComparingTo("300.00");
+        // budgetary income follows the automatic period (reception month + 1): the three December incomes belong to January; cash (accumulatedDelta) stays by received date
+        assertThat(view.periods().get(0).confirmed().income().value()).isEqualByComparingTo("0.00");
+        assertThat(view.periods().get(1).confirmed().income().value()).as("300 future + the 200 of 12-09 (already in the opening cash, but its period starts after asOf)").isEqualByComparingTo("500.00");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM incomes WHERE account_id=?", Integer.class, fx.accountId())).isEqualTo(4);
     }
 
@@ -273,13 +275,13 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         var dec = view.periods().get(0).confirmed();
         var jan = view.periods().get(1).confirmed();
 
-        // budgetary magnitudes: by assigned period (Dec = automatic 100 + assigned-back 50; Jan = the 300 assigned forward)
-        assertThat(dec.income().value()).isEqualByComparingTo("150");
-        assertThat(jan.income().value()).isEqualByComparingTo("300");
+        // budgetary magnitudes: by effective period (Dec = only the 50 assigned back; Jan = 300 assigned forward + the automatic 100, received 12-15 -> reception month + 1)
+        assertThat(dec.income().value()).isEqualByComparingTo("50");
+        assertThat(jan.income().value()).isEqualByComparingTo("400");
         assertThat(dec.income().value().add(jan.income().value())).as("each income counts once").isEqualByComparingTo("450");
-        // the deficit is recalculated from that income: 200 consumption against 150 assigned income (by date it would be none)
+        // the deficit is recalculated from that income: 200 consumption against 50 assigned income
         assertThat(dec.consumption().value()).isEqualByComparingTo("200");
-        assertThat(dec.operationalDeficit().value()).isEqualByComparingTo("50");
+        assertThat(dec.operationalDeficit().value()).isEqualByComparingTo("150");
         assertThat(jan.operationalDeficit().value()).isEqualByComparingTo("0");
         // cash magnitudes: by received date, exactly as before
         assertThat(dec.cashIn().value()).as("net liquidity change: 300 + 100 received, minus the 200 expense").isEqualByComparingTo("200");
@@ -291,7 +293,7 @@ class ForecastUseCaseIT extends PeriodsITSupport {
     }
 
     @Test
-    void withoutExplicitAssignmentsTheForecastIsIdenticalToTheReceivedDateFigures() {
+    void withoutExplicitAssignmentsTheForecastUsesReceptionMonthPlusOneWhileCashStaysByReceivedDate() {
         Fx fx = fixture();
         currentUser.as(fx.admin());
         opening(fx, new BigDecimal("1000"));
@@ -300,10 +302,12 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         income(fx, cat, "50", "2027-01-05", null, null);
 
         var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.CALENDAR_MONTH, null, LocalDate.of(2026, 12, 10), null, null, null, null);
-        assertThat(view.periods().get(0).confirmed().income().value()).isEqualByComparingTo("300");
+        assertThat(view.periods().get(0).confirmed().income().value()).isEqualByComparingTo("0");
         assertThat(view.periods().get(0).confirmed().cashIn().value()).isEqualByComparingTo("300");
-        assertThat(view.periods().get(1).confirmed().income().value()).isEqualByComparingTo("50");
+        assertThat(view.periods().get(1).confirmed().income().value()).isEqualByComparingTo("300");
         assertThat(view.periods().get(1).confirmed().cashIn().value()).isEqualByComparingTo("50");
+        assertThat(view.periods().get(2).confirmed().income().value()).isEqualByComparingTo("50");
+        assertThat(view.periods().get(2).confirmed().cashIn().value()).isEqualByComparingTo("0");
     }
 
     @Test
@@ -343,8 +347,9 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         var jan = view.periods().get(1).confirmed();
         var feb = view.periods().get(2).confirmed();
 
-        assertThat(dec.income().value()).isEqualByComparingTo("320");  // 64 + 256
-        assertThat(jan.income().value()).isEqualByComparingTo("4");
+        // automatic ones follow reception month + 1: 256 (12-22) and 512 (12-03, already received but its period starts after asOf) land in January
+        assertThat(dec.income().value()).isEqualByComparingTo("64");
+        assertThat(jan.income().value()).isEqualByComparingTo("772");  // 4 + 256 + 512
         assertThat(feb.income().value()).isEqualByComparingTo("136");  // 8 + 128
         // cash is by received date and never counts the already-received ones twice: only the four events after asOf (32+64+128+256)
         assertThat(dec.cashIn().value()).isEqualByComparingTo("480");
@@ -353,5 +358,22 @@ class ForecastUseCaseIT extends PeriodsITSupport {
         assertThat(view.openingLiquidity().value()).isEqualByComparingTo("1000");
         assertThat(view.accumulatedDelta().value()).isEqualByComparingTo("480");
         assertThat(view.projectedLiquidity().value()).isEqualByComparingTo("1480");
+    }
+
+    @Test
+    void incomesOfOctoberAreAllNovemberInTheForecastWhileCashStaysByReceivedDate() {
+        Fx fx = fixture();
+        currentUser.as(fx.admin());
+        opening(fx, new BigDecimal("1000"));
+        jdbc.update("INSERT INTO account_period_configs (account_id, cycle_start_day, effective_year, effective_month) VALUES (?,15,2020,1)", fx.accountId());
+        long cat = incomeCategory(fx);
+        for (String day : new String[]{"01", "10", "14", "15", "20", "31"}) {
+            income(fx, cat, "100", "2026-10-" + day, null, null);
+        }
+        // asOf 2026-09-30 (opening balance dated 2026-12-10 is irrelevant to the budgetary income): periods Oct, Nov, Dec
+        var view = forecasts.forecast(fx.accountId(), "BASE", 3, PeriodType.FINANCIAL_CYCLE, null, LocalDate.of(2026, 9, 30), null, null, null, null);
+        assertThat(view.periods().get(0).confirmed().income().value()).as("Oct label").isEqualByComparingTo("0");
+        assertThat(view.periods().get(1).confirmed().income().value()).as("Nov label: the six October incomes").isEqualByComparingTo("600");
+        assertThat(view.periods().get(2).confirmed().income().value()).isEqualByComparingTo("0");
     }
 }

@@ -92,10 +92,16 @@ public class ForecastUseCase {
         // CICLOS-01 F4: the budgetary projection reads confirmed income by assigned period; cash magnitudes stay by received date.
         // The budgetary cut (which incomes belong to a period) is separate from the cash cut (what is already in the opening balance):
         // an explicit income already received but assigned to a future period still counts there, and never again in cash.
+        // Every income carries its effective label: explicit when assigned, otherwise reception month + 1 (IncomePeriodRule; SQL twin below). The amount is the
+        // OPERATING income the flows count for it (loans, recoveries and sale proceeds are not operating income and never shift). Cash stays by received date.
+        String labelYear = "COALESCE(i.assigned_period_year, EXTRACT(YEAR FROM (date_trunc('month', i.income_date) + interval '1 month'))::int)";
+        String labelMonth = "COALESCE(i.assigned_period_month, EXTRACT(MONTH FROM (date_trunc('month', i.income_date) + interval '1 month'))::int)";
         List<Map<String, Object>> explicitIncomes = jdbc.queryForList(
-                "SELECT income_date, assigned_period_year AS y, assigned_period_month AS m, amount FROM incomes WHERE account_id = ? AND status = 'ACTIVE' "
-                        + "AND assigned_period_year IS NOT NULL AND (income_date > ? OR assigned_period_year >= ?)",
-                accountId, java.sql.Date.valueOf(effectiveAsOf), effectiveAsOf.getYear());
+                "SELECT i.income_date, " + labelYear + " AS y, " + labelMonth + " AS m, ev.op AS amount FROM incomes i "
+                        + "JOIN (SELECT source_id, SUM(amount) FILTER (WHERE economic_class = 'OPERATING_INCOME') AS op FROM v_financial_events_v4 "
+                        + "WHERE account_id = ? AND source_type = 'INCOME' GROUP BY source_id) ev ON ev.source_id = i.id "
+                        + "WHERE i.account_id = ? AND i.status = 'ACTIVE' AND ev.op IS NOT NULL AND (i.income_date > ? OR " + labelYear + " >= ?)",
+                accountId, accountId, java.sql.Date.valueOf(effectiveAsOf), effectiveAsOf.getYear());
         BigDecimal opening = openingLiquidity(accountId, effectiveAsOf);
         BigDecimal reserved = reservedFunds(accountId);
         List<ForecastPeriod> out = new ArrayList<>();

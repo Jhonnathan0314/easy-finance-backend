@@ -64,7 +64,7 @@ class AnalyticsQueryAdapterIT {
                 5,
                 LocalDate.of(2026, 5, 1),
                 LocalDate.of(2026, 5, 31)
-        );
+        ).withIncomeBasis(true); // legacy view: income by received date (the assigned basis is reception month + 1)
 
         assertThat(summary.totalIncome()).isEqualByComparingTo("1000.00");
         assertThat(summary.totalExpenses()).isEqualByComparingTo("200.00");
@@ -492,8 +492,8 @@ class AnalyticsQueryAdapterIT {
 
         var cashA = analyticsQueryPort.getCashflowSummary(mayQuery(withoutExpense, null, null, null));
         var cashB = analyticsQueryPort.getCashflowSummary(mayQuery(withExpense, null, null, null));
-        var monthlyA = analyticsQueryPort.getMonthlySummary(withoutExpense.accountId(), 2026, 5, MAY_FROM, MAY_TO);
-        var monthlyB = analyticsQueryPort.getMonthlySummary(withExpense.accountId(), 2026, 5, MAY_FROM, MAY_TO);
+        var monthlyA = analyticsQueryPort.getMonthlySummary(withoutExpense.accountId(), 2026, 5, MAY_FROM, MAY_TO).withIncomeBasis(true);
+        var monthlyB = analyticsQueryPort.getMonthlySummary(withExpense.accountId(), 2026, 5, MAY_FROM, MAY_TO).withIncomeBasis(true);
 
         assertThat(cashA.netCashflow()).isEqualByComparingTo("4300000.00");
         assertThat(cashB.netCashflow()).isEqualByComparingTo("4300000.00");
@@ -515,7 +515,7 @@ class AnalyticsQueryAdapterIT {
         insertDebtPayment(fixture.accountId(), debtId, fixture.participantId(), 1_200_000, "2026-05-12", "ALREADY_WITHHELD");
 
         var cash = analyticsQueryPort.getCashflowSummary(mayQuery(fixture, null, null, null));
-        var monthly = analyticsQueryPort.getMonthlySummary(fixture.accountId(), 2026, 5, MAY_FROM, MAY_TO);
+        var monthly = analyticsQueryPort.getMonthlySummary(fixture.accountId(), 2026, 5, MAY_FROM, MAY_TO).withIncomeBasis(true);
 
         assertThat(cash.netCashflow()).isEqualByComparingTo("4300000.00");
         assertThat(cash.totalDebtPaymentOutflow()).isEqualByComparingTo("0.00");

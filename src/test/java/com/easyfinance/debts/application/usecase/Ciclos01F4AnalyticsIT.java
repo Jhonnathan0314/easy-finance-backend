@@ -169,22 +169,25 @@ class Ciclos01F4AnalyticsIT extends InterestOnlyITSupport {
     }
 
     @Test
-    void withoutAssignmentsBothBasesAreIdenticalForRangesAlignedToPeriodWindows() {
+    void withoutAssignmentsTheAssignedBasisIsTheReceptionMonthPlusOneAndTotalsMatchOverTheWholeRange() {
         Fx fx = fixture();
         uniformDay(fx, 15);
         long cat = incomeCategory(fx, "Extra");
-        income(fx, cat, "100.10", LocalDate.of(2026, 12, 14));
-        income(fx, cat, "200.20", LocalDate.of(2026, 12, 15));
-        income(fx, cat, "300.30", LocalDate.of(2027, 1, 31));
-        for (LocalDate[] range : new LocalDate[][]{
-                {LocalDate.of(2026, 11, 15), LocalDate.of(2026, 12, 14)}, {LocalDate.of(2026, 12, 15), LocalDate.of(2027, 1, 14)}, {LocalDate.of(2026, 1, 1), LocalDate.of(2027, 12, 31)}}) {
-            var assigned = byCategory(fx, range[0], range[1], null, null, IncomeBasis.ASSIGNED);
-            var received = byCategory(fx, range[0], range[1], null, null, IncomeBasis.RECEIVED);
-            assertThat(assigned.items()).usingRecursiveComparison().isEqualTo(received.items());
-            assertThat(assigned.incomeBridge().difference()).isEqualByComparingTo("0");
-            assertThat(sum(received)).isEqualByComparingTo(jdbc.queryForObject(
-                    "SELECT COALESCE(SUM(amount),0) FROM incomes WHERE account_id = ? AND status = 'ACTIVE' AND income_date BETWEEN ? AND ?", BigDecimal.class, fx.accountId(), range[0], range[1]));
+        income(fx, cat, "100.10", LocalDate.of(2026, 12, 14));   // automatic: Jan 2027
+        income(fx, cat, "200.20", LocalDate.of(2026, 12, 15));   // automatic: Jan 2027
+        income(fx, cat, "300.30", LocalDate.of(2027, 1, 31));    // automatic: Feb 2027
+        record Case(LocalDate from, LocalDate to, String expected) {}
+        for (Case c : new Case[]{
+                new Case(LocalDate.of(2026, 11, 15), LocalDate.of(2026, 12, 14), "0"),        // Dec label: nothing received in November
+                new Case(LocalDate.of(2026, 12, 15), LocalDate.of(2027, 1, 14), "300.30"),    // Jan label: the two December incomes
+                new Case(LocalDate.of(2027, 1, 15), LocalDate.of(2027, 2, 14), "300.30")}) {  // Feb label: the January income
+            var assigned = byCategory(fx, c.from(), c.to(), null, null, IncomeBasis.ASSIGNED);
+            assertThat(sum(assigned)).as(c.from() + ".." + c.to()).isEqualByComparingTo(c.expected());
+            assertThat(assigned.incomeBridge().assigned()).isEqualByComparingTo(c.expected());
         }
+        var whole = byCategory(fx, LocalDate.of(2026, 1, 1), LocalDate.of(2027, 12, 31), null, null, IncomeBasis.ASSIGNED);
+        assertThat(whole.incomeBridge().difference()).isEqualByComparingTo("0");
+        assertThat(sum(whole)).isEqualByComparingTo(sum(byCategory(fx, LocalDate.of(2026, 1, 1), LocalDate.of(2027, 12, 31), null, null, IncomeBasis.RECEIVED)));
     }
 
     // ---------------------------------------------------------------------------------------------------- filters, status, isolation
@@ -274,9 +277,9 @@ class Ciclos01F4AnalyticsIT extends InterestOnlyITSupport {
 
         uniformDay(s.fx(), 1); // calendar months: label 2027-01 is now 2027-01-01..2027-01-31
         var january = byCategory(s.fx(), LocalDate.of(2027, 1, 1), LocalDate.of(2027, 1, 31), s.cat(), null, IncomeBasis.ASSIGNED);
-        assertThat(sum(january)).as("A is assigned to 2027-01 and starts its window on 2027-01-01; C is assigned to 2026-11").isEqualByComparingTo("1000000.10");
+        assertThat(sum(january)).as("A is assigned to 2027-01 and B (received 12-20, automatic = reception month + 1) is 2027-01: both start their window on 2027-01-01; C is assigned to 2026-11").isEqualByComparingTo("3000000.30");
         var december = byCategory(s.fx(), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), s.cat(), null, IncomeBasis.ASSIGNED);
-        assertThat(sum(december)).as("B received 12-20, automatic").isEqualByComparingTo("2000000.20");
+        assertThat(sum(december)).as("nothing received in November and nothing assigned to December").isEqualByComparingTo("0");
 
         BigDecimal after = byCategory(s.fx(), LocalDate.of(2026, 1, 1), LocalDate.of(2027, 12, 31), null, null, IncomeBasis.ASSIGNED).incomeBridge().assigned();
         assertThat(after).isEqualByComparingTo(before);

@@ -105,8 +105,8 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
         IncomeResponse historic = getIncomePort.getIncome(fx.accountId(), id);
         assertThat(historic.financialPeriod().source()).isEqualTo("AUTO");
         assertThat(historic.financialPeriod().year()).isEqualTo(2026);
-        assertThat(historic.financialPeriod().month()).isEqualTo(5);
-        assertThat(historic.suggestedPeriod().month()).isEqualTo(5);
+        assertThat(historic.financialPeriod().month()).isEqualTo(6); // received in May -> automatic period June (reception month + 1)
+        assertThat(historic.suggestedPeriod().month()).isEqualTo(6);
         assertThat(historic.incomeDate()).isEqualTo(LocalDate.of(2026, 5, 2));
         assertThat(jdbc.queryForObject("SELECT assigned_period_year IS NULL AND assigned_period_month IS NULL FROM incomes WHERE id = ?", Boolean.class, id)).isTrue();
 
@@ -122,24 +122,24 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
     @Test
     void assigningAPeriodNeverChangesTheReceivedDateAndTheIncomeCountsInExactlyOnePeriod() {
         Fx fx = fixture();
-        IncomeResponse advanced = income(fx, "1234567.89", LocalDate.of(2026, 12, 14), null);
-        IncomeResponse normal = income(fx, "2000000.10", LocalDate.of(2026, 12, 20), null);
+        IncomeResponse advanced = income(fx, "1234567.89", LocalDate.of(2026, 11, 14), null);
+        IncomeResponse normal = income(fx, "2000000.10", LocalDate.of(2026, 11, 20), null);
         assertThat(advanced.financialPeriod().source()).isEqualTo("AUTO");
 
         IncomeResponse assigned = assign(fx, advanced.id(), FinancialPeriodChoice.explicit(2027, 1));
-        assertThat(assigned.incomeDate()).isEqualTo(LocalDate.of(2026, 12, 14));
+        assertThat(assigned.incomeDate()).isEqualTo(LocalDate.of(2026, 11, 14));
         assertThat(assigned.financialPeriod().source()).isEqualTo("EXPLICIT");
         assertThat(assigned.financialPeriod().year()).isEqualTo(2027);
         assertThat(assigned.financialPeriod().month()).isEqualTo(1);
         assertThat(assigned.suggestedPeriod().year()).isEqualTo(2026);
         assertThat(assigned.suggestedPeriod().month()).isEqualTo(12);
         assertThat(assigned.amount()).isEqualByComparingTo("1234567.89");
-        assertThat(row("incomes", advanced.id())).contains("income_date=2026-12-14");
+        assertThat(row("incomes", advanced.id())).contains("income_date=2026-11-14");
 
         // by assigned period (default) and by received date
         assertThat(ids(fx, 2027, 1, null, null)).containsExactly(advanced.id());
         assertThat(ids(fx, 2026, 12, null, null)).containsExactly(normal.id());
-        assertThat(ids(fx, 2026, 12, null, IncomeBasis.RECEIVED)).containsExactlyInAnyOrder(advanced.id(), normal.id());
+        assertThat(ids(fx, 2026, 11, null, IncomeBasis.RECEIVED)).containsExactlyInAnyOrder(advanced.id(), normal.id());
         assertThat(ids(fx, 2027, 1, null, IncomeBasis.RECEIVED)).isEmpty();
         assertThat(ids(fx, 2027, 1, PeriodType.CALENDAR_MONTH, IncomeBasis.ASSIGNED)).containsExactly(advanced.id());
 
@@ -170,18 +170,18 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
     void cycleWindowsAndExplicitAssignmentsCombineWithoutDuplicates() {
         Fx fx = fixture();
         cycleFrom(fx, 15, 2026, 1); // label 2026-07 = 06-15 .. 07-14
-        IncomeResponse early = income(fx, "1000000", LocalDate.of(2026, 6, 10), null);   // automatic: label 2026-06
+        IncomeResponse early = income(fx, "1000000", LocalDate.of(2026, 6, 10), null);   // automatic: reception month + 1 = label 2026-07 (whatever the day)
         IncomeResponse late = income(fx, "2000000", LocalDate.of(2026, 6, 20), null);    // automatic: label 2026-07
-        assertThat(early.financialPeriod().month()).isEqualTo(6);
+        assertThat(early.financialPeriod().month()).isEqualTo(7);
         assertThat(late.financialPeriod().month()).isEqualTo(7);
-        assertThat(late.financialPeriod().windowStart()).isEqualTo(LocalDate.of(2026, 6, 15));
+        assertThat(late.financialPeriod().windowStart()).isEqualTo(LocalDate.of(2026, 6, 15)); // the window of the LABEL keeps the cycle limits
         assertThat(late.financialPeriod().windowEnd()).isEqualTo(LocalDate.of(2026, 7, 14));
 
-        assertThat(ids(fx, 2026, 7, PeriodType.FINANCIAL_CYCLE, IncomeBasis.ASSIGNED)).containsExactly(late.id());
-        // the late income is assigned to the previous label although it arrived inside the window of July
+        assertThat(ids(fx, 2026, 7, PeriodType.FINANCIAL_CYCLE, IncomeBasis.ASSIGNED)).containsExactlyInAnyOrder(early.id(), late.id());
+        // the late income is assigned to the previous label
         assign(fx, late.id(), FinancialPeriodChoice.explicit(2026, 6));
-        assertThat(ids(fx, 2026, 6, PeriodType.FINANCIAL_CYCLE, IncomeBasis.ASSIGNED)).containsExactlyInAnyOrder(early.id(), late.id());
-        assertThat(ids(fx, 2026, 7, PeriodType.FINANCIAL_CYCLE, IncomeBasis.ASSIGNED)).isEmpty();
+        assertThat(ids(fx, 2026, 6, PeriodType.FINANCIAL_CYCLE, IncomeBasis.ASSIGNED)).contains(late.id()).doesNotContain(early.id()); // (+ the fixture's May income, automatic June)
+        assertThat(ids(fx, 2026, 7, PeriodType.FINANCIAL_CYCLE, IncomeBasis.ASSIGNED)).containsExactly(early.id());
         assertThat(ids(fx, 2026, 7, PeriodType.FINANCIAL_CYCLE, IncomeBasis.RECEIVED)).containsExactly(late.id());
         IncomeResponse reloaded = getIncomePort.getIncome(fx.accountId(), late.id());
         assertThat(reloaded.financialPeriod().windowStart()).isEqualTo(LocalDate.of(2026, 5, 15));
@@ -311,7 +311,7 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
         // clearing reports the automatic periods the incomes fall back to
         RequestIdempotencyContext.set(uniqueKey());
         var cleared = assignPort.assignPeriods(new AssignIncomePeriodsCommand(fx.accountId(), List.of(a.id(), b.id(), c.id()), FinancialPeriodChoice.AUTO));
-        assertThat(cleared.byPeriod()).extracting(p -> p.month()).containsExactly(6, 7);
+        assertThat(cleared.byPeriod()).extracting(p -> p.month()).containsExactly(7, 8);
         assertThat(cleared.totalAmount()).isEqualByComparingTo("600.60");
 
         // a cancelled income rejects the whole batch
@@ -374,31 +374,30 @@ class Ciclos01F1IncomePeriodIT extends InterestOnlyITSupport {
     @Test
     void budgetAnalysisUsesTheAssignedPeriodWhileCashKeepsTheReceivedDate() {
         Fx fx = fixture();
-        IncomeResponse advanced = income(fx, "4000000.75", LocalDate.of(2026, 12, 14), null);
+        IncomeResponse advanced = income(fx, "4000000.75", LocalDate.of(2026, 11, 14), null); // automatic would be Dec 2026
         assign(fx, advanced.id(), FinancialPeriodChoice.explicit(2027, 1));
-        income(fx, "1000000", LocalDate.of(2027, 1, 20), null);
+        income(fx, "1000000", LocalDate.of(2026, 12, 20), null);                               // automatic: Jan 2027 (reception month + 1)
         currentUser.set(fx.partA());
 
         var january = monthlySummaryPort.getMonthlySummary(new MonthlyAnalyticsQuery(fx.accountId(), 2027, 1));
         assertThat(january.incomeBasis()).isEqualTo("ASSIGNED");
         assertThat(january.totalIncome()).isEqualByComparingTo("5000000.75");
         assertThat(january.assignedIncome()).isEqualByComparingTo("5000000.75");
-        assertThat(january.receivedIncome()).isEqualByComparingTo("1000000");
-        assertThat(january.netCashBalance()).as("cash follows the received date").isEqualByComparingTo("1000000");
+        assertThat(january.receivedIncome()).isEqualByComparingTo("0");
+        assertThat(january.netCashBalance()).as("cash follows the received date").isEqualByComparingTo("0");
 
         var received = monthlySummaryPort.getMonthlySummary(new MonthlyAnalyticsQuery(fx.accountId(), 2027, 1, null, null, IncomeBasis.RECEIVED));
         assertThat(received.incomeBasis()).isEqualTo("RECEIVED");
-        assertThat(received.totalIncome()).isEqualByComparingTo("1000000");
-        assertThat(received.netBalance()).isEqualByComparingTo("1000000");
+        assertThat(received.totalIncome()).isEqualByComparingTo("0");
         assertThat(received.assignedIncome()).isEqualByComparingTo("5000000.75");
 
         var december = monthlySummaryPort.getMonthlySummary(new MonthlyAnalyticsQuery(fx.accountId(), 2026, 12));
         assertThat(december.totalIncome()).isEqualByComparingTo("0");
-        assertThat(december.receivedIncome()).isEqualByComparingTo("4000000.75");
-        assertThat(december.netCashBalance()).isEqualByComparingTo("4000000.75");
+        assertThat(december.receivedIncome()).isEqualByComparingTo("1000000");
+        assertThat(december.netCashBalance()).isEqualByComparingTo("1000000");
 
         // the cash-flow summary (real cash) is by received date and ignores the assignment altogether
-        var cash = analytics.getCashflowSummary(new CashflowSummaryQuery(fx.accountId(), LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), null, null, null));
+        var cash = analytics.getCashflowSummary(new CashflowSummaryQuery(fx.accountId(), LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), null, null, null));
         assertThat(cash.totalIncome()).isEqualByComparingTo("4000000.75");
         // an assignment is not money: the same number of incomes and the same grand total before and after clearing
         BigDecimal before = total("account_id = " + fx.accountId());
