@@ -335,6 +335,13 @@ public class FinancialReportService {
     }
 
     private BalanceView balanceOrNull(ReportContext ctx, long financialAccountId, List<String> notes, String name) {
+        // the cutoff before the opening has no balance: check it BEFORE calling the service, whose exception would leave the shared transaction rollback-only
+        LocalDate opening = named.getJdbcTemplate().queryForList("SELECT balance_date FROM financial_account_opening_balances WHERE account_id = ? AND financial_account_id = ? AND status = 'ACTIVE'",
+                java.sql.Date.class, ctx.accountId(), financialAccountId).stream().findFirst().map(java.sql.Date::toLocalDate).orElse(null);
+        if (opening != null && ctx.cutoff().isBefore(opening)) {
+            notes.add("Cuenta financiera «" + name + "»: saldo desconocido a la fecha de corte (ASOF_BEFORE_OPENING).");
+            return null;
+        }
         try {
             return liquidity.balance(ctx.accountId(), financialAccountId, ctx.cutoff());
         } catch (BusinessRuleViolationException ex) {

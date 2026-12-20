@@ -196,4 +196,22 @@ class ReportIncomePeriodIT extends ExportsITSupport {
             assertThat(new BigDecimal(cat.get("incomeBridge").get("assigned").asText())).isEqualByComparingTo(total);
         }
     }
+
+    @Test
+    void reportBeforeTheOpeningOfAFinancialAccountAnswers200WithCorrectIncomeFigures() throws Exception {
+        world();
+        long fa = jdbc.queryForObject("INSERT INTO financial_accounts (account_id,name,normalized_name,kind,owner_participant_id,status) VALUES (?,?,?,?,?,'ACTIVE') RETURNING id",
+                Long.class, accountId, "Cuenta posterior", "cuenta-posterior-" + System.nanoTime(), "BANK_ACCOUNT", admin.participantId());
+        jdbc.update("INSERT INTO financial_account_opening_balances (account_id,financial_account_id,balance_date,amount,idempotency_key,request_hash,created_by) VALUES (?,?,?,?,?,?,?)",
+                accountId, fa, LocalDate.of(2026, 12, 16), new BigDecimal("1000"), "open-" + System.nanoTime(), "a".repeat(64), admin.userId());
+        for (String day : new String[]{"01", "15", "31"}) {
+            income("O octubre " + day, "1000", "2026-10-" + day, null, null, "ACTIVE");
+        }
+        try (XlsxBook b = report("2026-10-15", "2026-11-14")) {
+            assertThat(summed(b.rows("Ingresos"))).isEqualByComparingTo("3000");
+            assertThat(money(b.summary("Ingresos asignados al período (analítica mensual)").get("valor"))).isEqualByComparingTo("3000");
+            var row = b.rows("Cuentas financieras").stream().filter(r -> "Cuenta posterior".equals(r.get("Cuenta financiera"))).findFirst().orElseThrow();
+            assertThat(row.get("Saldo a la fecha de corte (tarjetas: deuda)")).isNull();
+        }
+    }
 }
