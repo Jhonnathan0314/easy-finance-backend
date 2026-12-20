@@ -38,13 +38,14 @@ final class ReportSheets {
     }
 
     /**
-     * Ingresos con su período financiero EFECTIVO: el explícito (prevalece) o, si es automático, la ventana que contiene la fecha de recepción.
-     * Regla de pertenencia al rango [from,to] (única, la de {@code assignedIncomeSource} de la analítica): el INICIO de la ventana de su
-     * período efectivo cae en el rango, sea automático (ventana que contiene su fecha) o manual (ventana de su etiqueta). Es la misma que usa el total «Ingresos asignados al período» del Resumen.
+     * Ingresos con su período financiero EFECTIVO: el explícito (prevalece) o, si es automático, el mes de recepción + 1.
+     * Regla de pertenencia al rango [from,to] (única, la de {@code assignedIncomeSource} de la analítica): el INICIO de la ventana de la
+     * ETIQUETA de su período efectivo cae en el rango (automático: mes de recepción + 1; manual: su etiqueta). Es la misma que usa el total «Ingresos asignados al período» del Resumen.
      */
     static String effectiveIncomeJoin(String windows) {
-        return "JOIN " + windows + " ON (i.assigned_period_year IS NULL AND i.income_date BETWEEN w.start_date AND w.end_date) "
-                + "OR (i.assigned_period_year = w.y AND i.assigned_period_month = w.m)";
+        // effective label: explicit, otherwise reception month + 1 (IncomePeriodRule); the window of each label comes from the operative resolver
+        return "JOIN " + windows + " ON w.y = COALESCE(i.assigned_period_year, EXTRACT(YEAR FROM (date_trunc('month', i.income_date) + interval '1 month'))::int) "
+                + "AND w.m = COALESCE(i.assigned_period_month, EXTRACT(MONTH FROM (date_trunc('month', i.income_date) + interval '1 month'))::int)";
     }
 
     static String effectiveIncomeRange() {

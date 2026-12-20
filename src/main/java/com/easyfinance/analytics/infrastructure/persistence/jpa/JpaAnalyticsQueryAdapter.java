@@ -66,6 +66,8 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
     }
 
     private MonthlySummaryResponse queryMonthlySummary(Long accountId, Integer year, Integer month, LocalDate startInclusive, LocalDate endInclusive) {
+        // assigned income: explicit label (year, month) or automatic = received in the calendar month before the label (IncomePeriodRule); cash figures keep the window by date
+        YearMonth receptionMonth = com.easyfinance.income.domain.model.IncomePeriodRule.receptionMonthOf(YearMonth.of(year, month));
         return jdbcTemplate.queryForObject(
                 """
                 SELECT
@@ -135,7 +137,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 accountId, year, month,
                 accountId, startInclusive, endInclusive,
                 accountId, startInclusive, endInclusive,
-                accountId, year, month, startInclusive, endInclusive
+                accountId, year, month, receptionMonth.atDay(1), receptionMonth.atEndOfMonth()
         );
     }
 
@@ -357,7 +359,7 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
     /**
      * Incomes on the ASSIGNED basis as a derived table (id, account_id, category_id, participant_id, amount). ONE membership criterion for both modes:
      * the income belongs when the start of the window of its effective period lies in [from,to]. {@code windows} are exactly the periods whose start is
-     * in the range (from the operative resolver); automatic incomes join the window that contains their received date, explicit ones the window of their
+     * in the range (from the operative resolver); automatic incomes join the window of their label (reception month + 1, IncomePeriodRule), explicit ones the window of their
      * label. Only integers and ISO dates are rendered.
      */
     private static String assignedIncomeSource(List<com.easyfinance.periods.domain.ResolvedPeriod> windows, Enum<?> status, Long categoryId, Long participantId) {
@@ -370,7 +372,9 @@ public class JpaAnalyticsQueryAdapter implements AnalyticsQueryPort {
                 .map(p -> "(%d, %d, DATE '%s', DATE '%s')".formatted(p.label().getYear(), p.label().getMonthValue(), p.start(), p.end()))
                 .collect(java.util.stream.Collectors.joining(", "));
         String join = " JOIN (VALUES " + values + ") ws(y, m, start_date, end_date)";
-        String automatic = "SELECT " + columns + " FROM incomes i" + join + " ON i.income_date BETWEEN ws.start_date AND ws.end_date"
+        String autoLabelY = "EXTRACT(YEAR FROM (date_trunc('month', i.income_date) + interval '1 month'))::int";
+        String autoLabelM = "EXTRACT(MONTH FROM (date_trunc('month', i.income_date) + interval '1 month'))::int";
+        String automatic = "SELECT " + columns + " FROM incomes i" + join + " ON ws.y = " + autoLabelY + " AND ws.m = " + autoLabelM
                 + " WHERE i.account_id = :accountId AND i.assigned_period_year IS NULL" + attributes;
         String explicit = "SELECT " + columns + " FROM incomes i" + join + " ON ws.y = i.assigned_period_year AND ws.m = i.assigned_period_month"
                 + " WHERE i.account_id = :accountId" + attributes;

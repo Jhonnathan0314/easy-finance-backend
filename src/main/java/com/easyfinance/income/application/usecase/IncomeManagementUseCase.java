@@ -369,7 +369,7 @@ public class IncomeManagementUseCase implements
         var amounts = new java.util.TreeMap<YearMonth, java.math.BigDecimal>();
         java.math.BigDecimal total = java.math.BigDecimal.ZERO;
         for (Income income : result) {
-            YearMonth label = income.assignedPeriod() != null ? income.assignedPeriod() : resolver.resolveDate(income.incomeDate()).label();
+            YearMonth label = com.easyfinance.income.domain.model.IncomePeriodRule.effectiveLabel(income.assignedPeriod(), income.incomeDate());
             totals.computeIfAbsent(label, k -> new long[1])[0]++;
             amounts.merge(label, income.amount().amount(), java.math.BigDecimal::add);
             total = total.add(income.amount().amount());
@@ -456,9 +456,9 @@ public class IncomeManagementUseCase implements
 
     private IncomeResponse toResponse(Income income, PeriodResolver resolver) {
         // F1: the effective period and its window come from the account's configuration; the received date (incomeDate) is never altered
-        ResolvedPeriod automatic = resolver.resolveDate(income.incomeDate());
-        YearMonth effective = income.assignedPeriod() != null ? income.assignedPeriod() : automatic.label();
-        ResolvedPeriod window = income.assignedPeriod() != null ? resolver.resolve(income.assignedPeriod()) : automatic;
+        YearMonth automaticLabel = com.easyfinance.income.domain.model.IncomePeriodRule.automaticLabel(income.incomeDate());
+        YearMonth effective = com.easyfinance.income.domain.model.IncomePeriodRule.effectiveLabel(income.assignedPeriod(), income.incomeDate());
+        ResolvedPeriod window = resolver.resolve(effective); // the window of the LABEL (cycle limits unchanged), never the cycle containing the date
         return new IncomeResponse(
                 income.id(),
                 income.accountId(),
@@ -473,7 +473,7 @@ public class IncomeManagementUseCase implements
                 income.updatedAt(),
                 income.financialAccountId(),
                 new IncomeResponse.PeriodView(effective.getYear(), effective.getMonthValue(), income.assignedPeriod() != null ? "EXPLICIT" : "AUTO", window.start(), window.end()),
-                new IncomeResponse.SuggestedPeriod(automatic.label().getYear(), automatic.label().getMonthValue())
+                new IncomeResponse.SuggestedPeriod(automaticLabel.getYear(), automaticLabel.getMonthValue())
         );
     }
 }

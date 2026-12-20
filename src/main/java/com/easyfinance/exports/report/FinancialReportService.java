@@ -208,8 +208,8 @@ public class FinancialReportService {
         YearMonth first = resolver.labelOf(ctx.today());
         YearMonth last = first;
         if (r.get("d0") != null) {
-            first = min(first, resolver.labelOf(((java.sql.Date) r.get("d0")).toLocalDate()));
-            last = max(last, resolver.labelOf(((java.sql.Date) r.get("d1")).toLocalDate()));
+            first = min(first, com.easyfinance.income.domain.model.IncomePeriodRule.automaticLabel(((java.sql.Date) r.get("d0")).toLocalDate()));
+            last = max(last, com.easyfinance.income.domain.model.IncomePeriodRule.automaticLabel(((java.sql.Date) r.get("d1")).toLocalDate()));
         }
         if (r.get("l0") != null) {
             first = min(first, YearMonth.of(0, 1).plusMonths(((Number) r.get("l0")).longValue()));

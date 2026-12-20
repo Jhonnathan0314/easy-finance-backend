@@ -109,6 +109,14 @@ public class JpaIncomeRepositoryAdapter implements IncomeRepositoryPort {
                 }
                 var byDate = builder.and(builder.greaterThanOrEqualTo(root.get("incomeDate"), rangeFrom), builder.lessThanOrEqualTo(root.get("incomeDate"), rangeTo));
                 if (query.basis() == IncomeBasis.ASSIGNED) {
+                    // automatic incomes are labelled (reception month + 1): label (Y,M) <-> received in the calendar month (Y,M-1); a whole year Y = labels Jan..Dec = Dec(Y-1)..Nov(Y)
+                    java.time.LocalDate autoFrom = query.month() == null
+                            ? YearMonth.of(query.year(), 1).minusMonths(1).atDay(1)
+                            : com.easyfinance.income.domain.model.IncomePeriodRule.receptionMonthOf(YearMonth.of(query.year(), query.month())).atDay(1);
+                    java.time.LocalDate autoTo = query.month() == null
+                            ? YearMonth.of(query.year(), 12).minusMonths(1).atEndOfMonth()
+                            : com.easyfinance.income.domain.model.IncomePeriodRule.receptionMonthOf(YearMonth.of(query.year(), query.month())).atEndOfMonth();
+                    byDate = builder.and(builder.greaterThanOrEqualTo(root.get("incomeDate"), autoFrom), builder.lessThanOrEqualTo(root.get("incomeDate"), autoTo));
                     // CICLOS-01 F1: an income is in the period it was explicitly assigned to; otherwise (automatic) the one its date falls in. Never both.
                     var explicit = builder.equal(root.get("assignedPeriodYear"), query.year().shortValue());
                     if (query.month() != null) {
