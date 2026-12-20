@@ -51,6 +51,11 @@ final class ReportSheets {
         return "((i.assigned_period_year IS NULL AND " + range("i.income_date") + ") OR (i.assigned_period_year IS NOT NULL AND " + range("w.start_date") + "))";
     }
 
+    /** Recibido en el rango por fecha real (caja): base de las cifras «recibido» y de las columnas oficiales de flujos, que son por fecha. */
+    static final String RCV = "(" + range("i.income_date") + ")";
+
+    static final String ASG = effectiveIncomeRange();
+
     /** Ventanas ficticias para el catálogo estático de columnas (no se ejecuta). */
     static final String PLACEHOLDER_WINDOWS = "(VALUES (2000, 1, DATE '2000-01-01', DATE '2000-01-31')) w(y, m, start_date, end_date)";
 
@@ -61,18 +66,19 @@ final class ReportSheets {
             Col.date("Fecha de recepción"), Col.text("Período financiero efectivo", 14), Col.text("Período fijado manualmente", 14), Col.text("Descripción", 38),
             Col.text("Categoría", 26), Col.text("Participante", 22), Col.text("Cuenta financiera destino", 24), Col.money("Monto registrado"), Col.en("Estado", 12),
             Col.money("Ingreso operativo (oficial)"), Col.money("Préstamo recibido"), Col.money("Recuperación de capital prestado"),
-            Col.money("Interés cobrado (ingreso financiero)"), Col.money("Venta de activo (no es ingreso)"), Col.text("Suma en totales", 12)),
+            Col.money("Interés cobrado (ingreso financiero)"), Col.money("Venta de activo (no es ingreso)"), Col.text("Suma en recibido (fecha real)", 14), Col.text("Suma en asignado (período financiero)", 16)),
             """
             SELECT i.income_date,
                    w.y || '-' || lpad(w.m::text, 2, '0'),
                    CASE WHEN i.assigned_period_year IS NULL THEN 'No' ELSE 'Sí' END,
                    i.description, %s, p.display_name, fa.name, i.amount, i.status,
-                   CASE WHEN i.status = 'ACTIVE' THEN COALESCE(ev.op, 0) - COALESCE(di.amount, 0) END,
-                   CASE WHEN i.status = 'ACTIVE' THEN COALESCE(ev.loan, 0) END,
-                   CASE WHEN i.status = 'ACTIVE' THEN COALESCE(ev.rec, 0) END,
-                   CASE WHEN i.status = 'ACTIVE' THEN COALESCE(ev.fin, 0) END,
-                   CASE WHEN i.status = 'ACTIVE' THEN COALESCE(di.amount, 0) END,
-                   CASE WHEN i.status = 'ACTIVE' THEN 'Sí' ELSE 'No' END
+                   CASE WHEN i.status = 'ACTIVE' AND %s THEN COALESCE(ev.op, 0) - COALESCE(di.amount, 0) END,
+                   CASE WHEN i.status = 'ACTIVE' AND %s THEN COALESCE(ev.loan, 0) END,
+                   CASE WHEN i.status = 'ACTIVE' AND %s THEN COALESCE(ev.rec, 0) END,
+                   CASE WHEN i.status = 'ACTIVE' AND %s THEN COALESCE(ev.fin, 0) END,
+                   CASE WHEN i.status = 'ACTIVE' AND %s THEN COALESCE(di.amount, 0) END,
+                   CASE WHEN i.status = 'ACTIVE' AND %s THEN 'Sí' ELSE 'No' END,
+                   CASE WHEN i.status = 'ACTIVE' AND %s THEN 'Sí' ELSE 'No' END
             FROM incomes i
             %s
             LEFT JOIN categories c ON c.account_id = i.account_id AND c.id = i.category_id
@@ -91,7 +97,7 @@ final class ReportSheets {
                        WHERE x.account_id = :accountId GROUP BY x.income_id) di ON di.income_id = i.id
             WHERE i.account_id = :accountId AND %s
             ORDER BY i.income_date, i.id
-            """.formatted(CAT, effectiveIncomeJoin(windows), effectiveIncomeRange()));
+            """.formatted(CAT, RCV, RCV, RCV, RCV, RCV, RCV, ASG, effectiveIncomeJoin(windows), "(" + RCV + " OR " + ASG + ")"));
     }
 
     /** Regla de la analítica oficial: un gasto técnico (generado por pago de deuda) cuyo pago fue conciliado con un gasto original NO se cuenta (el original lo representa). */

@@ -129,7 +129,7 @@ class FinancialReportIT extends ExportsITSupport {
             assertThat(cancelled.get("Consumo económico (oficial)")).isNull();
             BigDecimal counted = gastos.stream().filter(x -> "Sí".equals(x.get("Suma en total de gastos"))).map(x -> money(x.get("Monto registrado"))).reduce(BigDecimal.ZERO, BigDecimal::add);
             assertThat(counted).isEqualByComparingTo("400000");
-            assertThat(b.rows("Ingresos").stream().filter(x -> "Cancelado".equals(x.get("Estado"))).findFirst().orElseThrow().get("Suma en totales")).isEqualTo("No");
+            assertThat(b.rows("Ingresos").stream().filter(x -> "Cancelado".equals(x.get("Estado"))).findFirst().orElseThrow().get("Suma en recibido (fecha real)")).isEqualTo("No");
 
             // flujos oficiales
             JsonNode flows = json(base + "/analytics/financial-flows?from=" + from + "&to=" + to + "&groupBy=TOTAL", bearer).get("total");

@@ -111,9 +111,9 @@ final class SummarySheet {
         note("4) Compromisos futuros (vencimientos de tarjetas, recurrencias, cuotas presupuestadas, fines de deuda, metas de fondos, compromisos de proyectos): desde la fecha de corte hacia adelante.");
 
         section("Movimientos del período (sin doble conteo)");
-        line("Ingresos registrados (activos)", t.incomesRegistered(), "CONFIRMED", "RECIBIDO: por fecha de recepción (caja), sin importar el período financiero asignado. Incluye préstamos recibidos, recuperaciones de capital y ventas de activos registrados como ingreso; la hoja Ingresos los separa. Cancelados no suman (" + t.incomesCancelled() + ").");
+        line("Ingresos registrados (activos)", t.incomesRegistered(), "CONFIRMED", "RECIBIDO: por fecha de recepción (caja), sin importar el período financiero asignado. Incluye préstamos recibidos, recuperaciones de capital y ventas de activos registrados como ingreso; la hoja Ingresos los separa (columna «Suma en recibido»). Cancelados no suman (" + t.incomesCancelled() + ").");
         line("Ingresos asignados al período (analítica mensual)", t.incomesAssigned(), "CONFIRMED",
-                "Por período financiero efectivo: un ingreso con período fijado manualmente cuenta en su período asignado y no en el de recepción; sin asignación cuenta por su fecha. Es la cifra del tablero mensual y la que lista la hoja Ingresos (que solo muestra los ingresos de este período).");
+                "Por período financiero efectivo: un ingreso con período fijado manualmente cuenta en su período asignado y no en el de recepción; sin asignación cuenta por su fecha. Es la cifra del tablero mensual y la columna «Suma en asignado» de la hoja Ingresos, que además lista (marcados «No» en esa columna) los ingresos recibidos en el rango pero asignados a otro período.");
         String fr = t.flowsReliability();
         if (t.flows() != null) {
             var f = t.flows().total();
