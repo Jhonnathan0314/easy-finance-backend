@@ -19,6 +19,9 @@ services:
   app:
     build:
       context: .
+    # Etiqueta INMUTABLE (commit de origin/main): nunca `latest`. Sin la variable, compose falla en vez de usar una imagen antigua.
+    image: easy-finance-backend-app:${BACKEND_IMAGE_TAG:?defina BACKEND_IMAGE_TAG (commit de origin/main, p. ej. 7ff05fd) en .env.local/.env.production}
+    pull_policy: never
     container_name: easy-finance-backend
     depends_on:
       postgres:
@@ -61,7 +64,8 @@ services:
       args:
         ANGULAR_CONFIGURATION: ${ANGULAR_CONFIGURATION:-production}
     # Un nombre de imagen por modo: cambiar de modo no obliga a reconstruir si ya se construyó antes (ver docs/EJECUCION_LOCAL_PRODUCCION.md).
-    image: ${FRONTEND_IMAGE:-easy-finance-backend-frontend}
+    image: ${FRONTEND_IMAGE:-easy-finance-backend-frontend}:${FRONTEND_IMAGE_TAG:?defina FRONTEND_IMAGE_TAG (commit de origin/main del frontend) en .env.local/.env.production}
+    pull_policy: never
     container_name: easy-finance-frontend
     depends_on:
       app:
