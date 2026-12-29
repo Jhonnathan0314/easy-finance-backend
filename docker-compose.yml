@@ -2,6 +2,7 @@ services:
   postgres:
     image: postgres:17-alpine
     container_name: easy-finance-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-easy_finance}
       POSTGRES_USER: ${POSTGRES_USER:-easy_finance}
@@ -23,6 +24,7 @@ services:
     image: easy-finance-backend-app:${BACKEND_IMAGE_TAG:?defina BACKEND_IMAGE_TAG (commit de origin/main, p. ej. 7ff05fd) en .env.local/.env.production}
     pull_policy: never
     container_name: easy-finance-backend
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
@@ -67,11 +69,19 @@ services:
     image: ${FRONTEND_IMAGE:-easy-finance-backend-frontend}:${FRONTEND_IMAGE_TAG:?defina FRONTEND_IMAGE_TAG (commit de origin/main del frontend) en .env.local/.env.production}
     pull_policy: never
     container_name: easy-finance-frontend
+    restart: unless-stopped
     depends_on:
       app:
         condition: service_started
     ports:
       - "${FRONTEND_PORT:-4300}:80"
 
+# Los datos viven en un volumen EXTERNO con nombre fijo: ningún `up`/`down`/cambio de nombre de proyecto lo crea vacío ni lo borra.
 volumes:
   easy-finance-postgres-data:
+    external: true
+    name: easy-finance-backend_easy-finance-postgres-data
+# Red con nombre fijo: el MCP (otro compose) se une a ella por este nombre.
+networks:
+  default:
+    name: easy-finance-backend_default
