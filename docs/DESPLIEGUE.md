@@ -61,7 +61,7 @@ docker compose ps                     # estado y salud
 - **Base de datos** (antes de cada despliegue): `docker exec easy-finance-postgres pg_dump -U easy_finance -d easy_finance -Fc > respaldo.dump` y verificar con `pg_restore --list respaldo.dump`.
 - **Estado del MCP** (autorización, libro, reglas, PIN, sesión): copia consistente del volumen `easy-finance-mcp_efmcp-state` (`proposals.db` con la API de copia de SQLite, más `secret.key`, `audit.jsonl`) y de `~/.easy-finance-mcp/auto-share`. Sin `secret.key` la autorización firmada deja de ser válida.
 - **Restaurar la base**: detener `app` y `frontend`; `docker exec -i easy-finance-postgres pg_restore -U easy_finance -d easy_finance --clean --if-exists < respaldo.dump`; `docker compose up -d`.
-- Los respaldos y las evidencias históricas viven fuera de Git (carpeta `ARCHIVO_HISTORICO/`).
+- Los respaldos de base de datos (`*.dump` con su `SHA256SUMS`) viven fuera de Git, en la carpeta `RESPALDOS/` de la raíz del proyecto.
 
 ## Tras reiniciar el equipo
 Con Docker Desktop iniciado, `docker compose up -d` (o el reinicio automático) restablece todo. El MCP concilia al arrancar cualquier envío interrumpido (nunca reintenta uno de resultado desconocido: se detiene hasta `efmcp auto-resume` con PIN) y el worker retoma su cursor; el libro evita duplicados. La autorización de la automatización caduca a los 30 días (`efmcp auto-enable --days 30`, con PIN) y la sesión del backend se vigila en `efmcp auto-status` (campo `session`); si caduca, `efmcp login`.
