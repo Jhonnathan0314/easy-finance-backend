@@ -1,3 +1,5 @@
+> **Documento histórico.** Plan de implementación conservado como registro de decisiones; no describe el estado actual. Las referencias a `frontend-context/` y `docs/release/release-candidate-notes.md` apuntan a archivos ya eliminados (la documentación del frontend vive en `../easy-finance-frontend/docs`). Estado vigente: [FUNCIONAL](../FUNCIONAL.md) y [PENDIENTES](../PENDIENTES.md).
+
 # Refresh Token - Implementation Plan
 
 ## Objective

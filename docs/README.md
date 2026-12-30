@@ -1,76 +1,55 @@
-# Easy Finance Backend Documentation
+# Documentación de Easy Finance Backend
 
-Easy Finance is a collaborative financial backend for managing accounts, participants, expenses, installment expenses, debts, debt payments, monthly budgets, income, analytics, reports, Excel imports, and auditing.
+Índice único. Punto de entrada general: [README del repositorio](../README.md). Ante discrepancias prevalecen el código y las migraciones Flyway.
 
-This documentation describes the current backend MVP and the conventions used to keep future phases aligned.
+## Visión general
 
-## Documentation Index
+- [FUNCIONAL.md](FUNCIONAL.md): propósito, módulos, reglas de negocio y períodos financieros.
+- [PENDIENTES.md](PENDIENTES.md): trabajo pendiente consolidado.
 
-### Architecture
+## Despliegue y operación
 
-- [Architecture Overview](architecture/overview.md)
-- [Backend Architecture](architecture/backend-architecture.md)
+- [DESPLIEGUE.md](DESPLIEGUE.md): compose de 5 servicios, modos local/producción, variables, verificación y operación.
+- [RESPALDO_COMPLETO.md](RESPALDO_COMPLETO.md): respaldo completo de `SUPER_ADMIN`, restauración aislada.
+- [database/migration-recovery.md](database/migration-recovery.md): recuperación ante fallos de migraciones.
+- [release/staging-deploy.md](release/staging-deploy.md), [release/qa-checklist.md](release/qa-checklist.md), [release/smoke-tests.md](release/smoke-tests.md): despliegue en staging, lista de QA y pruebas de humo.
 
-### Architecture Decision Records
+## Arquitectura
 
-- [ADR 0001 - Architecture Style](architecture/adr/0001-architecture-style.md)
-- [ADR 0002 - Spring MVC over WebFlux](architecture/adr/0002-spring-mvc-over-webflux.md)
-- [ADR 0003 - PostgreSQL and Spring Data JPA Persistence](architecture/adr/0003-postgresql-jpa-persistence.md)
-- [ADR 0004 - Identity, Participant, Account Roles](architecture/adr/0004-identity-participant-account-roles.md)
+- [architecture/overview.md](architecture/overview.md), [architecture/backend-architecture.md](architecture/backend-architecture.md)
+- ADR: [0001 estilo](architecture/adr/0001-architecture-style.md), [0002 Spring MVC](architecture/adr/0002-spring-mvc-over-webflux.md), [0003 PostgreSQL y JPA](architecture/adr/0003-postgresql-jpa-persistence.md), [0004 identidad y roles](architecture/adr/0004-identity-participant-account-roles.md)
 
-### Domain
+## Dominio
 
-- [Domain Model](domain/domain-model.md)
-- [Business Rules](domain/business-rules.md)
-- [Debt and Budget Rules](domain/debt-budget-rules.md)
-- [INTEREST_ONLY Debts and Capital Movements (EF-05)](domain/interest-only-debts.md)
+- [domain/domain-model.md](domain/domain-model.md), [domain/business-rules.md](domain/business-rules.md), [domain/debt-budget-rules.md](domain/debt-budget-rules.md)
+- [domain/interest-only-debts.md](domain/interest-only-debts.md), [domain/installment-financial-state.md](domain/installment-financial-state.md), [domain/debt-payment-expense-reconciliation.md](domain/debt-payment-expense-reconciliation.md)
 
-### Data
+## Períodos y ciclos (CICLOS-01)
 
-- [Logical Data Model](database/data-model.md)
+- [ciclos-01/RESTAURACION_EXACTA_AUDITORIA.md](ciclos-01/RESTAURACION_EXACTA_AUDITORIA.md) y el script [restore_period_config_from_audit.sql](ciclos-01/restore_period_config_from_audit.sql)
 
-### API
+## API
 
-- [REST API Guidelines](api/rest-api-guidelines.md)
+- [api/endpoints.md](api/endpoints.md): referencia de endpoints base (Auth a Importaciones de gastos).
+- [api/rest-api-guidelines.md](api/rest-api-guidelines.md): convenciones REST.
+- Contratos por módulo: [EF-06 cuentas por cobrar](api/receivables-ef06.md), [EF-07 períodos](api/period-config-ef07.md), [EF-08 liquidez](api/liquidity-ef08.md), [EF-09 flujos](api/financial-flows-ef09.md), [EF-10 fondos](api/funds-ef10.md), [EF-11 tarjetas](api/cards-ef11.md), [EF-12 activos](api/assets-ef12.md), [EF-13 proyectos](api/projects-ef13.md), [COR-04B adaptación de presupuestos](api/budget-period-adaptation-cor04b.md), [CICLOS-01 F1 ingresos](api/income-period-ciclos01-f1.md)
+- Fuente viva: Swagger (`/swagger-ui.html`) y `/v3/api-docs`.
 
-### Security
+## Datos, seguridad y auditoría
 
-- [Security Model](security/security-model.md)
+- [database/data-model.md](database/data-model.md)
+- [security/security-model.md](security/security-model.md)
+- [audit/audit-strategy.md](audit/audit-strategy.md)
 
-### Audit
+## Pruebas
 
-- [Audit Strategy](audit/audit-strategy.md)
+- [testing/test-environment.md](testing/test-environment.md), [testing/testing-strategy.md](testing/testing-strategy.md)
 
-### Testing
+## Históricos
 
-- [Testing Strategy](testing/testing-strategy.md)
+Planes de [implementation/](implementation/) (hoja de ruta del MVP, refresh token, perfil, importación de deudas, división capital/interés, modo oscuro y requisitos pendientes de EF-02). Se conservan como registro de decisiones y **no** reflejan el estado actual.
 
-### Implementation
+## Repos hermanos
 
-- [Implementation Roadmap](implementation/roadmap.md)
-- [Profile Update - Implementation Plan](implementation/profile-update-plan.md)
-
-## Final Technical Decisions
-
-- Java 21.
-- Spring Boot 4.x stable.
-- Spring MVC.
-- Spring Data JPA.
-- PostgreSQL.
-- Maven.
-- Flyway.
-- Spring Security with JWT.
-- Modular monolith.
-- Hexagonal architecture / clean architecture.
-- PostgreSQL `BIGSERIAL` identifiers mapped to Java `Long`.
-- `User` and `Participant` have a mandatory 1:1 relationship.
-- Global roles and account roles coexist.
-- Mutual debts are outside the MVP.
-- Currency is COP only for now.
-- `Money` exists as a domain value object for future currency evolution.
-- Technical and functional audit are required.
-- Analytics separates real cashflow from conceptual expense analytics: cashflow counts active incomes, paid simple expenses, and active debt payments; expenses associated to debt payments are excluded from simple cashflow to avoid double counting, while conceptual expense views can still include them and full installment purchases.
-
-## Outside the MVP
-
-Mutual debts are explicitly outside the MVP. Do not create tables, endpoints, use cases, commands, or scheduled jobs for mutual debts until the business rules are defined.
+- Frontend: `../easy-finance-frontend/docs` (contratos para el cliente, guía Angular).
+- Asistente MCP: `../easy-finance-mcp/docs/ASISTENTE_FINANCIERO.md`.
