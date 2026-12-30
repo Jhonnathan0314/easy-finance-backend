@@ -62,7 +62,7 @@ Do not include all account memberships in the JWT for the MVP. Account authoriza
 
 ## Refresh Tokens
 
-Implemented (see `docs/implementation/refresh-token-plan.md` for the full design rationale):
+Implemented:
 
 - The refresh token is a random 256-bit value, transported only as an httpOnly, `Secure`, `SameSite=None` cookie
   scoped to `/api/v1/auth` - it is never present in any JSON response body and never readable by JavaScript.

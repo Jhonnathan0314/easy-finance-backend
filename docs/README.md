@@ -12,7 +12,6 @@
 - [DESPLIEGUE.md](DESPLIEGUE.md): compose de 5 servicios, modos local/producción, variables, verificación y operación.
 - [RESPALDO_COMPLETO.md](RESPALDO_COMPLETO.md): respaldo completo de `SUPER_ADMIN`, restauración aislada.
 - [database/migration-recovery.md](database/migration-recovery.md): recuperación ante fallos de migraciones.
-- [release/staging-deploy.md](release/staging-deploy.md), [release/qa-checklist.md](release/qa-checklist.md), [release/smoke-tests.md](release/smoke-tests.md): despliegue en staging, lista de QA y pruebas de humo.
 
 ## Arquitectura
 
@@ -44,10 +43,6 @@
 ## Pruebas
 
 - [testing/test-environment.md](testing/test-environment.md), [testing/testing-strategy.md](testing/testing-strategy.md)
-
-## Históricos
-
-Planes de [implementation/](implementation/) (hoja de ruta del MVP, refresh token, perfil, importación de deudas, división capital/interés, modo oscuro y requisitos pendientes de EF-02). Se conservan como registro de decisiones y **no** reflejan el estado actual.
 
 ## Repos hermanos
 
