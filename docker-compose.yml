@@ -1,3 +1,6 @@
+# Easy Finance completo: `docker compose up -d` (desde esta carpeta) levanta postgres, backend, frontend, MCP y worker de Gmail.
+# Variables: `.env` (copia local de `.env.local` o `.env.production`; no se versiona). Guía: docs/DESPLIEGUE.md
+name: easy-finance
 services:
   postgres:
     image: postgres:17-alpine
@@ -65,7 +68,7 @@ services:
       context: ../easy-finance-frontend
       args:
         ANGULAR_CONFIGURATION: ${ANGULAR_CONFIGURATION:-production}
-    # Un nombre de imagen por modo: cambiar de modo no obliga a reconstruir si ya se construyó antes (ver docs/EJECUCION_LOCAL_PRODUCCION.md).
+    # Un nombre de imagen por modo: cambiar de modo no obliga a reconstruir si ya se construyó antes (ver docs/DESPLIEGUE.md).
     image: ${FRONTEND_IMAGE:-easy-finance-backend-frontend}:${FRONTEND_IMAGE_TAG:?defina FRONTEND_IMAGE_TAG (commit de origin/main del frontend) en .env.local/.env.production}
     pull_policy: never
     container_name: easy-finance-frontend
@@ -76,12 +79,88 @@ services:
     ports:
       - "${FRONTEND_PORT:-4300}:80"
 
+  # ── MCP (repositorio independiente ../easy-finance-mcp). Por defecto SOLO lectura, sin automatización, sin acceso remoto ─────────────
+  mcp:
+    build:
+      context: ../easy-finance-mcp
+    image: easy-finance-mcp:${MCP_IMAGE_TAG:-local}
+    pull_policy: never
+    container_name: easy-finance-mcp
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    depends_on:
+      app:
+        condition: service_started
+    environment:
+      EF_MCP_BACKEND_URL: http://app:8080
+      EF_MCP_ENABLED: ${EF_MCP_ENABLED:-true}
+      EF_MCP_MAX_TIER: ${EF_MCP_MAX_TIER:-read}          # read | analysis | write
+      EF_MCP_TOOLSETS: ${EF_MCP_TOOLSETS:-core}
+      EF_MCP_SENSITIVE_TOOLS: ${EF_MCP_SENSITIVE_TOOLS:-}
+      EF_MCP_WRITE_ALLOW: ${EF_MCP_WRITE_ALLOW:-}
+      EF_MCP_CONFIRM_HOST: 0.0.0.0
+      EF_MCP_AUTO: ${EF_MCP_AUTO:-off}                  # off | shadow | live (automatización de correos)
+      EF_MCP_AUTO_REPORT_DIR: /reports
+    ports:                                                # solo loopback; el acceso remoto NO está habilitado
+      - "127.0.0.1:${MCP_PORT:-8310}:8310"
+      - "127.0.0.1:${MCP_CONFIRM_PORT:-8311}:8311"
+    volumes:
+      - efmcp-state:/state                                # PIN, sesión, propuestas, autorización, libro y reglas de la automatización
+      - ${MCP_HOME:-${HOME}/.easy-finance-mcp}/reports:/reports        # resúmenes diarios (se leen desde el anfitrión)
+      - ${MCP_HOME:-${HOME}/.easy-finance-mcp}/auto-share:/auto-share  # SOLO la credencial del worker; los secretos no se versionan
+    networks: [default, autolink]
+
+  auto-worker:
+    image: easy-finance-mcp:${MCP_IMAGE_TAG:-local}
+    pull_policy: never
+    container_name: easy-finance-mcp-auto
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    pids_limit: 64
+    depends_on:
+      mcp:
+        condition: service_healthy
+    entrypoint: ["efmcp-auto"]
+    command: ["run"]
+    healthcheck:                                          # sano = el cursor avanzó (ciclo completo) en los últimos 45 min
+      test: ["CMD", "python", "-c", "import os,sys,time;sys.exit(0 if time.time()-os.path.getmtime('/auto/cursor.json')<2700 else 1)"]
+      interval: 60s
+      timeout: 5s
+      retries: 2
+      start_period: 120s
+    environment:
+      EF_AUTO_MCP_URL: http://mcp:8310
+      EF_AUTO_STATE_DIR: /auto
+      EF_AUTO_TOKEN_FILE: /auto-share/mcp-token-auto
+      EF_AUTO_GMAIL_FILE: /auto-share/gmail-oauth.json
+      EF_AUTO_POLL_MINUTES: ${EF_AUTO_POLL_MINUTES:-15}
+    volumes:
+      - efmcp-auto-state:/auto                            # solo su cursor; NO monta el estado del MCP
+      - ${MCP_HOME:-${HOME}/.easy-finance-mcp}/auto-share:/auto-share:ro
+    networks: [autolink]                                  # sin ruta hacia el backend ni PostgreSQL
+
 # Los datos viven en un volumen EXTERNO con nombre fijo: ningún `up`/`down`/cambio de nombre de proyecto lo crea vacío ni lo borra.
 volumes:
   easy-finance-postgres-data:
     external: true
     name: easy-finance-backend_easy-finance-postgres-data
+  efmcp-state:
+    external: true
+    name: easy-finance-mcp_efmcp-state
+  efmcp-auto-state:
+    external: true
+    name: easy-finance-mcp_efmcp-auto-state
 # Red con nombre fijo: el MCP (otro compose) se une a ella por este nombre.
 networks:
   default:
     name: easy-finance-backend_default
+  autolink: {}                                            # red privada MCP ↔ worker
