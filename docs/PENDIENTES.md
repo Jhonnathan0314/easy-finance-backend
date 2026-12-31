@@ -26,7 +26,6 @@ Estado a 2026-12-30. Cada punto es independiente; ninguno se corrigió en la reo
 - **Equipo:** la automatización exige Mac despierto, Docker Desktop iniciado con la sesión y las tareas de Cowork con Claude Desktop abierto; sin ello se detiene sin avisar.
 - **Aclaración de pendientes** desde Easy Finance (administradores de la cuenta, sin PIN); la página `/auto` con PIN queda como alternativa local. Sin acceso remoto no hay ruta desde fuera del equipo donde corre Docker.
 - **Secretos por defecto en el compose** (`JWT_SECRET`, `POSTGRES_PASSWORD`): válidos solo para uso local; fijarlos en `.env` en cualquier entorno expuesto.
-- **Prueba `AlertRecurrenceIT.cardBudgetProjectFundAndGoalConnectorsAreGeneratedOnce` dependiente de la fecha:** falló en CI el 2026-12-31 (00:07 en Bogotá, un día antes de fin de año); hipótesis sin verificar: usa `hoy + 1 día` para el presupuesto y el conector evalúa el período actual, por lo que falla cuando `hoy + 1` cae en el mes siguiente. Debería pasar desde el 2027-01-01.
 - **Código sin uso del MCP** (limpiar junto con el próximo cambio que lo justifique): `verify.subject_path`, `verify.collection_of`, `Settings.auto_port/auto_host`, `poll_minutes` de la configuración.
 - **Decisiones permanentes:** el acceso remoto, la escritura sensible, el respaldo completo y el rol SUPER_ADMIN permanecen deshabilitados salvo orden expresa.
 
