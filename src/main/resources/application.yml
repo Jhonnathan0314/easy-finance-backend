@@ -97,3 +97,7 @@ easy-finance:
     pg-dump-path: ${EASYFINANCE_BACKUP_PG_DUMP_PATH:pg_dump}
     timeout: ${EASYFINANCE_BACKUP_TIMEOUT:PT15M}
     temp-dir: ${EASYFINANCE_BACKUP_TEMP_DIR:${java.io.tmpdir}}
+  automation:
+    # Revisión de pendientes del MCP (red interna de Docker). Sin URL o sin credencial queda deshabilitada.
+    url: ${EASYFINANCE_AUTOMATION_URL:}
+    review-token: ${EASYFINANCE_AUTOMATION_REVIEW_TOKEN:}
