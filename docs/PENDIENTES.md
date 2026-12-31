@@ -24,7 +24,7 @@ Estado a 2026-12-30. Cada punto es independiente; ninguno se corrigió en la reo
 - **Notificaciones de Cowork: sin validar.** Los textos de las tareas (resumen 8:00 a. m. y recordatorio horario) existen, pero no se ha probado en la aplicación que corran con el conector local, que respeten America/Bogota, que lleguen al celular ni que una ejecución «sin novedades» no avise. Ver `../easy-finance-mcp/docs/ASISTENTE_FINANCIERO.md`.
 - **Autorización de la automatización:** vence el 2027-01-28; renovar con `efmcp auto-enable --days 30` (PIN). Revisar la semana de operación en `live` y los límites temporales (5 gastos / 3 ingresos al día).
 - **Equipo:** la automatización exige Mac despierto, Docker Desktop iniciado con la sesión y las tareas de Cowork con Claude Desktop abierto; sin ello se detiene sin avisar.
-- **Aclaración de pendientes** solo por `/auto` con PIN en `localhost`; sin acceso remoto no es posible desde el celular.
+- **Aclaración de pendientes** desde Easy Finance (administradores de la cuenta, sin PIN); la página `/auto` con PIN queda como alternativa local. Sin acceso remoto no hay ruta desde fuera del equipo donde corre Docker.
 - **Secretos por defecto en el compose** (`JWT_SECRET`, `POSTGRES_PASSWORD`): válidos solo para uso local; fijarlos en `.env` en cualquier entorno expuesto.
 - **Código sin uso del MCP** (limpiar junto con el próximo cambio que lo justifique): `verify.subject_path`, `verify.collection_of`, `Settings.auto_port/auto_host`, `poll_minutes` de la configuración.
 - **Decisiones permanentes:** el acceso remoto, la escritura sensible, el respaldo completo y el rol SUPER_ADMIN permanecen deshabilitados salvo orden expresa.

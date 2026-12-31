@@ -25,6 +25,7 @@ Docker Desktop con Compose v2 (arranque con el inicio de sesión activado y equi
 ## Configuración
 1. **Entorno** (una vez; `.env` no se versiona): `cp .env.local .env` (LOCAL: `http://localhost:4300`, el navegador llama a `/api` en el mismo origen) o `cp .env.production .env`. Ambos son públicos y sin secretos; contienen las etiquetas de imagen (`BACKEND_IMAGE_TAG`, `FRONTEND_IMAGE_TAG`, `MCP_IMAGE_TAG` = commit corto de `origin/main` de cada repositorio).
 2. **MCP — valores por defecto seguros** (sin variables): `EF_MCP_MAX_TIER=read`, `EF_MCP_TOOLSETS=core`, `EF_MCP_AUTO=off`, sin escritura ni acceso remoto. Una instancia concreta los ajusta en su `.env` (p. ej. `EF_MCP_MAX_TIER=analysis`, `EF_MCP_TOOLSETS=…`, `EF_MCP_AUTO=shadow|live`). Detalle y autorizaciones: `../easy-finance-mcp/docs/`.
+2b. **Pendientes desde Easy Finance** (opcional): definir `EF_MCP_REVIEW_TOKEN` en el `.env` (valor aleatorio largo, no versionado; lo comparten `app` y `mcp`; vacío = función deshabilitada). Cambiarlo exige recrear `app` y `mcp`.
 3. **Carpeta privada del MCP** `~/.easy-finance-mcp/` (variable `MCP_HOME`, **fuera de Git**): `auto-share/` (`mcp-token-auto`, `gmail-oauth.json`, permisos 0600; solo el worker la monta, en lectura), `reports/` (resumen diario) y `backups/`.
 4. **Secretos del backend**: `JWT_SECRET` y `POSTGRES_PASSWORD` tienen valores por defecto de desarrollo; en cualquier entorno expuesto se fijan en el `.env` local, nunca en Git.
 

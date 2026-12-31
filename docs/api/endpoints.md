@@ -1,4 +1,4 @@
-# Referencia de endpoints (Auth … Importaciones de gastos)
+# Referencia de endpoints (Auth … Importaciones de gastos y Automatización)
 
 Referencia de los endpoints base del MVP, trasladada sin cambios desde el README. Los contratos posteriores (EF-06 a EF-13, CICLOS-01, COR-04B) están en los documentos `*-ef*.md` de esta carpeta; la fuente viva es Swagger (`/swagger-ui.html`) y `/v3/api-docs`. Convenciones generales en [rest-api-guidelines.md](rest-api-guidelines.md).
 
@@ -965,3 +965,9 @@ Annual budget import rules:
   - valid file creates all `12` monthly budgets in one transaction.
 - Imported sub-budgets are created as `MANUAL` and `ACTIVE`; this flow never creates `DEBT_DERIVED`.
 
+## Automation API (pendientes del MCP)
+
+Solo `ACCOUNT_ADMIN` activo de una cuenta activa (otro rol: 403; no miembro: 404). El backend consulta al MCP por la red interna con una credencial propia; el navegador nunca recibe la URL ni el secreto. Con `EASYFINANCE_AUTOMATION_URL`/`EASYFINANCE_AUTOMATION_REVIEW_TOKEN` vacíos, o si el MCP no tiene esa cuenta, el estado es `DISABLED`.
+
+- `GET /api/v1/accounts/{accountId}/automation/pending` → `{ status: ACTIVE|DISABLED|UNAVAILABLE, writeAuthorized, halted, pendingCount, items[] }`. Cada ítem: `messageId`, `kind` (`EXPENSE|INCOME|null`), `date`, `amount`, `description` (detectada), `suggestedCategory`, `allowedCategories`, `participantId`, `paymentMethodId`, `financialAccountId`, `reason`, `canRegister`.
+- `POST /api/v1/accounts/{accountId}/automation/pending/{messageId}/resolve` con `{ action: REGISTER|DISMISS, description, category, remember }` → `{ outcome: REGISTERED|DISMISSED|STILL_PENDING|NOT_REGISTERED|DUPLICATE|UNCERTAIN|FAILED, reason }`. Sin PIN: la sesión del administrador basta y queda en `audit_events` (`AUTOMATION_PENDING_RESOLVED`) y en la auditoría del MCP. Pasa por la misma tubería del MCP (límites, duplicados, autorización vigente, categorías permitidas); un ingreso que no cumpla sigue pendiente (`STILL_PENDING`) con su `reason`. `remember` solo aplica a gastos. Nunca se reintenta: un timeout tras el envío devuelve `UNCERTAIN` (no es éxito) y hay que revisar antes de repetir. Errores: 404 `AUTOMATION_PENDING_NOT_FOUND`, 409 `AUTOMATION_RESOLUTION_IN_PROGRESS` / `AUTOMATION_UNAVAILABLE`, 422 `AUTOMATION_RESOLUTION_REJECTED`.

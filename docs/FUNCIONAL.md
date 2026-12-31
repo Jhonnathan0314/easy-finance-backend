@@ -71,4 +71,6 @@ Fuera de alcance: deudas mutuas entre participantes y otras monedas. Las metas d
 4. Registra pagos, transferencias y conciliaciones; tarjetas, fondos, activos y cuentas por cobrar completan la posición financiera.
 5. Consulta analíticas, patrimonio, alertas y pronósticos, y exporta informes. El administrador del sistema puede generar un respaldo completo.
 
+Los administradores de la cuenta aclaran, registran o descartan los gastos e ingresos que el MCP dejó pendientes desde Acciones rápidas («Gastos e ingresos por confirmar»); la cola, las reglas y los límites siguen siendo del MCP.
+
 Clientes: la interfaz web (`../easy-finance-frontend`) y el asistente por MCP (`../easy-finance-mcp`) consumen esta misma API.

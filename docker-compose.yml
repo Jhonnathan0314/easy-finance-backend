@@ -54,6 +54,9 @@ services:
       EASYFINANCE_BACKUP_PG_DUMP_PATH: ${EASYFINANCE_BACKUP_PG_DUMP_PATH:-pg_dump}
       EASYFINANCE_BACKUP_TIMEOUT: ${EASYFINANCE_BACKUP_TIMEOUT:-PT15M}
       EASYFINANCE_BACKUP_TEMP_DIR: ${EASYFINANCE_BACKUP_TEMP_DIR:-/tmp}
+      # Revisión de pendientes del MCP desde Easy Finance: vacía = deshabilitada. El token es el mismo EF_MCP_REVIEW_TOKEN del servicio mcp.
+      EASYFINANCE_AUTOMATION_URL: ${EASYFINANCE_AUTOMATION_URL:-http://mcp:8310}
+      EASYFINANCE_AUTOMATION_REVIEW_TOKEN: ${EF_MCP_REVIEW_TOKEN:-}
       EASYFINANCE_EXPORTS_MAX_CONCURRENT: ${EASYFINANCE_EXPORTS_MAX_CONCURRENT:-2}
       EASYFINANCE_EXPORTS_MAX_CONCURRENT_PER_ACCOUNT: ${EASYFINANCE_EXPORTS_MAX_CONCURRENT_PER_ACCOUNT:-1}
       EXPENSE_IMPORT_MAX_FILE_SIZE_BYTES: ${EXPENSE_IMPORT_MAX_FILE_SIZE_BYTES:-5242880}
@@ -106,6 +109,7 @@ services:
       EF_MCP_CONFIRM_HOST: 0.0.0.0
       EF_MCP_AUTO: ${EF_MCP_AUTO:-off}                  # off | shadow | live (automatización de correos)
       EF_MCP_AUTO_REPORT_DIR: /reports
+      EF_MCP_REVIEW_TOKEN: ${EF_MCP_REVIEW_TOKEN:-}     # credencial del backend para aclarar pendientes (distinta del Bearer de /mcp); vacía = ruta cerrada
     ports:                                                # solo loopback; el acceso remoto NO está habilitado
       - "127.0.0.1:${MCP_PORT:-8310}:8310"
       - "127.0.0.1:${MCP_CONFIRM_PORT:-8311}:8311"
