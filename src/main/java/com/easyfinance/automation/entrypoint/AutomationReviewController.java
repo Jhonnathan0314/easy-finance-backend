@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/accounts/{accountId}/automation")
 public class AutomationReviewController {
 
-    public record ResolveRequest(Action action, String description, String category, boolean remember) {
+    public record ResolveRequest(Action action, String description, String category, Boolean remember) {
     }
 
     private final AutomationReviewUseCase useCase;
@@ -32,6 +32,6 @@ public class AutomationReviewController {
 
     @PostMapping("/pending/{messageId}/resolve")
     public ResolveResponse resolve(@PathVariable long accountId, @PathVariable String messageId, @RequestBody ResolveRequest request) {
-        return useCase.resolve(accountId, messageId, new ResolveCommand(request.action(), request.description(), request.category(), request.remember()));
+        return useCase.resolve(accountId, messageId, new ResolveCommand(request.action(), request.description(), request.category(), Boolean.TRUE.equals(request.remember())));
     }
 }
