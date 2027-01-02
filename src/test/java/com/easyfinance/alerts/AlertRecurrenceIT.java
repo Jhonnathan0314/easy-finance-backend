@@ -188,13 +188,14 @@ class AlertRecurrenceIT extends PeriodsITSupport {
         currentUser.as(fx.admin());
         LocalDate today = LocalDate.now(java.time.ZoneId.of("America/Bogota"));
         LocalDate due = today.plusDays(1);
+        LocalDate business = LocalDate.now(clock);      // reloj de negocio simulado (fijo): el presupuesto se evalúa en SU período; la tarjeta usa la fecha real de la BD
         long expenseCategory = category(fx.accountId(), "EXPENSE");
         long paymentMethod = paymentMethod(fx.accountId());
-        expense(fx.accountId(), expenseCategory, paymentMethod, fx.admin(), 100, today.toString());      // el presupuesto evalúa el período ACTUAL, no el de «mañana»
+        expense(fx.accountId(), expenseCategory, paymentMethod, fx.admin(), 100, business.toString());      // el período evaluado es el del reloj de negocio simulado
         long financialAccount = jdbc.queryForObject("INSERT INTO financial_accounts(account_id,name,normalized_name,kind,owner_participant_id) VALUES(?,?,?,?,?) RETURNING id", Long.class, fx.accountId(), "Tarjeta prueba", "tarjeta-prueba-" + fx.accountId(), "CREDIT_CARD", fx.admin());
         jdbc.update("INSERT INTO card_statements(account_id,financial_account_id,period_start,cut_date,due_date,statement_total,payment_total,minimum_payment,idempotency_key,request_hash) VALUES(?,?,?,?,?,?,?,?,?,?)", fx.accountId(), financialAccount, due.minusMonths(1), due.minusDays(2), due, new BigDecimal("250"), new BigDecimal("250"), new BigDecimal("25"), "ef18-card-001", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-        int year = today.getYear(), month = today.getMonthValue();
-        long budget = jdbc.queryForObject("INSERT INTO budgets(account_id,year,month,name,status,period_type,period_start,period_end) VALUES(?,?,?,?,?,?,?,?) RETURNING id", Long.class, fx.accountId(), year, month, "Presupuesto prueba", "ACTIVE", "CALENDAR_MONTH", today.withDayOfMonth(1), today.withDayOfMonth(1).plusMonths(1).minusDays(1));
+        int year = business.getYear(), month = business.getMonthValue();
+        long budget = jdbc.queryForObject("INSERT INTO budgets(account_id,year,month,name,status,period_type,period_start,period_end) VALUES(?,?,?,?,?,?,?,?) RETURNING id", Long.class, fx.accountId(), year, month, "Presupuesto prueba", "ACTIVE", "CALENDAR_MONTH", business.withDayOfMonth(1), business.withDayOfMonth(1).plusMonths(1).minusDays(1));
         jdbc.update("INSERT INTO sub_budgets(account_id,budget_id,category_id,name,planned_amount,spent_amount,status,source_type,participant_id,category_scope) VALUES(?,?,?,?,?,?,?,?,?,?)", fx.accountId(), budget, expenseCategory, "Línea prueba", new BigDecimal("100"), new BigDecimal("100"), "ACTIVE", "MANUAL", null, "EXACT");
         long project = jdbc.queryForObject("INSERT INTO projects(account_id,name,state,scope,idempotency_key,request_hash) VALUES(?,?,?,?,?,?) RETURNING id", Long.class, fx.accountId(), "Proyecto prueba", "ACTIVE", "FAMILY", "ef18-project-001", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
         long line = jdbc.queryForObject("INSERT INTO project_budget_lines(account_id,project_id,category_id,name,planned_amount,status,line_type,idempotency_key,request_hash) VALUES(?,?,?,?,?,?,?,?,?) RETURNING id", Long.class, fx.accountId(), project, expenseCategory, "Línea proyecto", new BigDecimal("100"), "ACTIVE", "DIRECT", "ef18-project-line-001", "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc");
